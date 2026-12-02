@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="build" content="dev">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Study dashboard</title>
+<link rel="stylesheet" href="css/common.css">
+<style>
+  :root {
+    --surface-1: #fcfcfb; --grid: #e7e5df; --axis: #8c959f;
+    --series-1: #2a78d6; --series-2: #eb6834;
+    --seq-0: #eeede8; --seq-1: #cde2fb; --seq-2: #9ec5f4; --seq-3: #5598e7; --seq-4: #256abf; --seq-5: #104281;
+    --good: #2e7d32; --warning: #b26a00; --serious: #c2410c; --critical: #c62828; --off: #8c959f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --ink-3: #8f8e86; --line: #34332f;
+      --accent: #6ea8ec; --accent-soft: #1f2c3b; --surface-1: #1a1a19; --grid: #2e2d2a; --axis: #8f8e86;
+      --series-1: #3987e5; --series-2: #d95926;
+      --seq-0: #262624; --seq-1: #184f95; --seq-2: #1c5cab; --seq-3: #2a78d6; --seq-4: #5598e7; --seq-5: #9ec5f4;
+      --good: #4caf50; --warning: #e0a030; --serious: #f07a3e; --critical: #ef5350; --off: #77766f;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --ink: #f0efec; --ink-2: #c3c2b7; --ink-3: #8f8e86; --line: #34332f;
+    --accent: #6ea8ec; --accent-soft: #1f2c3b; --surface-1: #1a1a19; --grid: #2e2d2a; --axis: #8f8e86;
+    --series-1: #3987e5; --series-2: #d95926;
+    --seq-0: #262624; --seq-1: #184f95; --seq-2: #1c5cab; --seq-3: #2a78d6; --seq-4: #5598e7; --seq-5: #9ec5f4;
+    --good: #4caf50; --warning: #e0a030; --serious: #f07a3e; --critical: #ef5350; --off: #77766f;
+  }
+  body { background: var(--bg); }
+  header.top { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 14px; padding: 10px 18px; flex-wrap: wrap; }
+  nav.tabs { display: flex; gap: 2px; flex-wrap: wrap; }
+  nav.tabs button { border: none; background: none; font: inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer; color: var(--ink-2); }
+  nav.tabs button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .wrap { max-width: 1400px; margin: 0 auto; padding: 18px; }
+  .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+  .pcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+  .pcard .code { font-weight: 700; font-size: 1.05rem; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; font-weight: 600; color: var(--c); }
+  .status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+  .status.reading .dot { box-shadow: 0 0 0 0 var(--c); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 60%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+  .live-layout { display: grid; grid-template-columns: 1fr 340px; gap: 16px; align-items: start; }
+  @media (max-width: 980px) { .live-layout { grid-template-columns: 1fr; } }
+  .feed { max-height: 72vh; overflow: auto; font-size: .85rem; }
+  .feed .item { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; gap: 8px; }
+  .feed .t { color: var(--ink-3); font-variant-numeric: tabular-nums; flex: none; }
+  table.data { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  table.data th, table.data td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.data th { color: var(--ink-2); font-weight: 600; position: sticky; top: 0; background: var(--surface); }
+  table.data td.num, table.data th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.data tr.click { cursor: pointer; } table.data tr.click:hover td { background: var(--surface-2); }
+  .scroll-x { overflow-x: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .tile .v { font-size: 1.35rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .k { font-size: .78rem; color: var(--ink-2); }
+  .group-h { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); margin: 18px 0 8px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+  .legend { display: flex; gap: 14px; font-size: .82rem; color: var(--ink-2); flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .viz { display: block; max-width: 100%; height: auto; }
+  .viz .grid { stroke: var(--grid); stroke-width: 1; }
+  .viz .axis-label, .viz .bar-label { fill: var(--ink-2); font-size: 11px; }
+  .viz .bar-value { fill: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .viz .chart-title { fill: var(--ink); font-size: 12px; font-weight: 600; }
+  .viz .band { fill: var(--surface-2); }
+  .viz .pause { fill: var(--ink-3); opacity: .13; }
+  .viz .trace-move { fill: none; stroke: var(--ink-3); stroke-width: 1; opacity: .55; }
+  .viz .trace-seg { stroke-width: 4; stroke-linecap: round; }
+  .viz .trace-seg.txt { stroke: var(--series-1); } .viz .trace-seg.vis { stroke: var(--series-2); }
+  .viz .break { stroke: var(--ink-3); stroke-dasharray: 2 4; stroke-width: 1.5; }
+  .viz .cross { stroke: var(--ink-2); stroke-dasharray: 3 3; }
+  .viz .ep-hl { fill: var(--accent); opacity: .14; }
+  .viz .bar { fill: var(--series-1); } .viz .bar.b { fill: var(--series-2); } .viz .bar.vis { fill: var(--series-2); }
+  .viz .vis-mark { fill: var(--series-2); }
+  .viz .spark-line { fill: none; stroke: var(--series-1); stroke-width: 1.5; } .viz .spark-dot { fill: var(--series-1); stroke: var(--surface); stroke-width: 2; }
+  .viz-tip { position: fixed; z-index: 1000; background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 8px 10px; font-size: .82rem; max-width: 340px; pointer-events: none; }
+  .viz-tip .tip-prev { color: var(--ink-2); margin-top: 4px; font-family: var(--serif); }
+  .chartbox { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .ep { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: .86rem; cursor: pointer; }
+  .ep:hover { border-color: var(--accent); }
+  .ep .id { font-weight: 700; color: var(--accent); margin-right: 6px; }
+  .ann-card { border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; padding: 10px 12px; background: var(--surface); font-size: .88rem; }
+  .ann-card .q { font-family: var(--serif); color: var(--ink-2); margin: 6px 0; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--c); vertical-align: middle; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; align-items: end; }
+  .form-grid label { font-size: .8rem; color: var(--ink-2); display: block; }
+  .bell { font-size: 1rem; }
+  .bell.off { opacity: .35; }
+  .agent-note h4 { margin: 14px 0 4px; }
+  .agent-note li { margin-bottom: 4px; }
+  details > summary { cursor: pointer; }
+  input[type=color] { width: 42px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Reading study · dashboard</div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="live" class="on">Live</button>
+    <button data-tab="participants">Participants</button>
+    <button data-tab="papers">Papers</button>
+    <button data-tab="annotations">Annotations</button>
+    <button data-tab="compare">Compare</button>
+    <button data-tab="export">Export</button>
+  </nav>
+  <span class="spacer"></span>
+  <span id="conn" class="pill">connecting…</span>
+  <button class="btn small" id="sound" title="Sound for alarms">🔔 Sound on</button>
+  <button class="btn small" id="notif" title="Desktop notifications">Enable desktop alerts</button>
+  <button class="btn small" id="out">Sign out</button>
+</header>
+<main class="wrap">
+  <section id="tab-live"></section>
+  <section id="tab-participants" class="hidden"></section>
+  <section id="tab-papers" class="hidden"></section>
+  <section id="tab-annotations" class="hidden"></section>
+  <section id="tab-compare" class="hidden"></section>
+  <section id="tab-export" class="hidden"></section>
+</main>
+<script type="module" src="js/admin.js"></script>
+</body>
+</html>

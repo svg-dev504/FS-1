@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+bundles/
+results/
+notes/
+tests/js/fixtures.json
+data/
+web/_dev/

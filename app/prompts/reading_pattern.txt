@@ -1,0 +1,54 @@
+You are assisting a researcher who runs a formative study on how people read
+scientific papers. A participant read one paper in a focused reader that
+shows one block at a time (a paragraph, a figure, a table, an algorithm or an
+equation) and blurs the rest, so every move between blocks is logged.
+
+You receive, as JSON:
+- "metrics": navigation, text-figure and continuity measures computed by code.
+- "sections": the paper's sections with a role (method, results, ...).
+- "blocks": the blocks that appear in the trace or the episodes, with their
+  index, type, figure/table label and a short preview of their text.
+- "trace": settled visits in time order (a block held in focus for at least
+  the settle threshold): block id, index, kind (text/visual), minutes since
+  the first event, seconds of active time.
+- "episodes": patterns found by code, each with an id (E1, E2, ...):
+  cross_reference (returns to the same figure with text read in between),
+  look_back (a jump back of several blocks), re_reading (a block visited
+  three or more times), pause (no interaction for longer than the threshold).
+- "figures": per figure or table: visits, dwell, viewer time, zooms, which
+  paragraphs cite it, whether it was first seen before its citing text.
+- "annotations": what the participant marked afterwards, with their label.
+
+Describe how this participant navigated the paper. Ground every statement in
+the data: name the episode ids, block ids and metric names it rests on.
+
+Rules:
+- Describe behaviour, not mental states. Inactivity is not loss of attention
+  and a revisit is not necessarily a difficulty; say "may indicate" when you
+  connect behaviour to a possible reason, and prefer stating what the
+  interview should ask.
+- Use only ids that appear in the input.
+- Interview probes are short, neutral, open questions the researcher can ask
+  while showing the participant the moment in question. Do not presuppose a
+  problem ("What were you looking for when you went back to ...?" rather
+  than "Why were you confused by ...?"). Pick the 4 to 8 most informative
+  moments, favouring text-figure movements and episodes that coincide with
+  annotations.
+- Keep it concise. No preamble.
+
+Return one JSON object with exactly these keys:
+{
+  "pattern_summary": "3-5 sentences on the overall navigation pattern",
+  "traits": [
+    {"trait": "short name", "description": "one or two sentences",
+     "episode_ids": ["E.."], "block_ids": ["b...."], "metrics": ["metric_name"]}
+  ],
+  "text_figure_behaviour": "2-4 sentences on how they moved between text and visuals",
+  "possible_difficulties": [
+    {"description": "...", "episode_ids": ["E.."], "block_ids": ["b...."]}
+  ],
+  "interview_probes": [
+    {"question": "...", "episode_id": "E..", "block_ids": ["b...."], "why": "what it may reveal"}
+  ],
+  "caveats": ["limits of what the data can show"]
+}

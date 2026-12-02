@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="build" content="dev">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Background questionnaire · Reading study</title>
+<link rel="stylesheet" href="css/common.css">
+<style>
+  .q { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
+  .q.first { border-left: 4px solid var(--accent); }
+  .q > .title { font-weight: 550; margin-bottom: 10px; }
+  .q .req { color: var(--bad); }
+  .opt { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; cursor: pointer; }
+  .opt input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+  .opt .other { flex: 1; border: none; border-bottom: 1px dotted var(--ink-3); border-radius: 0; padding: 2px 4px; }
+  .q.bad { border-color: var(--bad); }
+  .creds { font-family: var(--mono); font-size: 1.15rem; background: var(--surface-2); padding: 12px 14px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main class="page stack" id="main">
+  <div class="card">
+    <h1>Background questionnaire</h1>
+    <p class="muted" style="margin:0">You fill this in once. When you submit it you get a login ID; use it with your password to sign in to the reader from now on.</p>
+  </div>
+  <p id="closed" class="card" hidden>Registration is closed. Please ask the researcher for your login.</p>
+  <form id="f" class="stack" novalidate hidden></form>
+</main>
+<script type="module">
+import { configured, notConfigured, rpc, sb, CONFIG, newPassword, q } from './js/sb.js';
+import { el } from './js/ui.js';
+
+const form = document.getElementById('f');
+// The researcher's dashboard opens this page with ?admin=1 to enrol someone in
+// person: it then signs up without replacing the researcher's own sign-in.
+const forAdmin = new URLSearchParams(location.search).has('admin');
+let Q;
+if (!configured) notConfigured();
+else {
+  const open = await rpc('registration_open').catch(() => false);
+  if (!open) document.getElementById('closed').hidden = false;
+  else { Q = await rpc('questionnaire'); build(Q); }
+}
+
+function radioGroup(name, options, otherName) {
+  return options.map((o) => {
+    const input = el('input', { type: 'radio', name, value: o });
+    const row = el('label', { class: 'opt' }, input, el('span', {}, o === 'Other' ? 'Other:' : o));
+    if (o === 'Other' && otherName) {
+      const other = el('input', { type: 'text', class: 'other', name: otherName, 'aria-label': 'Other, please specify' });
+      other.addEventListener('focus', () => { input.checked = true; });
+      row.append(other);
+    }
+    return row;
+  });
+}
+function qBox(title, body, { first = false, id } = {}) {
+  return el('section', { class: 'q' + (first ? ' first' : ''), id }, el('div', { class: 'title' }, title, ' ', el('span', { class: 'req' }, '*')), ...[].concat(body));
+}
+function build(Q) {
+  form.hidden = false;
+  form.append(
+    qBox('Your Name', el('input', { type: 'text', name: 'name', placeholder: 'Short-answer text', autocomplete: 'name' }), { first: true, id: 'q-name' }),
+    qBox('Gender', radioGroup('gender', Q.gender, 'gender_other'), { id: 'q-gender' }),
+    qBox('What is your current academic or professional role?', radioGroup('role', Q.role, 'role_other'), { id: 'q-role' }),
+    qBox('How frequently do you read research papers?', radioGroup('reading_freq', Q.reading_freq), { id: 'q-reading_freq' }),
+    qBox('What kinds of papers do you read most frequently?', Q.paper_kinds.map((k) => {
+      const [head, ...rest] = k.split(':');
+      return el('label', { class: 'opt' }, el('input', { type: 'checkbox', name: 'paper_kinds', value: k }),
+        el('span', {}, el('b', { style: 'font-weight:550' }, head + ':'), rest.join(':')));
+    }), { id: 'q-paper_kinds' }),
+    el('section', { class: 'q stack', id: 'q-code' },
+      el('div', { class: 'title' }, 'Study code and password'),
+      el('label', {}, el('div', { class: 'small muted' }, 'Study code (from the researcher)'), el('input', { type: 'text', name: 'enroll_code', autocomplete: 'off' })),
+      el('label', {}, el('div', { class: 'small muted' }, 'Choose a password (at least 8 characters), or leave empty and we will make one for you'), el('input', { type: 'password', name: 'password', autocomplete: 'new-password' }))),
+    el('p', { id: 'err', class: 'error', hidden: true }),
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'submit', id: 'go' }, 'Submit')),
+  );
+}
+
+function check(body) {
+  const missing = [];
+  if (!body.name?.trim()) missing.push('name');
+  for (const k of ['gender', 'role', 'reading_freq']) if (!Q[k].includes(body[k])) missing.push(k);
+  if (body.gender === 'Other' && !body.gender_other?.trim()) missing.push('gender');
+  if (body.role === 'Other' && !body.role_other?.trim()) missing.push('role');
+  if (!body.paper_kinds.length) missing.push('paper_kinds');
+  if (body.password && body.password.length < 8) missing.push('code');
+  return missing;
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(form);
+  const body = Object.fromEntries([...fd.entries()].filter(([k]) => k !== 'paper_kinds'));
+  body.paper_kinds = fd.getAll('paper_kinds');
+  form.querySelectorAll('.q').forEach((n) => n.classList.remove('bad'));
+  const err = document.getElementById('err'), btn = document.getElementById('go');
+  err.hidden = true;
+  const missing = check(body);
+  if (missing.length) {
+    missing.forEach((m) => document.getElementById('q-' + m)?.classList.add('bad'));
+    err.textContent = 'Please answer the highlighted questions' + (missing.includes('code') ? ' (the password needs at least 8 characters)' : '') + '.';
+    err.hidden = false;
+    return;
+  }
+  btn.disabled = true;
+  try {
+    if (!(await rpc('check_enroll_code', { code: body.enroll_code.trim() }))) {
+      document.getElementById('q-code').classList.add('bad');
+      throw new Error('That study code is not right.');
+    }
+    const password = body.password || newPassword();
+    const { password: _p, ...answers } = body;
+    const client = forAdmin
+      ? (await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.3/+esm')).createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey,
+          { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'enrol-temp' } })
+      : sb;
+    const { data, error } = await client.auth.signUp({
+      email: `${crypto.randomUUID()}@${CONFIG.participantEmailDomain}`, password,
+      options: { data: { ...answers, enroll_code: body.enroll_code.trim(), study_role: 'participant' } },
+    });
+    if (error) throw new Error(/Database error/i.test(error.message) ? 'The questionnaire could not be saved. Please check your answers and the study code.' : error.message);
+    if (!data.session) throw new Error('Sign-up needs e-mail confirmation turned off in Supabase (see SETUP.md). Please tell the researcher.');
+    const code = (await q(client.from('participants').select('code').eq('user_id', data.user.id)))[0].code;
+    if (forAdmin) await client.auth.signOut();
+    document.getElementById('main').replaceChildren(el('div', { class: 'card stack' },
+      el('h1', {}, forAdmin ? 'Participant registered' : 'Thank you — you are registered'),
+      el('p', {}, 'Please write these down. They are needed every time to sign in to read.'),
+      el('div', { class: 'creds' }, 'Login ID: ', el('b', {}, code), el('br'), 'Password: ', el('b', {}, password)),
+      forAdmin ? el('a', { class: 'btn', href: 'admin.html' }, 'Back to the dashboard') : el('a', { class: 'btn primary', href: 'home.html' }, 'Continue to my papers')));
+  } catch (x) { err.textContent = x.message; err.hidden = false; }
+  btn.disabled = false;
+});
+</script>
+</body>
+</html>

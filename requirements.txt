@@ -1,0 +1,5 @@
+# For the local scripts only (the website runs on GitHub Pages + Supabase).
+# scripts/import_pdf.py also needs docling (it is in the main project venv).
+beautifulsoup4==4.15.0
+lxml==6.2.1
+requests==2.34.2

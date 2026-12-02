@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="build" content="dev">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Reader · Reading study</title>
+<link rel="stylesheet" href="css/common.css">
+<link rel="stylesheet" href="css/reader.css">
+</head>
+<body>
+<header class="bar">
+  <a class="btn small" href="home.html" id="home" title="Back to my papers">← Papers</a>
+  <div class="title" id="title">Loading…</div>
+  <span class="phase pill" id="phase" hidden></span>
+  <div class="tools">
+    <button class="btn small" id="btn-outline" title="Sections (O)">☰ Sections</button>
+    <button class="btn small" id="btn-search" title="Search (Ctrl+F)">⌕ Search</button>
+    <span class="zoom" role="group" aria-label="Text size">
+      <button class="btn small" id="zoom-out" title="Smaller text (Ctrl −)">A−</button>
+      <button class="btn small" id="zoom-in" title="Larger text (Ctrl +)">A+</button>
+    </span>
+    <button class="btn small" id="btn-marks" hidden title="My marks">✎ My marks</button>
+    <button class="btn small primary" id="btn-finish">Finish paper</button>
+  </div>
+  <div class="progress"><i id="progress"></i></div>
+</header>
+
+<main id="doc" tabindex="-1" aria-live="off"></main>
+
+<aside id="outline" class="drawer" hidden aria-label="Sections">
+  <div class="drawer-head"><b>Sections</b><button class="btn small" data-close>✕</button></div>
+  <nav id="outline-list"></nav>
+</aside>
+
+<aside id="marks" class="drawer right" hidden aria-label="My marks">
+  <div class="drawer-head"><b>My marks</b><button class="btn small" data-close>✕</button></div>
+  <div id="marks-list" class="stack"></div>
+</aside>
+
+<div id="search" class="overlay-top" hidden>
+  <div class="search-box card">
+    <div class="row"><input id="search-q" type="text" placeholder="Search this paper" autocomplete="off"><button class="btn small" data-close>✕</button></div>
+    <div id="search-results"></div>
+  </div>
+</div>
+
+<div id="viewer" class="viewer" hidden>
+  <div class="viewer-bar">
+    <span id="viewer-label"></span><span class="spacer"></span>
+    <button class="btn small" id="v-out" title="Zoom out">−</button>
+    <span id="v-scale" class="small">100%</span>
+    <button class="btn small" id="v-in" title="Zoom in">+</button>
+    <button class="btn small" id="v-fit">Fit</button>
+    <button class="btn small" id="v-close">Close ✕</button>
+  </div>
+  <div class="viewer-stage" id="v-stage"><div class="viewer-content" id="v-content"></div></div>
+  <div class="viewer-hint small">Scroll or pinch to zoom · drag to move · Esc to close</div>
+</div>
+
+<div id="modal" class="modal" hidden></div>
+<div id="mark-pop" class="mark-pop" hidden><button class="btn small primary" id="mark-sel">✎ Mark selection</button></div>
+<div id="help" class="help small" hidden></div>
+
+<script type="module" src="js/reader.js"></script>
+</body>
+</html>

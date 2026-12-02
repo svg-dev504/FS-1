@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="build" content="dev">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>My papers · Reading study</title>
+<link rel="stylesheet" href="css/common.css">
+<style>
+  .paper { display: flex; gap: 16px; align-items: center; }
+  .paper .n { font-size: 1.4rem; font-weight: 650; color: var(--ink-3); width: 1.6em; text-align: center; }
+  .paper .t { font-family: var(--serif); font-size: 1.08rem; }
+  .bar { height: 4px; background: var(--surface-2); border-radius: 2px; overflow: hidden; margin-top: 8px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  @media (max-width: 560px) { .paper { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<main class="page stack">
+  <div class="row"><div class="brand">Paper reading study</div><span class="spacer"></span><span id="who" class="muted small"></span><button class="btn small" id="out">Sign out</button></div>
+  <div class="card stack">
+    <h1 id="h">Your papers</h1>
+    <p class="muted" id="intro" style="margin:0"></p>
+  </div>
+  <div id="list" class="stack"></div>
+</main>
+<script type="module">
+import { recordVisit, requireRole, rpc, signOut } from './js/sb.js';
+import { el } from './js/ui.js';
+
+const me = await requireRole('participant');
+recordVisit('open_home');
+document.getElementById('out').onclick = signOut;
+const p = me.profile;
+document.getElementById('who').textContent = `${p.name || ''} · ${p.code}`;
+document.getElementById('intro').textContent = {
+  reading: 'Read the papers in the order shown, the way you normally would. The reader shows one passage at a time; move with the mouse wheel, the arrow keys, or by clicking a passage. You can stop and come back later — the reader remembers where you were.',
+  annotation: 'Please go back through the papers and mark the places you found difficult: passages that were hard to follow, figures or parts of figures that were hard to find or interpret, and figures or tables you kept going back to. Use your own words wherever the labels do not fit.',
+  done: 'Thank you — you have finished the reading part of the study.',
+}[p.phase];
+if (p.phase === 'annotation') document.getElementById('h').textContent = 'Mark what was difficult';
+const papers = await rpc('my_papers');
+const list = document.getElementById('list');
+if (!papers.length) list.append(el('p', { class: 'card muted' }, 'No papers have been assigned to you yet.'));
+papers.forEach((a, i) => {
+  const progress = a.status === 'finished' ? 1 : a.last_index != null && a.n_blocks ? (a.last_index + 1) / a.n_blocks : 0;
+  const label = p.phase === 'annotation' ? 'Annotate' : a.status === 'not_started' ? 'Start reading' : a.status === 'finished' ? 'Open again' : 'Continue';
+  list.append(el('div', { class: 'card paper' },
+    el('div', { class: 'n' }, i + 1),
+    el('div', { style: 'flex:1;min-width:200px' },
+      el('div', { class: 't' }, a.title),
+      el('div', { class: 'small muted' }, a.status === 'finished' ? 'Finished' : a.status === 'reading' ? `In progress · ${Math.round(progress * 100)}%` : 'Not started'),
+      el('div', { class: 'bar' }, el('i', { style: { width: `${Math.round(progress * 100)}%` } }))),
+    p.phase === 'done' ? null : el('a', { class: 'btn' + (a.status !== 'finished' || p.phase === 'annotation' ? ' primary' : ''), href: `read.html?paper=${encodeURIComponent(a.paper_id)}` }, label)));
+});
+</script>
+</body>
+</html>

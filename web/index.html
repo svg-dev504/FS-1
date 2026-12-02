@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="build" content="dev">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Sign in · Reading study</title>
+<link rel="stylesheet" href="css/common.css">
+<style>
+  .login { max-width: 400px; margin: 10vh auto 0; }
+  label { display: block; font-weight: 550; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<main class="page login">
+  <div class="card stack">
+    <div>
+      <div class="brand">Paper reading study</div>
+      <p class="muted small" style="margin:.3em 0 0">Sign in with the login ID and password you were given.</p>
+    </div>
+    <form id="f" class="stack" autocomplete="on">
+      <div><label for="u">Login ID</label><input id="u" type="text" autocomplete="username" required autofocus placeholder="e.g. P03"></div>
+      <div><label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required></div>
+      <p id="err" class="error small" hidden></p>
+      <button class="btn primary" type="submit" id="go">Sign in</button>
+    </form>
+    <p class="small muted" id="reg" hidden>First time here? <a href="register.html">Fill in the background questionnaire</a> to get your login.</p>
+  </div>
+</main>
+<script type="module">
+import { configured, notConfigured, rpc, signIn, whoAmI } from './js/sb.js';
+if (!configured) notConfigured();
+else {
+  const next = new URLSearchParams(location.search).get('next');
+  const go = (me) => { location.href = next && /^[a-z]+\.html/.test(next) ? next : (me.role === 'admin' ? 'admin.html' : 'home.html'); };
+  const me = await whoAmI().catch(() => null);
+  if (me && me.role) go(me);
+  rpc('registration_open').then((open) => { if (open) document.getElementById('reg').hidden = false; }).catch(() => {});
+  document.getElementById('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = document.getElementById('err'), btn = document.getElementById('go');
+    err.hidden = true; btn.disabled = true;
+    try {
+      const who = await signIn(u.value, p.value);
+      if (!who.role) throw new Error('This account is not part of the study.');
+      go(who);
+    } catch (x) { err.textContent = x.message; err.hidden = false; }
+    btn.disabled = false;
+  });
+}
+</script>
+</body>
+</html>

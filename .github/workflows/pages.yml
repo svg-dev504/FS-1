@@ -1,0 +1,59 @@
+# Publishes the web/ folder (and only that folder) to GitHub Pages on every push to main.
+# In the repository: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+name: Publish study website
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse to publish an unconfigured or unsafe site
+        shell: bash
+        run: |
+          if grep -q "YOUR-" web/config.js; then echo "web/config.js is not filled in"; exit 1; fi
+          key=$(grep -o "supabaseAnonKey: '[^']*'" web/config.js | cut -d"'" -f2)
+          case "$key" in
+            sb_secret_*) echo "web/config.js holds a SECRET key; use the publishable/anon key"; exit 1 ;;
+            sb_publishable_*) exit 0 ;;
+          esac
+          # Legacy keys are JWTs: the payload must say role "anon".
+          payload=$(echo "$key" | cut -d. -f2 | tr '_-' '/+')
+          while [ $(( ${#payload} % 4 )) -ne 0 ]; do payload="$payload="; done
+          role=$(echo "$payload" | base64 -d 2>/dev/null | grep -o '"role" *: *"[^"]*"' | grep -o '"[a-z_]*"$')
+          if [ "$role" != '"anon"' ]; then echo "web/config.js must hold the anon key (found role $role)"; exit 1; fi
+      - name: Stamp every file link with this build's id
+        # GitHub Pages lets browsers keep files for 10 minutes; versioned links
+        # make each update reach everyone at once (see the check in js/sb.js).
+        shell: bash
+        run: |
+          v=${GITHUB_SHA::10}
+          echo "$v" > web/version.txt
+          find web -type f \( -name '*.html' -o -name '*.js' \) -print0 | xargs -0 sed -i -E \
+            -e "s#(from ['\"]\.{1,2}/[^'\"?]+\.js)(['\"])#\1?v=$v\2#g" \
+            -e "s#((src|href)=\"(js|css)/[^\"?]+\.(js|css))\"#\1?v=$v\"#g" \
+            -e "s#<meta name=\"build\" content=\"dev\">#<meta name=\"build\" content=\"$v\">#"
+          grep -L "content=\"$v\"" web/*.html | grep . && { echo "pages missing the build id"; exit 1; } || true
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,32 @@
+// Load a paper bundle from the private storage bucket.
+import { sb } from './sb.js';
+
+const cache = new Map();
+
+export async function loadPaper(paperId, { assets = false } = {}) {
+  const key = `${paperId}|${assets}`;
+  if (cache.has(key)) return structuredClone(cache.get(key));
+  const { data, error } = await sb.storage.from('papers').download(`${paperId}/paper.json`);
+  if (error) throw new Error('This paper could not be loaded (it is missing or not assigned to you).');
+  const paper = JSON.parse(await data.text());
+  paper.blocks.forEach((b, i) => { b.index = i; });
+  paper.assets = {};
+  if (assets) {
+    const names = new Set();
+    for (const b of paper.blocks) for (const m of (b.html || '').matchAll(/src="assets\/([^"]+)"/g)) names.add(m[1]);
+    const list = [...names];
+    for (let i = 0; i < list.length; i += 100) {
+      const chunk = list.slice(i, i + 100);
+      const { data: signed, error: e2 } = await sb.storage.from('papers').createSignedUrls(chunk.map((n) => `${paperId}/assets/${n}`), 12 * 3600);
+      if (e2) throw new Error('The figures of this paper could not be loaded.');
+      signed.forEach((s, k) => { if (s.signedUrl) paper.assets[chunk[k]] = s.signedUrl; });
+    }
+  }
+  cache.set(key, paper);
+  return structuredClone(paper);
+}
+
+// Point a block's images at their signed links.
+export function withAssets(html, paper) {
+  return (html || '').replace(/src="assets\/([^"]+)"/g, (_m, name) => `src="${paper.assets[name] || ''}"`);
+}
