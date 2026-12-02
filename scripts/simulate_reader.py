@@ -4,8 +4,11 @@ analysis can be checked without a person. Its events are stored like any
 other participant's, so use a test participant (delete it afterwards on the
 dashboard).
 
-    .venv\\Scripts\\python.exe scripts\\simulate_reader.py --url https://<ref>.supabase.co --anon-key <anon key>
-        --user P99 --password <its password> --paper <paper id> [--speed 20] [--minutes 12] [--seed 1]
+    .venv\\Scripts\\python.exe scripts\\simulate_reader.py --user P99 --password <its password>
+        [--paper <paper id>[,<paper id>...] | assigned] [--speed 20] [--minutes 12] [--seed 1]
+
+(The Supabase address and key default to the ones in web/config.js. To run several
+test participants at once for a live demonstration, see scripts/demo_readers.py.)
 
 The reading model: mostly forward, one block at a time, dwell proportional to
 word count; when a paragraph cites a figure, sometimes jump to it, inspect and
@@ -15,7 +18,9 @@ idle spell and one hidden-tab spell.
 
 import argparse
 import random
+import re
 import time
+from pathlib import Path
 
 import requests
 
@@ -64,22 +69,37 @@ class Supa:
         return r.json()
 
 
+def site_config():
+    """The Supabase address and public key the website itself uses."""
+    text = (Path(__file__).resolve().parents[1] / 'web' / 'config.js').read_text(encoding='utf-8')
+    return {k: re.search(rf"{k}: '([^']*)'", text).group(1) for k in ('supabaseUrl', 'supabaseAnonKey')}
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--url', required=True)
-    ap.add_argument('--anon-key', required=True)
+    ap.add_argument('--url', default=None, help='default: supabaseUrl in web/config.js')
+    ap.add_argument('--anon-key', default=None, help='default: supabaseAnonKey in web/config.js')
     ap.add_argument('--user', required=True)
     ap.add_argument('--password', required=True)
-    ap.add_argument('--paper', required=True, help='paper id, or several separated by commas (read in that order)')
+    ap.add_argument('--paper', default='assigned',
+                    help='paper id, several separated by commas (read in that order), or "assigned": '
+                         'every paper assigned to the participant, in their order (default)')
     ap.add_argument('--speed', type=float, default=20.0, help='simulated seconds per real second')
     ap.add_argument('--minutes', type=float, default=12.0, help='simulated reading time')
     ap.add_argument('--seed', type=int, default=1)
     args = ap.parse_args()
     rng = random.Random(args.seed)
+    if not (args.url and args.anon_key):
+        cfg = site_config()
+        args.url, args.anon_key = args.url or cfg['supabaseUrl'], args.anon_key or cfg['supabaseAnonKey']
     db = Supa(args.url, args.anon_key)
     db.sign_in(args.user, args.password)
     db.visit('sign_in')
-    for paper_id in [p.strip() for p in args.paper.split(',') if p.strip()]:
+    if args.paper == 'assigned':
+        order = [p['paper_id'] for p in sorted(db.rpc('my_papers', {}), key=lambda p: p['ord'])]
+    else:
+        order = [p.strip() for p in args.paper.split(',') if p.strip()]
+    for paper_id in order:
         db.visit('open_home')
         time.sleep(rng.uniform(3, 8) / args.speed)
         read_paper(db, args, rng, paper_id)

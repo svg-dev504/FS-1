@@ -67,6 +67,15 @@ and write only their own events and marks; they never see conditions or
 researcher notes. Papers are in a private bucket readable only by the
 participants they are assigned to. The site holds only the public anon key.
 
+## Live demonstration without people
+Register a few TEST participants, assign them papers, and put their login IDs
+and passwords in `notes/demo_accounts.json` (`{"P03": {"password": "..."}}`;
+`notes/` is never committed). Then double-click `Start demo readers.bat` (or run
+`scripts/demo_readers.py`): each test participant signs in, reads its assigned
+papers in order at a chosen speed, and signs out, while the dashboard's Live
+tab shows it happening. Their data is stored like anyone's; remove the test
+participants afterwards.
+
 ## Tests
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -t .      # measures, importer, agent checks
@@ -79,7 +88,7 @@ cd tests\sql; npm install; node schema_test.mjs                   # schema + per
 web/                 the website (GitHub Pages): pages, css/, js/ (sb, reader, logger, live, data, analytics, charts)
 web/config.js        Supabase URL + anon key, reader options
 supabase/            schema.sql (tables, RLS, functions, storage, realtime), phone_alerts.sql (optional)
-scripts/             import_arxiv.py, import_pdf.py (docling), agent_note.py, simulate_reader.py
+scripts/             import_arxiv.py, import_pdf.py (docling), agent_note.py, simulate_reader.py, demo_readers.py, dev_server.py
 app/                 Python library for the scripts: analytics, ingest, agent (+ prompts/)
 analysis/analyze.py  export zip → CSV tables
 tests/               Python tests, tests/js parity, tests/sql schema tests
