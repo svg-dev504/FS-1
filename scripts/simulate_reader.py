@@ -32,7 +32,7 @@ class Supa:
     def rpc(self, name, args):
         r = requests.post(f'{self.url}/rest/v1/rpc/{name}', json=args, headers=self.headers(), timeout=30)
         r.raise_for_status()
-        return r.json()
+        return r.json() if r.content else None  # functions returning void send no body
 
     def sign_in(self, login_id, password):
         email = self.rpc('login_email', {'login_id': login_id})
@@ -50,6 +50,13 @@ class Supa:
         if r.status_code >= 300:
             raise SystemExit(f'Saving events failed: {r.status_code} {r.text[:200]}')
 
+    def visit(self, kind):
+        """Record a sign-in / paper-list / sign-out visit, as the website does."""
+        r = requests.post(f'{self.url}/rest/v1/visits', json={'kind': kind, 'client': 'simulated reader'}, timeout=30,
+                          headers=self.headers(Prefer='return=minimal'))
+        if r.status_code >= 300:
+            raise SystemExit(f'Saving a visit failed: {r.status_code} {r.text[:200]}')
+
     def download_paper(self, paper_id):
         r = requests.get(f'{self.url}/storage/v1/object/authenticated/papers/{paper_id}/paper.json', headers=self.headers(), timeout=60)
         if r.status_code != 200:
@@ -63,7 +70,7 @@ def main():
     ap.add_argument('--anon-key', required=True)
     ap.add_argument('--user', required=True)
     ap.add_argument('--password', required=True)
-    ap.add_argument('--paper', required=True)
+    ap.add_argument('--paper', required=True, help='paper id, or several separated by commas (read in that order)')
     ap.add_argument('--speed', type=float, default=20.0, help='simulated seconds per real second')
     ap.add_argument('--minutes', type=float, default=12.0, help='simulated reading time')
     ap.add_argument('--seed', type=int, default=1)
@@ -71,13 +78,22 @@ def main():
     rng = random.Random(args.seed)
     db = Supa(args.url, args.anon_key)
     db.sign_in(args.user, args.password)
+    db.visit('sign_in')
+    for paper_id in [p.strip() for p in args.paper.split(',') if p.strip()]:
+        db.visit('open_home')
+        time.sleep(rng.uniform(3, 8) / args.speed)
+        read_paper(db, args, rng, paper_id)
+    db.visit('sign_out')
+
+
+def read_paper(db, args, rng, paper_id):
     papers = {p['paper_id']: p for p in db.rpc('my_papers', {})}
-    if args.paper not in papers:
-        raise SystemExit(f'{args.paper} is not assigned to {args.user}')
-    if papers[args.paper]['familiarity_paper'] is None:
-        db.rpc('set_familiarity', {'pid': args.paper, 'paper_level': rng.randint(1, 3), 'topic_level': rng.randint(2, 5)})
-    blocks = db.download_paper(args.paper)['blocks']
-    sid = db.rpc('start_session', {'pid': args.paper, 'client': {'simulated': True}})['session_id']
+    if paper_id not in papers:
+        raise SystemExit(f'{paper_id} is not assigned to {args.user}')
+    if papers[paper_id]['familiarity_paper'] is None:
+        db.rpc('set_familiarity', {'pid': paper_id, 'paper_level': rng.randint(1, 3), 'topic_level': rng.randint(2, 5)})
+    blocks = db.download_paper(paper_id)['blocks']
+    sid = db.rpc('start_session', {'pid': paper_id, 'client': {'simulated': True}})['session_id']
     seq, clock, budget = 0, time.time() * 1000, args.minutes * 60000
 
     def emit(typ, block=None, data=None, wait_ms=0):
@@ -137,8 +153,13 @@ def main():
             move(min(len(blocks) - 1, i + 1), 'click')
         emit('scroll', state['cur'], {'dy': 120, 'inner': 0, 'n': 1}, wait_ms=dwell(b) * 0.5)
         move(state['i'] + 1, rng.choice(['wheel', 'wheel', 'key']))
+    finished = state['i'] >= len(blocks) - 1
+    if finished:
+        emit('paper_finish', state['cur'], {'phase': 'reading', 'at_index': state['i']}, wait_ms=3000)
+        db.rpc('finish_paper', {'pid': paper_id})
     emit('session_end', state['cur'], {'reason': 'simulated'}, wait_ms=1000)
-    print(f'sent {seq} events over {round((clock - started) / 60000, 1)} simulated minutes')
+    print(f'{args.user} {paper_id}: sent {seq} events over {round((clock - started) / 60000, 1)} simulated minutes'
+          + (' (finished)' if finished else ''))
 
 
 if __name__ == '__main__':
