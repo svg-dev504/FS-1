@@ -222,4 +222,5 @@ ol.howto li span { color: var(--ink-2); font-size: .93rem; }
 .tutorial .dots { display: flex; gap: 6px; justify-content: center; }
 .tutorial .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
 .tutorial .dots i.on { background: var(--mark); }
+/* Figure panels with a fixed width from the paper never stick out of the column. */
 .blk .ltx_minipage, .blk .ltx_figure_panel { max-width: 100%; }
