@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="build" content="dev">
+<script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Sign in · Reading study</title>
@@ -16,7 +17,7 @@
 <main class="page login">
   <div class="card stack">
     <div>
-      <div class="brand">Paper reading study</div>
+      <div class="row"><div class="brand">Paper reading study</div><span class="spacer"></span><button class="btn small theme-btn" data-theme-toggle type="button"></button></div>
       <p class="muted small" style="margin:.3em 0 0">Sign in with the login ID and password you were given.</p>
     </div>
     <form id="f" class="stack" autocomplete="on">

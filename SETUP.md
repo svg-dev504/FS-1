@@ -46,30 +46,28 @@ update public.study_settings set value = 'YOUR-LONG-RANDOM-TOPIC' where key = 'n
 ## 3. Before the first participant
 
 1. Sign in at the site with your e-mail → you land on the dashboard.
-2. **Participants → Registration**: set a study code. While a code is set,
-   people with the code can fill in the questionnaire (sign-in page link), or
-   you can press "Register a participant now" to fill it in together.
-3. Papers: on your machine
-   ```powershell
-   .venv\Scripts\python.exe scripts\import_arxiv.py 2401.01234v2 --out bundles
-   ..\venv\Scripts\python.exe scripts\import_pdf.py paper.pdf --id short-id --out bundles
-   ```
-   then **Papers → Upload paper bundle**. Open **Preview** and check every figure.
-   Set each section's role (method, results…) — the analysis uses it.
-4. Assign two papers per participant as condition A (theirs) and B (yours), then
-   **Counterbalance order**.
-5. Pilot: register a test participant, read for a few minutes in another
-   browser, mark something in the annotation phase, and check the dashboard,
-   the Analysis view and an **Export → Everything** download. Delete the test
-   participant afterwards. `scripts/simulate_reader.py` can drive a test
-   participant automatically.
+2. **Participants → + Add participant** for each person: it makes the next
+   login ID with a password. Give both to the person; at their first sign-in
+   they answer the questionnaire.
+3. Click the participant → **Papers** → **Assign a paper**: type the arXiv ID
+   (e.g. 2401.01234 or 2401.01234v2), say who picked it (they / you), press
+   **Assign**. The paper is fetched from arXiv, stored, and added to their
+   list. Press **Preview** and check the figures. Papers that have no HTML
+   version on arXiv cannot be assigned this way.
+4. Pilot: add a test participant, read for a few minutes in a private window,
+   turn pages back and forth, open a figure, **Close paper → Close for now**,
+   open it again (it continues on the same page as a new sitting), go on to the
+   last page, **Close paper → I have finished reading**, mark something in step 2
+   (marking), and check Live, Sittings,
+   Analysis and a **Data → Download everything**. Delete the test participant
+   afterwards.
 
 ## Things to know
 
 * **Free projects pause after about a week without activity.** Data is kept;
   un-pause from the Supabase dashboard. Open the dashboard at least weekly
   during the study.
-* **Back up**: Export → Everything after every session. Free projects have no
+* **Back up**: Data → Download everything after every session. Free projects have no
   point-in-time restore.
 * The dashboard's live view, sounds and desktop alerts work while the dashboard
   tab is open; phone alerts (optional) work always.

@@ -4,8 +4,21 @@
     {
       "name": "study-web",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["scripts/dev_server.py", "8766"],
+      "runtimeArgs": [
+        "scripts/dev_server.py",
+        "8766"
+      ],
       "port": 8766
+    },
+    {
+      "name": "reader-test",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "scripts/dev_server.py",
+        "8767",
+        "."
+      ],
+      "port": 8767
     }
   ]
 }

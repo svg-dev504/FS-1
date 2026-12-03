@@ -278,7 +278,8 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             el.decompose()
         if b['type'] == 'figure' and not node.find(['img', 'svg', 'table', 'math']) and                 not node.find(class_=re.compile('ltx_tabular|ltx_listing')):
             missing_assets.append(f"{b.get('label') or b['id']}: no image in the source HTML")
-        caption = node.find('figcaption') if b['type'] in ('figure', 'table', 'algorithm') else None
+        # The float's own caption (a direct child), not the first sub-figure's.
+        caption = node.find('figcaption', recursive=False) if b['type'] in ('figure', 'table', 'algorithm') else None
         out_blocks.append({
             'id': b['id'],
             'index': index,

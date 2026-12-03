@@ -127,6 +127,74 @@ export function traceChart(root, { visits, pauses = [], blocks, sections, episod
   };
 }
 
+// Page path: x = reading time (breaks between sittings collapsed and marked),
+// y = page (page 1 at the top). Each page visit is a horizontal segment, joined
+// by thin vertical moves; pages with a figure or table are shaded; flips
+// shorter than the settle time are drawn faint.
+export function pageChart(root, { visits, nPages, figurePages = new Set(), pauses = [], settleMs = 1500 }, { height = 300 } = {}) {
+  root.replaceChildren();
+  if (!visits.length) { root.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'No reading data yet.' })); return { highlight() {} }; }
+  const W = root.clientWidth || 800, H = height, m = { l: 46, r: 12, t: 10, b: 30 };
+  const BREAK = 5 * 60000, KEEP = 30000;
+  const cuts = [];
+  for (let k = 1; k < visits.length; k++) {
+    const gap = visits[k].start - visits[k - 1].end;
+    if (gap > BREAK) cuts.push([visits[k - 1].end, visits[k].start, gap - KEEP]);
+  }
+  const warp = (t) => { let w = t; for (const [a, b, r] of cuts) { if (t >= b) w -= r; else if (t > a) w -= Math.min(r, t - a); } return w; };
+  const t0 = visits[0].start, t1 = Math.max(...visits.map((v) => v.end));
+  const span = Math.max(60000, warp(t1) - warp(t0));
+  const n = Math.max(nPages || 1, ...visits.map((v) => v.page));
+  const x = (t) => m.l + ((warp(t) - warp(t0)) / span) * (W - m.l - m.r);
+  const rowH = (H - m.t - m.b) / n;
+  const y = (pg) => m.t + (pg - 0.5) * rowH;
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'viz' });
+  for (let pg = 1; pg <= n; pg++) {
+    if (figurePages.has(pg)) svg.append(s('rect', { x: m.l, y: m.t + (pg - 1) * rowH, width: W - m.l - m.r, height: rowH, class: 'band fig-band' }));
+    if (n <= 24 || pg === 1 || pg % 5 === 0 || pg === n) svg.append(s('text', { x: m.l - 6, y: y(pg) + 4, class: 'axis-label', 'text-anchor': 'end' }, `p${pg}`));
+  }
+  cuts.forEach(([a, b, r]) => {
+    const cx = (x(a) + x(b)) / 2;
+    svg.append(s('line', { x1: cx, x2: cx, y1: m.t, y2: H - m.b, class: 'break' }));
+    svg.append(s('text', { x: cx + 3, y: m.t + 10, class: 'axis-label' }, `closed ${fmtDur(r + KEEP)}`));
+  });
+  pauses.forEach((p) => svg.append(s('rect', { x: x(p.start), y: m.t, width: Math.max(1, x(p.end) - x(p.start)), height: H - m.t - m.b, class: 'pause' })));
+  const mins = span / 60000;
+  const xw = (wm) => m.l + (wm * 60000 / span) * (W - m.l - m.r);
+  ticks(mins, Math.max(3, Math.floor(W / 120))).forEach((v) => {
+    svg.append(s('line', { x1: xw(v), x2: xw(v), y1: m.t, y2: H - m.b, class: 'grid' }));
+    svg.append(s('text', { x: xw(v), y: H - 10, class: 'axis-label', 'text-anchor': 'middle' }, `${v}m`));
+  });
+  let path = '';
+  visits.forEach((v, k) => { path += `${k ? 'L' : 'M'}${x(v.start)},${y(v.page)} L${x(v.end)},${y(v.page)} `; });
+  svg.append(s('path', { d: path, class: 'trace-move' }));
+  visits.forEach((v) => {
+    svg.append(s('line', { x1: x(v.start), x2: Math.max(x(v.start) + 2, x(v.end)), y1: y(v.page), y2: y(v.page),
+      class: `trace-seg ${figurePages.has(v.page) ? 'vis' : 'txt'}`, opacity: v.active_ms < settleMs ? 0.35 : 1 }));
+  });
+  const hl = s('g', { class: 'hl' }); svg.append(hl);
+  const cross = s('line', { y1: m.t, y2: H - m.b, class: 'cross', visibility: 'hidden' });
+  svg.append(cross);
+  const hit = s('rect', { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: 'transparent' });
+  svg.append(hit);
+  hit.addEventListener('mousemove', (e) => {
+    const r = svg.getBoundingClientRect();
+    const px = (e.clientX - r.left) * (W / r.width);
+    const v = visits.find((q) => x(q.start) <= px && px <= Math.max(x(q.end), x(q.start) + 2)) || visits.reduce((a, q) => (Math.abs(x(q.start) - px) < Math.abs(x(a.start) - px) ? q : a));
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+    showTip(e, `<b>Page ${v.page}</b>${figurePages.has(v.page) ? ' · has a figure/table' : ''}<br>at ${fmtDur(warp(v.start) - warp(t0))} of reading · ${fmtDur(v.active_ms)} on the page<br><span class="muted">${v.method ? `via ${esc(v.method)}` : ''}</span>`);
+  });
+  hit.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); });
+  root.append(svg);
+  return {
+    highlight(ep) {
+      hl.replaceChildren();
+      if (!ep || ep.start == null) return;
+      hl.append(s('rect', { x: x(ep.start), y: m.t, width: Math.max(3, x(ep.end ?? ep.start) - x(ep.start)), height: H - m.t - m.b, class: 'ep-hl' }));
+    },
+  };
+}
+
 // Dwell strip: one cell per block in paper order, shade = active time
 // (sequential blue), visual blocks outlined in orange below the strip.
 export function dwellStrip(root, { blocks, dwell, sections }) {

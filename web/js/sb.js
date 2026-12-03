@@ -1,6 +1,7 @@
 // The Supabase client and the sign-in helpers every page uses.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.3/+esm';
 import { CONFIG } from '../config.js';
+export { currentTheme } from './theme.js';   // also applies the theme buttons on every page
 
 // After an update, a browser may keep the previous copy of a page for a few
 // minutes. The published site carries its build id in each page and in
@@ -88,6 +89,11 @@ export async function requireRole(role) {
   const me = await whoAmI();
   if (!me || (role && me.role !== role && !(role === 'any' && me.role))) {
     location.href = 'index.html?next=' + encodeURIComponent(location.pathname.split('/').pop() + location.search);
+    throw new Error('redirecting');
+  }
+  // A participant whose login the researcher made answers the questionnaire first.
+  if (me.role === 'participant' && me.profile?.questionnaire_done === false && !/register\.html$/.test(location.pathname)) {
+    location.href = 'register.html?first=1';
     throw new Error('redirecting');
   }
   return me;

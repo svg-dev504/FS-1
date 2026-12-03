@@ -20,13 +20,15 @@ create table auth.users (id uuid primary key default gen_random_uuid(), email te
   raw_user_meta_data jsonb, updated_at timestamptz);
 create function auth.uid() returns uuid language sql stable as
   $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-create table storage.buckets (id text primary key, name text, public boolean);
+create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
 create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
 alter table storage.objects enable row level security;
 create function storage.foldername(name text) returns text[] language sql immutable as
   $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
 create function extensions.crypt(text, text) returns text language sql as $$ select 'bcrypt:' || $1 $$;
 create function extensions.gen_salt(text) returns text language sql as $$ select 'salt' $$;
+create function extensions.gen_random_bytes(int) returns bytea language sql volatile as
+  $$ select decode(md5(random()::text) || md5(random()::text), 'hex') $$;
 create publication supabase_realtime;
 grant usage on schema public, auth, storage, extensions to anon, authenticated;
 grant select, insert, update, delete on storage.objects to authenticated;
@@ -86,6 +88,39 @@ ok(await as('anon', null, () => rows(`select public.login_email('p01') as e`)).t
 ok(await as('anon', null, () => fails(`select * from public.participants`, [], /permission denied/)), 'anon cannot read participants');
 ok(await as('anon', null, () => fails(`select * from public.study_settings`, [], /permission denied/)), 'anon cannot read the study code');
 
+// ---------- invites
+const invite = await as('authenticated', adminUser, async () => (await rows(`select public.admin_create_invite('for Cy') as r`))[0].r);
+ok(/^[A-Z2-9]{8}$/.test(invite.code) && invite.participant_code === 'P03', 'admin invite reserves the next ID: ' + JSON.stringify(invite));
+const invite2 = await as('authenticated', adminUser, async () => (await rows(`select public.admin_create_invite('') as r`))[0].r);
+ok(invite2.participant_code === 'P04' && invite2.code !== invite.code, 'a second invite reserves the ID after it');
+ok(await as('authenticated', u1.id, () => fails(`select public.admin_create_invite('x')`, [], /admins only/)), 'participants cannot make invites');
+ok(await as('anon', null, () => fails(`select * from public.invites`, [], /permission denied/)), 'anon cannot list invites');
+ok(await as('authenticated', u1.id, () => rows(`select * from public.invites`)).then((r) => r.length === 0), 'participants cannot list invites');
+ok(await as('anon', null, () => rows(`select public.check_enroll_code($1) as o`, [invite.code.toLowerCase() + ' '])).then((r) => r[0].o), 'invite code accepted by check (any case, spaces trimmed)');
+const u3 = await signup(answers({ enroll_code: invite2.code.toLowerCase(), name: 'Cy Example' }));
+ok(u3.raw_user_meta_data.code === 'P04', 'sign-up with an invite gets the reserved ID: ' + JSON.stringify(u3.raw_user_meta_data));
+ok((await rows(`select used_by from public.invites where code = $1`, [invite2.code]))[0].used_by === u3.id, 'invite marked as used');
+ok(await fails(`insert into auth.users (email, raw_user_meta_data) values ('y@p.test', $1)`, [answers({ enroll_code: invite2.code })], /wrong study code/), 'a used invite cannot be used again');
+ok(await as('anon', null, () => rows(`select public.check_enroll_code($1) as o`, [invite2.code])).then((r) => !r[0].o), 'a used invite fails the check');
+const u4 = await signup(answers({ name: 'Di Example' }));
+ok(u4.raw_user_meta_data.code === 'P05', 'the shared study code skips reserved IDs: ' + u4.raw_user_meta_data.code);
+
+// ---------- researcher-made logins (questionnaire at first sign-in)
+const inv3 = await as('authenticated', adminUser, async () => (await rows(`select public.admin_create_invite('made by researcher') as r`))[0].r);
+const u5 = await signup({ study_role: 'participant', enroll_code: inv3.code, answers_later: 'true' });
+ok(u5.raw_user_meta_data.code === inv3.participant_code && inv3.participant_code === 'P06', 'researcher-made login gets the reserved ID without answers: ' + inv3.participant_code);
+ok((await rows(`select questionnaire_done from public.participants where user_id = $1`, [u5.id]))[0].questionnaire_done === false, 'it is marked as questionnaire not done');
+ok(await fails(`insert into auth.users (email, raw_user_meta_data) values ('z@p.test', $1)`, [{ study_role: 'participant', enroll_code: 'garden-42', answers_later: 'true' }], /invite code not valid/), 'skipping the questionnaire needs a researcher invite, not the shared code');
+ok((await rows(`select questionnaire_done from public.participants where user_id = $1`, [u1.id]))[0].questionnaire_done === true, 'self-registered participants count as done');
+await as('authenticated', u5.id, async () => {
+  ok(await fails(`select public.submit_questionnaire($1)`, [{ name: 'Ed' }], /gender missing/), 'questionnaire answers are checked');
+  await db.query(`select public.submit_questionnaire($1)`, [answers({ name: 'Ed Example' })]);
+  ok(await fails(`select public.submit_questionnaire($1)`, [answers({ name: 'Again' })], /already done/), 'the questionnaire is answered once');
+});
+const ed = (await rows(`select name, role, questionnaire_done, paper_kinds from public.participants where user_id = $1`, [u5.id]))[0];
+ok(ed.name === 'Ed Example' && ed.role === 'PhD scholar' && ed.questionnaire_done && ed.paper_kinds.length === 1, 'answers saved at first sign-in: ' + JSON.stringify(ed));
+ok(await as('anon', null, () => fails(`select public.submit_questionnaire($1)`, [answers()], /permission denied/)), 'anon cannot submit answers');
+
 // ---------- admin setup
 await as('authenticated', adminUser, async () => {
   await db.query(`insert into public.papers (id, title, source, n_blocks) values ('alpha', 'Alpha', 'arxiv', 10), ('beta', 'Beta', 'pdf', 8)`);
@@ -134,8 +169,25 @@ await as('authenticated', u1.id, async () => {
   ok(await fails(`insert into public.events (session_id, seq, t_client, type, data) values ($1, 5, 1, 'scroll', $2)`, [sid, { big: 'x'.repeat(9000) }], /check constraint/), 'oversized event data rejected');
   const mine = await rows(`select last_block, last_index, status from public.my_papers() where paper_id = 'alpha'`);
   ok(mine[0].last_block === 'b0007' && mine[0].last_index === 6 && mine[0].status === 'reading', 'focus event records resume position');
+  await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 7, 1800, 'page', 'b0009', '{"page": 4, "n_pages": 12, "from": 3, "method": "key"}')`, [sid]);
+  const pg = await rows(`select last_block, last_page, n_pages from public.my_papers() where paper_id = 'alpha'`);
+  ok(pg[0].last_block === 'b0009' && pg[0].last_page === 4 && pg[0].n_pages === 12, 'page event records the page to resume on');
+  ok(await fails(`select public.finish_reading('alpha')`, [], /last page first/), 'reading cannot be finished before the last page');
+  ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('alpha', 'b1', 'block', 'x')`, [], /after finishing reading/), 'no marks while reading');
+  await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 8, 1900, 'page', 'b0099', '{"page": 12, "n_pages": 12, "from": 11, "method": "key"}')`, [sid]);
+  ok((await rows(`select reached_end from public.my_papers() where paper_id = 'alpha'`))[0].reached_end === true, 'the last page records that the end was reached');
   await db.query(`insert into public.events (session_id, seq, t_client, type, data) values ($1, 6, 2000, 'session_end', '{"reason":"pagehide"}')`, [sid]);
   ok((await rows(`select end_reason from public.reading_sessions where id = $1`, [sid]))[0].end_reason === 'pagehide', 'session_end closes the session');
+  await db.query(`select public.finish_reading('alpha')`);
+  ok((await rows(`select status from public.my_papers() where paper_id = 'alpha'`))[0].status === 'marking', 'finishing reading moves the paper to marking');
+  await db.query(`select public.finish_reading('alpha')`);   // twice is harmless
+});
+// a marking sitting: only its opening and closing are kept
+const sidM = await as('authenticated', u1.id, async () => (await rows(`select public.start_session('alpha', '{}') as s`))[0].s);
+ok(sidM.phase === 'annotation', 'a sitting on a paper being marked is a marking sitting');
+await as('authenticated', u1.id, async () => {
+  await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 1, 3000, 'session_start', null, '{}'), ($1, 2, 3100, 'focus', 'b0002', '{}'), ($1, 3, 3200, 'scroll', null, '{}')`, [sidM.session_id]);
+  ok((await rows(`select type from public.events where session_id = $1`, [sidM.session_id])).map((r) => r.type).join() === 'session_start', 'nothing is logged while marking except the sitting itself');
 });
 await as('authenticated', u2.id, async () => {
   ok((await rows(`select * from public.events`)).length === 0, 'P02 cannot read P01 events');
@@ -145,7 +197,10 @@ await as('authenticated', u2.id, async () => {
 await as('authenticated', u1.id, async () => {
   const a = (await rows(`insert into public.annotations (paper_id, block_id, kind, start_offset, end_offset, quote, label_id)
                          values ('alpha', 'b0003', 'text', 4, 20, 'some words', 1) returning id, phase`))[0];
-  ok(a.phase === 'reading', 'annotation phase set by the database');
+  ok(a.phase === 'annotation', 'annotation phase set by the database');
+  const n = (await rows(`insert into public.annotations (paper_id, block_id, kind, note) values ('alpha', 'b0004', 'note', 'lost here') returning kind`))[0];
+  ok(n.kind === 'note', 'a sticky note needs no label');
+  ok(await fails(`insert into public.annotations (paper_id, block_id, kind, note) values ('alpha', 'b0004', 'note', '  ')`, [], /check constraint/), 'a sticky note needs words');
   ok(await fails(`insert into public.annotations (paper_id, block_id, kind) values ('alpha', 'b0003', 'block')`, [], /check constraint/), 'a mark needs a label or own words');
   ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('gamma', 'b1', 'block', 'x')`, [], /not assigned|foreign key/), 'cannot mark an unassigned paper');
   await db.query(`update public.annotations set block_id = 'b9999', custom_label = 'my words', note = 'n' where id = $1`, [a.id]);
@@ -156,6 +211,45 @@ await as('authenticated', u1.id, async () => {
 });
 await as('authenticated', u2.id, async () => {
   ok((await rows(`update public.annotations set note = 'hack' returning id`)).length === 0, 'P02 cannot edit P01 marks');
+});
+
+// ---------- screenshots
+await as('authenticated', u1.id, async () => {
+  const mid = sidM.session_id;
+  await db.query(`insert into storage.objects (bucket_id, name) values ('screens', $1)`, [`${u1.id}/${mid}/1.jpg`]);
+  ok(await fails(`insert into storage.objects (bucket_id, name) values ('screens', $1)`, [`${u2.id}/${sid2}/1.jpg`], /row-level security/), 'cannot upload into another participant\'s screenshot folder');
+  ok(await fails(`insert into public.screenshots (session_id, t_client, trigger, path) values ($1, 1, 'random', $2)`, [sid, `${u1.id}/${sid}/9.jpg`], /only while marking/), 'no screenshots while reading');
+  const r = await db.query(`insert into public.screenshots (session_id, t_client, trigger, block_id, path, paper_id, phase) values ($1, 1700, 'ref_click', 'b0007', $2, 'beta', 'x')`, [mid, `${u1.id}/${mid}/1.jpg`]);
+  ok(r.affectedRows === 1, 'participant records own screenshot (without reading it back)');
+  ok(await fails(`insert into public.screenshots (session_id, t_client, trigger, path) values ($1, 1, 'random', $2)`, [mid, `${u2.id}/${mid}/2.jpg`], /path must be/), 'screenshot path must be in own folder');
+  ok(await fails(`insert into public.screenshots (session_id, t_client, trigger, path) values ($1, 1, 'random', $2)`, [sid2, `${u1.id}/${sid2}/2.jpg`], /unknown session/), 'cannot record a screenshot for another session');
+  ok(await fails(`insert into public.screenshots (session_id, t_client, trigger, path) values ($1, 1, 'keystrokes', $2)`, [mid, `${u1.id}/${mid}/3.jpg`], /check constraint/), 'unknown screenshot triggers rejected');
+  ok((await rows(`select * from public.screenshots`)).length === 0, 'participants cannot list screenshots');
+  ok((await rows(`select name from storage.objects where bucket_id = 'screens'`)).length === 0, 'participants cannot download screenshots');
+});
+await as('authenticated', adminUser, async () => {
+  const s = await rows(`select paper_id, phase, trigger from public.screenshots`);
+  ok(s.length === 1 && s[0].paper_id === 'alpha' && s[0].phase === 'annotation', 'screenshot paper and phase come from the session');
+  ok((await rows(`select name from storage.objects where bucket_id = 'screens'`)).length === 1, 'admin can read screenshot files');
+});
+
+// ---------- recordings
+await as('authenticated', u1.id, async () => {
+  const mid = sidM.session_id;
+  await db.query(`insert into storage.objects (bucket_id, name) values ('recordings', $1)`, [`${u1.id}/${mid}/1.json.gz`]);
+  ok(await fails(`insert into public.recordings (session_id, k, t_start, t_end, path) values ($1, 1, 1, 2, $2)`, [sid, `${u1.id}/${sid}/1.json.gz`], /only while marking/), 'no recordings while reading');
+  ok(await fails(`insert into storage.objects (bucket_id, name) values ('recordings', $1)`, [`${u2.id}/${sid2}/1.json.gz`], /row-level security/), 'cannot upload into another participant\'s recording folder');
+  const r = await db.query(`insert into public.recordings (session_id, k, t_start, t_end, n_events, bytes, path) values ($1, 1, 1000, 51000, 300, 9000, $2)`, [mid, `${u1.id}/${mid}/1.json.gz`]);
+  ok(r.affectedRows === 1, 'participant records own recording');
+  ok(await fails(`insert into public.recordings (session_id, k, t_start, t_end, path) values ($1, 2, 1, 2, $2)`, [mid, `${u2.id}/${mid}/2.json.gz`], /path must be/), 'recording path must be in own folder');
+  ok(await fails(`insert into public.recordings (session_id, k, t_start, t_end, path) values ($1, 2, 1, 2, $2)`, [sid2, `${u1.id}/${sid2}/2.json.gz`], /unknown session/), 'cannot record for another session');
+  ok((await rows(`select * from public.recordings`)).length === 0, 'participants cannot list recordings');
+  ok((await rows(`select name from storage.objects where bucket_id = 'recordings'`)).length === 0, 'participants cannot download recordings');
+});
+await as('authenticated', adminUser, async () => {
+  const r = await rows(`select paper_id, phase from public.recordings`);
+  ok(r.length === 1 && r[0].paper_id === 'alpha', 'recording paper comes from the session');
+  ok((await rows(`select name from storage.objects where bucket_id = 'recordings'`)).length === 1, 'admin can read recording files');
 });
 
 // ---------- sign-ins
@@ -174,7 +268,7 @@ await as('authenticated', adminUser, async () => {
 
 // ---------- admin powers
 await as('authenticated', adminUser, async () => {
-  ok((await rows(`select * from public.events`)).length === 3, 'admin reads all events');
+  ok((await rows(`select * from public.events`)).length === 6, 'admin reads all events');
   ok((await rows(`select value from public.study_settings`))[0].value === 'garden-42', 'admin reads the study code');
   await db.query(`insert into public.annotation_codes values ($1, '["terminology"]', 'ask about it')`, [globalThis.markId]);
   await db.query(`update public.participants set phase = 'annotation' where code = 'P01'`);
@@ -189,12 +283,19 @@ ok(await as('authenticated', u1.id, () => rows(`select phase from public.partici
 await as('authenticated', adminUser, () => db.query(`select public.admin_delete_participant($1)`, [u2.id]));
 ok((await rows(`select count(*)::int n from public.events where participant_id = $1`, [u2.id]))[0].n === 0 &&
    (await rows(`select count(*)::int n from public.reading_sessions where participant_id = $1`, [u2.id]))[0].n === 0, 'deleting a participant removes their data');
+// ---------- finishing marking
+await as('authenticated', u1.id, async () => {
+  ok(await fails(`select public.finish_marking('beta')`, [], /not being marked/), 'only a paper being marked can be finished');
+  await db.query(`select public.finish_marking('alpha')`);
+  ok((await rows(`select status from public.my_papers() where paper_id = 'alpha'`))[0].status === 'finished', 'finishing marking finishes the paper');
+  ok(await fails(`select public.start_session('alpha', '{}')`, [], /finished/), 'a finished paper does not open again');
+});
 // ---------- optional phone alerts (pg_net stood in by a table that records calls)
 await db.exec(`create schema net; create table net.calls (url text, body jsonb);
   create function net.http_post(url text, body jsonb) returns bigint language sql as
   $$ insert into net.calls values (url, body); select 1::bigint $$;`);
 await db.exec(readFileSync(new URL('../../supabase/phone_alerts.sql', import.meta.url), 'utf8').replace(/create extension if not exists pg_net;/, ''));
-const alertSid = await as('authenticated', u1.id, async () => (await rows(`select public.start_session('alpha', '{}') as s`))[0].s.session_id);
+const alertSid = await as('authenticated', u1.id, async () => (await rows(`select public.start_session('beta', '{}') as s`))[0].s.session_id);
 const logAs = (seq, type) => as('authenticated', u1.id, () => db.query(`insert into public.events (session_id, seq, t_client, type) values ($1, $2, 1, $3)`, [alertSid, seq, type]));
 await logAs(1, 'session_start');
 ok((await rows(`select count(*)::int n from net.calls`))[0].n === 0, 'no alerts while no topic is set');
@@ -213,7 +314,7 @@ await logAs(6, 'session_start');
 ok((await rows(`select count(*)::int n from public.events where session_id = $1`, [alertSid]))[0].n === 6, 'a failing alert never blocks the event');
 
 const pub = await rows(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' order by 1`);
-ok(pub.map((r) => r.tablename).join() === 'annotations,assignments,events,participants,visits', 'realtime publishes the live tables');
+ok(pub.map((r) => r.tablename).join() === 'annotations,assignments,events,participants,recordings,screenshots,visits', 'realtime publishes the live tables');
 
 console.log(`${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

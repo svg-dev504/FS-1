@@ -20,50 +20,86 @@ from tests.test_analytics import PAPER, cross_reading  # noqa: E402
 
 RANDOM_PAPER = {
     'id': 'rand', 'title': 'Random',
-    'sections': [{'id': f's{k}', 'title': f'{k} Part', 'level': 1, 'parent': None,
-                  'category': ['introduction', 'method', 'results', 'conclusion'][k % 4], 'first_block': None}
+    # Section names cover a numbered section, an unnumbered subsection, a
+    # title that starts with a capital letter but is no appendix, and an appendix.
+    'sections': [{'id': f's{k}', 'title': ['1 Part', 'Unnumbered part', 'A Study of parts', 'B Extra'][k], 'level': 1 + (k == 1),
+                  'parent': 's0' if k == 1 else None,
+                  'category': ['introduction', 'method', 'results', 'appendix'][k], 'first_block': None}
                  for k in range(4)],
     'blocks': [],
 }
 for i in range(24):
-    btype = 'figure' if i % 6 == 4 else 'table' if i % 6 == 5 and i > 10 else 'paragraph'
-    RANDOM_PAPER['blocks'].append({'id': f'b{i:02d}', 'type': btype, 'section': f's{i // 6}', 'label': f'Figure {i}' if btype != 'paragraph' else None,
-                                   'words': 40 + (i * 7) % 90, 'refs': []})
+    # Figures 4 and 10 have their caption as a unit of its own just after them.
+    btype = 'figure' if i % 6 == 4 else ('caption' if i < 12 else 'table') if i % 6 == 5 else 'paragraph'
+    label = None if btype == 'paragraph' else f'Figure {i - 1} caption' if btype == 'caption' else f'Figure {i}'
+    RANDOM_PAPER['blocks'].append({'id': f'b{i:02d}', 'type': btype, 'section': f's{i // 6}' if i < 23 else None, 'label': label,
+                                   'words': 40 + (i * 7) % 90, 'refs': [], **({'of': f'b{i - 1:02d}'} if btype == 'caption' else {})})
 for i, b in enumerate(RANDOM_PAPER['blocks']):
     if b['type'] == 'paragraph' and i % 3 == 0:
         target = RANDOM_PAPER['blocks'][min(23, (i // 6) * 6 + 4)]
         b['refs'] = [{'target': target['id'], 'kind': 'figure'}]
 
 
+# Pages of the random paper: 8 pages of 3 blocks each (the figure of each
+# section sits on the second page of that section).
+RANDOM_PAGES = {k + 1: [3 * k, 3 * k + 2] for k in range(8)}
+
+
 def random_stream(seed):
     rng = random.Random(seed)
     t, seq, events = 1_700_000_000_000.0 + seed * 1e7, 0, []
-    n = len(RANDOM_PAPER['blocks'])
+    n = len(RANDOM_PAGES)
 
     def ev(typ, block=None, session='s1', **data):
         nonlocal seq
         seq += 1
         events.append({'session_id': session, 'seq': seq, 't_client': t, 'type': typ, 'block_id': block, 'data': data})
+
+    focus = None
+
+    def set_focus(i, method, session, via=None):
+        nonlocal focus
+        frm = focus
+        if i == frm and method not in ('start', 'restore'):
+            return
+        b = RANDOM_PAPER['blocks'][i]
+        d = 0 if frm is None else i - frm
+        ev('focus', b['id'], session, method=method, via=via, distance=d, dir='forward' if d > 0 else 'backward' if d < 0 else 'none',
+           index=i, section=b['section'], **{'from': None if frm is None else RANDOM_PAPER['blocks'][frm]['id']})
+        focus = i
+
+    def page(to, frm, method, session):
+        d = 0 if frm is None else to - frm
+        rg = RANDOM_PAGES[to] if rng.random() > 0.05 else None
+        ev('page', RANDOM_PAPER['blocks'][RANDOM_PAGES[to][0]]['id'], session, page=to, method=method, distance=d,
+           dir='forward' if d > 0 else 'backward' if d < 0 else 'none', n_pages=n, range=rg,
+           **{'from': frm})
+        if rng.random() < 0.9:     # the focus follows the page (first passage forwards, last backwards)
+            i0, i1 = RANDOM_PAGES[to]
+            set_focus(focus if focus is not None and i0 <= focus <= i1 and method != 'restore' else i1 if d < 0 else i0, method, session, 'page')
     session = 's1'
-    cur = 0
-    ev('session_start', session=session)
-    ev('focus', RANDOM_PAPER['blocks'][0]['id'], session, method='start', dir='none', distance=0)
+    cur = 1
+    ev('session_start', session=session, tz=rng.choice([0, 330, -300]), n_pages=n)
+    page(1, None, 'start', session)
     for _ in range(rng.randint(20, 120)):
-        t += rng.choice([200, 800, 1500, 3000, 9000, 20000, 45000, 90000])
+        t += rng.choice([200, 800, 1500, 3000, 9000, 20000, 45000, 90000, 150000])
         r = rng.random()
+        here = RANDOM_PAPER['blocks'][RANDOM_PAGES[cur][0]]['id']
         if r < 0.55:
-            to = max(0, min(n - 1, cur + rng.choice([1, 1, 1, 2, -1, -3, 5, -6])))
-            d = to - cur
-            ev('focus', RANDOM_PAPER['blocks'][to]['id'], session, method=rng.choice(['wheel', 'key', 'click', 'ref', 'back', 'search', 'outline']),
-               dir='forward' if d > 0 else 'backward' if d < 0 else 'none', distance=d)
+            to = max(1, min(n, cur + rng.choice([1, 1, 1, 2, -1, -1, -3, 4, 0])))
+            page(to, cur, rng.choice(['key', 'button', 'wheel', 'swipe', 'search', 'marks', 'layout']), session)
             cur = to
+        elif r < 0.60 and focus is not None:     # the focus moves within the page
+            i0, i1 = RANDOM_PAGES[cur]
+            set_focus(rng.randint(i0, i1), rng.choice(['wheel', 'key', 'click', 'swipe', 'search']), session)
         elif r < 0.62:
-            ev('zoom', RANDOM_PAPER['blocks'][cur]['id'], session, target=rng.choice(['figure', 'text']),
+            ev('zoom', here, session, target=rng.choice(['figure', 'page']),
                **{'from': rng.choice([1, 1.5]), 'to': rng.choice([0.8, 2, 3])})
         elif r < 0.67:
-            ev('figure_open', RANDOM_PAPER['blocks'][cur]['id'], session)
+            fig = RANDOM_PAPER['blocks'][RANDOM_PAGES[cur][1]]['id']
+            ev('figure_open', fig, session)
             t += rng.choice([1000, 5000])
-            ev('figure_close', RANDOM_PAPER['blocks'][cur]['id'], session)
+            ev('figure_close', fig, session)
         elif r < 0.72:
             ev('visibility', None, session, state='hidden')
             t += rng.choice([5000, 70000, 200000])
@@ -73,16 +109,16 @@ def random_stream(seed):
             t += rng.choice([30000, 100000])
             ev('idle_end', None, session)
         elif r < 0.85:
-            ev('scroll', RANDOM_PAPER['blocks'][cur]['id'], session, dy=rng.randint(-300, 300), inner=rng.randint(0, 200), n=2)
+            ev('scroll', here, session, dy=rng.randint(-300, 300), **({'dist': rng.randint(0, 600)} if rng.random() < 0.7 else {}),
+               **({'wheel_dy': rng.randint(-500, 500), 'wheel_n': 3} if rng.random() < 0.6 else {}), n=2)
         elif r < 0.9:
-            ev(rng.choice(['heartbeat', 'search_query', 'ref_click', 'selection', 'window']), RANDOM_PAPER['blocks'][cur]['id'],
-               session, kind='figure')
+            ev(rng.choice(['heartbeat', 'search_query', 'ref_click', 'selection', 'window', 'paper_finish']), here, session, kind='figure')
         elif r < 0.93:
-            ev('session_end', None, session, reason='x')
+            ev('session_end', None, session, reason='close')
             session = f's{seq}'
-            t += 3_600_000
-            ev('session_start', session=session)
-            ev('focus', RANDOM_PAPER['blocks'][cur]['id'], session, method='restore', dir='none', distance=0)
+            t += rng.choice([600_000, 3_600_000, 30 * 3_600_000])
+            ev('session_start', session=session, tz=0)
+            page(cur, cur, 'restore', session)
     return events
 
 
@@ -91,8 +127,11 @@ def main():
     ap.add_argument('--real', nargs=2, metavar=('EVENTS', 'PAPER'))
     args = ap.parse_args()
     cases = [{'name': 'hand-built', 'paper': PAPER, 'events': cross_reading(), 'params': None}]
+    # The same, with the figure's caption still inside the figure: both copies split it off.
+    with_caption = {**PAPER, 'blocks': [dict(b, caption='Figure 1: a toy figure.') if b['type'] == 'figure' else b for b in PAPER['blocks']]}
+    cases.append({'name': 'caption-split', 'paper': with_caption, 'events': cross_reading(), 'params': None})
     for seed in range(200):
-        params = None if seed % 2 else {'settle_ms': [0, 800, 3000][seed % 3], 'pause_s': [30, 60, 120][seed % 3]}
+        params = None if seed % 2 else {'settle_ms': [0, 800, 3000][seed % 3], 'pause_s': [30, 60, 120][seed % 3], 'lookback_min_pages': [1, 2, 3][seed % 3]}
         cases.append({'name': f'random-{seed}', 'paper': RANDOM_PAPER, 'events': random_stream(seed), 'params': params})
     if args.real:
         cases.append({'name': 'real-recording', 'paper': json.loads(Path(args.real[1]).read_text(encoding='utf-8')),

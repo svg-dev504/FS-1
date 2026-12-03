@@ -1,0 +1,40 @@
+// Stand-in for web/js/sb.js so the real reader runs without Supabase (tests only).
+//   ?status=not_started|reading|marking   ?reached_end=1   ?fam=none   ?last_page=N   ?last_block=ID   ?role=admin
+export { currentTheme } from '/web/js/theme.js';
+import { CONFIG } from '/web/config.js';
+export { CONFIG };
+const qs = new URLSearchParams(location.search);
+const lastPage = qs.get('last_page') ? +qs.get('last_page') : null;
+const status = qs.get('status') || 'reading';
+window.__rpc = [];
+window.__db = [];
+export const q = async (x) => { const r = await x; if (r.error) throw r.error; return r.data ?? []; };
+export async function requireRole() { return { id: 'u1', role: qs.get('role') || 'participant', profile: { phase: 'reading', code: 'T01' } }; }
+export async function rpc(name, args = {}) {
+  window.__rpc.push([name, args]);
+  if (name === 'my_papers') return [{ paper_id: qs.get('paper'), title: 'Test paper', status, familiarity_paper: qs.get('fam') === 'none' ? null : 3,
+    last_page: lastPage, last_block: qs.get('last_block'), n_pages: null, reached_end: qs.get('reached_end') === '1' }];
+  if (name === 'start_session') return { session_id: 'sess-1', phase: status === 'marking' ? 'annotation' : 'reading' };
+  return null;
+}
+const LABELS = [
+  { id: 1, name: 'Difficult to follow', description: 'A passage that was hard to follow.', color: '#d1495b', scope: 'text' },
+  { id: 2, name: 'Hard to interpret visual', description: 'A figure or part of one that was hard to make sense of.', color: '#00798c', scope: 'figure' },
+  { id: 3, name: 'Too dense / cluttered', description: 'Too many elements to take in.', color: '#b5651d', scope: 'figure' },
+  { id: 4, name: 'Terminology unclear', description: 'A name or symbol that was unclear.', color: '#2e7d32', scope: 'any' },
+];
+let ids = 100;
+// A query chain: every call returns the chain; awaiting it gives the rows (labels), or the row written.
+function chain(table, row = null) {
+  return new Proxy(function () {}, {
+    get: (_t, k) => {
+      if (k === 'then') return (res) => res({ data: row ?? (table === 'labels' ? LABELS : []), error: null });
+      return (...a) => {
+        if (k === 'insert') { row = { id: ++ids, ...a[0], created_at: new Date().toISOString() }; window.__db.push([table, 'insert', row]); }
+        if (k === 'update') { row = { ...a[0] }; window.__db.push([table, 'update', row]); }
+        return chain(table, row);
+      };
+    },
+  });
+}
+export const sb = { channel: () => ({ on() { return this; }, subscribe() { return this; } }), from: (t) => chain(t), storage: { from: () => chain('storage') } };

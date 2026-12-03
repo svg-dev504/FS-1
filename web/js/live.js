@@ -4,11 +4,12 @@
 // Alarms are raised here whenever a participant's status changes.
 import { CONFIG, q, sb } from './sb.js';
 import { loadPaper } from './paper.js';
+import { blockNames } from './timeline.js';
 
 export const ALARM_TEXT = {
   signed_in: 'signed in', opened_home: 'opened their paper list', signed_out: 'signed out',
   started: 'started reading', resumed: 'resumed reading', idle: 'has been idle', away: 'switched away from the reader',
-  stalled: 'has gone silent (connection lost or tab closed?)', left: 'stopped reading', finished: 'finished a paper',
+  stalled: 'has gone silent (connection lost or tab closed?)', left: 'stopped reading', finished: 'finished reading a paper',
   annotation: 'added an annotation', phase: 'changed phase',
 };
 
@@ -24,7 +25,11 @@ export class Live {
   async lookup(paperId) {
     if (!paperId) return () => null;
     if (!this.papers.has(paperId)) {
-      try { const p = await loadPaper(paperId); this.papers.set(paperId, new Map(p.blocks.map((b) => [b.id, b]))); }
+      try {
+        const p = await loadPaper(paperId);
+        const names = blockNames(p);
+        this.papers.set(paperId, new Map(p.blocks.map((b) => [b.id, { ...b, name: names.get(b.id)?.name }])));
+      }
       catch (_) { this.papers.set(paperId, new Map()); }
     }
     const m = this.papers.get(paperId);
@@ -34,7 +39,7 @@ export class Live {
   base(p) {
     if (!this.state.has(p.user_id)) {
       this.state.set(p.user_id, { participant: p.user_id, code: p.code, phase: p.phase, alarm: p.alarm, status: 'offline',
-        paper_id: null, block: null, block_index: null, block_type: null, section: null, label: null, last_event_at: null, trace: [] });
+        paper_id: null, page: null, n_pages: null, block: null, block_index: null, block_type: null, section: null, label: null, name: null, last_event_at: null, trace: [], shot: null });
     }
     const st = this.state.get(p.user_id);
     Object.assign(st, { code: p.code, phase: p.phase, alarm: p.alarm });
@@ -43,8 +48,12 @@ export class Live {
 
   // Rebuild every participant's last known position from the database.
   async start(participants) {
+    // the latest screenshot of each participant
+    const shots = await q(sb.from('screenshots').select('participant_id, session_id, paper_id, path, t_client, trigger, block_id')
+      .order('id', { ascending: false }).limit(300)).catch(() => []);
     await Promise.all(participants.map(async (p) => {
       const st = this.base(p);
+      st.shot = shots.find((x) => x.participant_id === p.user_id) || null;
       const [last, visit] = await Promise.all([
         q(sb.from('events').select('type, paper_id, t_server, data').eq('participant_id', p.user_id).order('id', { ascending: false }).limit(1)),
         q(sb.from('visits').select('kind, at').eq('participant_id', p.user_id).order('id', { ascending: false }).limit(1)),
@@ -65,16 +74,20 @@ export class Live {
       if (v && vAt > eAt) { /* status set from the sign-in above */ } else st.status = e.type === 'session_end' || age > 15 * 60 ? 'offline'
         : e.type === 'idle_start' ? 'idle' : e.type === 'visibility' && e.data?.state === 'hidden' ? 'away'
         : age > CONFIG.stallSeconds ? 'stalled' : 'reading';
-      const focus = await q(sb.from('events').select('t_client, block_id').eq('participant_id', p.user_id).eq('paper_id', e.paper_id)
-        .eq('type', 'focus').order('id', { ascending: false }).limit(400));
+      const pages = await q(sb.from('events').select('t_client, block_id, data').eq('participant_id', p.user_id).eq('paper_id', e.paper_id)
+        .eq('type', 'page').order('id', { ascending: false }).limit(400));
       const look = await this.lookup(e.paper_id);
-      st.trace = focus.reverse().map((f) => [f.t_client, look(f.block_id)?.index ?? null]);
-      if (focus.length) this.place(st, focus[focus.length - 1].block_id, look);
+      st.trace = pages.reverse().map((f) => [f.t_client, f.data?.page ?? null]);
+      if (pages.length) this.place(st, pages[pages.length - 1], look);
     }));
     this.channel = sb.channel('admin-live')
       // handle rows strictly in arrival order (onEvent awaits paper lookups)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events' }, (msg) => { this.chain = this.chain.then(() => this.onEvent(msg.new)).catch(() => {}); })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'visits' }, (msg) => { this.chain = this.chain.then(() => this.onVisit(msg.new)).catch(() => {}); })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'screenshots' }, (msg) => {
+        const st = this.state.get(msg.new.participant_id);
+        if (st) { st.shot = msg.new; this.onShot?.(st); }
+      })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'participants' }, (msg) => {
         const st = this.state.get(msg.new.user_id);
         if (st) { Object.assign(st, { phase: msg.new.phase, alarm: msg.new.alarm }); this.onState(st); }
@@ -83,9 +96,15 @@ export class Live {
     this.timer = setInterval(() => this.watch(), 5000);
   }
 
-  place(st, blockId, look) {
-    const b = look(blockId);
-    Object.assign(st, { block: blockId, block_index: b?.index ?? null, block_type: b?.type ?? null, section: b?.section ?? null, label: b?.label ?? null });
+  // Where they are: the page, and the passage in focus (page events carry it too).
+  place(st, e, look) {
+    const b = look(e.block_id);
+    const d = e.data || {};
+    const page = e.type === 'page' ? d.page ?? null : d.page ?? st.page ?? null;
+    const nPages = e.type === 'page' ? d.n_pages ?? null : st.n_pages ?? null;
+    Object.assign(st, { block: e.block_id, block_index: b?.index ?? null, block_type: b?.type ?? null, section: b?.section ?? null,
+      label: b?.label ?? null, page, n_pages: nPages,
+      name: [page ? `page ${page}${nPages ? ` of ${nPages}` : ''}` : null, b?.name ?? null].filter(Boolean).join(' · ') || e.block_id });
   }
 
   async onEvent(e) {
@@ -96,16 +115,17 @@ export class Live {
       st = this.base(p[0]);
     }
     const look = await this.lookup(e.paper_id);
+    e.block_name = look(e.block_id)?.name || e.block_id;
     const before = st.status;
     let status = ['offline', 'stalled'].includes(before) ? 'reading' : before;
     const alarms = [];
     const typ = e.type, data = e.data || {};
     st.paper_id = e.paper_id;
-    if (typ === 'focus' && e.block_id) {
-      this.place(st, e.block_id, look);
-      st.trace.push([e.t_client, st.block_index]);
+    if (typ === 'page' && Number.isInteger(data.page)) {
+      this.place(st, e, look);
+      st.trace.push([e.t_client, data.page]);
       if (st.trace.length > 400) st.trace.splice(0, st.trace.length - 400);
-    }
+    } else if (typ === 'focus' && e.block_id) this.place(st, e, look);
     if (typ === 'session_start') { status = 'reading'; alarms.push('started'); }
     else if (typ === 'idle_start') status = 'idle';
     else if (typ === 'visibility' && data.state === 'hidden') status = 'away';

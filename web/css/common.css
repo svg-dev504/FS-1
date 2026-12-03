@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #f6f5f1;
   --surface: #ffffff;
   --surface-2: #f0eee8;
@@ -12,11 +13,49 @@
   --ok: #2e7d32;
   --warn: #b26a00;
   --bad: #c62828;
+  --toast-bg: #1f2328;
+  --toast-ink: #ffffff;
+  --figure-bg: #ffffff;
+  --rule: #333333;
+  --overlay: rgba(20,20,20,.35);
+  --viewer-bg: rgba(250,250,248,.98);
+  --phase-bg: #fff4e5; --phase-line: #f3d19e;
+  /* charts */
+  --surface-1: #fcfcfb; --grid: #e7e5df; --axis: #8c959f;
+  --series-1: #2a78d6; --series-2: #eb6834;
+  --seq-0: #eeede8; --seq-1: #cde2fb; --seq-2: #9ec5f4; --seq-3: #5598e7; --seq-4: #256abf; --seq-5: #104281;
+  --good: #2e7d32; --warning: #b26a00; --serious: #c2410c; --critical: #c62828; --off: #8c959f;
   --radius: 10px;
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.05);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --serif: "Source Serif 4", "Source Serif Pro", Georgia, Cambria, "Times New Roman", serif;
   --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+/* Night mode: follows the computer's setting until the person picks one with
+   the theme button (stored per browser as data-theme on <html>). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --ink: #ecebe6; --ink-2: #b9b8ae; --ink-3: #8a897f; --line: #34332f;
+    --accent: #7cb2f0; --accent-ink: #0d1b2a; --accent-soft: #1f2c3b; --ok: #66bb6a; --warn: #e0a030; --bad: #ef6b68;
+    --toast-bg: #ecebe6; --toast-ink: #141413; --figure-bg: #f4f3ee; --rule: #8a897f;
+    --overlay: rgba(0,0,0,.55); --viewer-bg: rgba(20,20,19,.97); --phase-bg: #3a2c14; --phase-line: #6b5124;
+    --surface-1: #1a1a19; --grid: #2e2d2a; --axis: #8a897f; --series-1: #4a93e8; --series-2: #e06a35;
+    --seq-0: #262624; --seq-1: #184f95; --seq-2: #1c5cab; --seq-3: #2a78d6; --seq-4: #5598e7; --seq-5: #9ec5f4;
+    --good: #4caf50; --warning: #e0a030; --serious: #f07a3e; --critical: #ef5350; --off: #77766f;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --ink: #ecebe6; --ink-2: #b9b8ae; --ink-3: #8a897f; --line: #34332f;
+  --accent: #7cb2f0; --accent-ink: #0d1b2a; --accent-soft: #1f2c3b; --ok: #66bb6a; --warn: #e0a030; --bad: #ef6b68;
+  --toast-bg: #ecebe6; --toast-ink: #141413; --figure-bg: #f4f3ee; --rule: #8a897f;
+  --overlay: rgba(0,0,0,.55); --viewer-bg: rgba(20,20,19,.97); --phase-bg: #3a2c14; --phase-line: #6b5124;
+  --surface-1: #1a1a19; --grid: #2e2d2a; --axis: #8a897f; --series-1: #4a93e8; --series-2: #e06a35;
+  --seq-0: #262624; --seq-1: #184f95; --seq-2: #1c5cab; --seq-3: #2a78d6; --seq-4: #5598e7; --seq-5: #9ec5f4;
+  --good: #4caf50; --warning: #e0a030; --serious: #f07a3e; --critical: #ef5350; --off: #77766f;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -46,5 +85,6 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 .error { color: var(--bad); }
 .pill { display: inline-block; padding: .1em .55em; border-radius: 999px; font-size: .78rem; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
 .toast-wrap { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 1000; max-width: min(380px, calc(100vw - 32px)); }
-.toast { background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 8px; box-shadow: var(--shadow); font-size: .9rem; }
+.toast { background: var(--toast-bg); color: var(--toast-ink); padding: 10px 14px; border-radius: 8px; box-shadow: var(--shadow); font-size: .9rem; }
 .brand { font-weight: 650; letter-spacing: .01em; }
+.theme-btn { min-width: 2.2em; justify-content: center; }

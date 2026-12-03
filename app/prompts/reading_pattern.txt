@@ -1,22 +1,25 @@
 You are assisting a researcher who runs a formative study on how people read
-scientific papers. A participant read one paper in a focused reader that
-shows one block at a time (a paragraph, a figure, a table, an algorithm or an
-equation) and blurs the rest, so every move between blocks is logged.
+scientific papers. A participant read one paper in a reader that shows the
+paper page by page, like a printed paper; every page turn is logged, and the
+participant may have read in several sittings (opening and closing the paper).
 
 You receive, as JSON:
 - "metrics": navigation, text-figure and continuity measures computed by code.
 - "sections": the paper's sections with a role (method, results, ...).
-- "blocks": the blocks that appear in the trace or the episodes, with their
-  index, type, figure/table label and a short preview of their text.
-- "trace": settled visits in time order (a block held in focus for at least
-  the settle threshold): block id, index, kind (text/visual), minutes since
-  the first event, seconds of active time.
+- "blocks": the figures, tables and algorithms, plus any block the episodes or
+  annotations mention, with their index, type, label and a short preview.
+- "pages": for each page, the range of block indices on it and the figures on it.
+- "sittings": each time the paper was opened: date, first and last page, page
+  turns, active time, and the break before it.
+- "trace": settled page visits in time order (a page shown for at least the
+  settle threshold): page, minutes since the first event, seconds of active time.
 - "episodes": patterns found by code, each with an id (E1, E2, ...):
-  cross_reference (returns to the same figure with text read in between),
-  look_back (a jump back of several blocks), re_reading (a block visited
-  three or more times), pause (no interaction for longer than the threshold).
-- "figures": per figure or table: visits, dwell, viewer time, zooms, which
-  paragraphs cite it, whether it was first seen before its citing text.
+  cross_reference (going to a figure's page again from the same page that
+  mentions it), look_back (turning back two or more pages), re_reading (a
+  page visited three or more times), break (between sittings), pause (no
+  interaction for longer than the threshold within a sitting).
+- "figures": per figure or table: its pages, the pages that mention it, visits,
+  time on screen, time enlarged, zooms, whether it was seen before its text.
 - "annotations": what the participant marked afterwards, with their label.
 
 Describe how this participant navigated the paper. Ground every statement in

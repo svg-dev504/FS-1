@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="build" content="dev">
+<script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Background questionnaire · Reading study</title>
@@ -21,6 +22,7 @@
 </head>
 <body>
 <main class="page stack" id="main">
+  <div class="row"><div class="brand">Paper reading study</div><span class="spacer"></span><button class="btn small theme-btn" data-theme-toggle type="button"></button></div>
   <div class="card">
     <h1>Background questionnaire</h1>
     <p class="muted" style="margin:0">You fill this in once. When you submit it you get a login ID; use it with your password to sign in to the reader from now on.</p>
@@ -29,16 +31,30 @@
   <form id="f" class="stack" novalidate hidden></form>
 </main>
 <script type="module">
-import { configured, notConfigured, rpc, sb, CONFIG, newPassword, q } from './js/sb.js';
+import { configured, notConfigured, rpc, sb, CONFIG, newPassword, q, whoAmI } from './js/sb.js';
 import { el } from './js/ui.js';
 
 const form = document.getElementById('f');
 // The researcher's dashboard opens this page with ?admin=1 to enrol someone in
 // person: it then signs up without replacing the researcher's own sign-in.
-const forAdmin = new URLSearchParams(location.search).has('admin');
-let Q;
+const params = new URLSearchParams(location.search);
+const forAdmin = params.has('admin');
+// An invite link from the researcher carries the person's invite code.
+const inviteFromLink = (params.get('invite') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+// ?first=1: a participant whose login the researcher made, answering at first sign-in.
+const first = params.has('first');
+let Q, me = null;
 if (!configured) notConfigured();
-else {
+else if (first) {
+  me = await whoAmI().catch(() => null);
+  if (!me || me.role !== 'participant') location.href = 'index.html';
+  else if (me.profile.questionnaire_done !== false) location.href = 'home.html';
+  else {
+    document.querySelector('h1').textContent = `Welcome, ${me.profile.code}`;
+    document.querySelector('h1 + p').textContent = 'Before you start reading, please answer these few questions. You do this once.';
+    Q = await rpc('questionnaire'); build(Q);
+  }
+} else {
   const open = await rpc('registration_open').catch(() => false);
   if (!open) document.getElementById('closed').hidden = false;
   else { Q = await rpc('questionnaire'); build(Q); }
@@ -71,9 +87,16 @@ function build(Q) {
       return el('label', { class: 'opt' }, el('input', { type: 'checkbox', name: 'paper_kinds', value: k }),
         el('span', {}, el('b', { style: 'font-weight:550' }, head + ':'), rest.join(':')));
     }), { id: 'q-paper_kinds' }),
-    el('section', { class: 'q stack', id: 'q-code' },
-      el('div', { class: 'title' }, 'Study code and password'),
-      el('label', {}, el('div', { class: 'small muted' }, 'Study code (from the researcher)'), el('input', { type: 'text', name: 'enroll_code', autocomplete: 'off' })),
+    el('section', { class: 'q stack', id: 'q-consent' },
+      el('div', { class: 'title' }, 'What the study records ', el('span', { class: 'req' }, '*')),
+      el('p', { class: 'small', style: 'margin:0' }, 'While you read in the study reader, it records how you move through the paper (which passage is in focus and for how long, '
+        + 'jumps, figure views, zooms, searches, breaks), and now and then a picture or a short recording (about a minute) of the study page as you see it, '
+        + 'including where your pointer is. Only the study page is captured, never the rest of your screen, other tabs or programs, and no sound or camera. Only the researchers can see this.'),
+      el('label', { class: 'opt' }, el('input', { type: 'checkbox', name: 'consent', value: 'yes' }), el('span', {}, 'I understand and agree'))),
+    first ? null : el('section', { class: 'q stack', id: 'q-code' },
+      el('div', { class: 'title' }, 'Invite code and password'),
+      el('label', {}, el('div', { class: 'small muted' }, 'Your invite code (or the study code) from the researcher'),
+        el('input', { type: 'text', name: 'enroll_code', autocomplete: 'off', value: inviteFromLink, readonly: inviteFromLink ? true : null })),
       el('label', {}, el('div', { class: 'small muted' }, 'Choose a password (at least 8 characters), or leave empty and we will make one for you'), el('input', { type: 'password', name: 'password', autocomplete: 'new-password' }))),
     el('p', { id: 'err', class: 'error', hidden: true }),
     el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'submit', id: 'go' }, 'Submit')),
@@ -87,7 +110,9 @@ function check(body) {
   if (body.gender === 'Other' && !body.gender_other?.trim()) missing.push('gender');
   if (body.role === 'Other' && !body.role_other?.trim()) missing.push('role');
   if (!body.paper_kinds.length) missing.push('paper_kinds');
-  if (body.password && body.password.length < 8) missing.push('code');
+  if (body.consent !== 'yes') missing.push('consent');
+  if (!first && !body.enroll_code?.trim()) missing.push('code');
+  if (!first && body.password && body.password.length < 8) missing.push('code');
   return missing;
 }
 
@@ -107,10 +132,18 @@ form.addEventListener('submit', async (e) => {
     return;
   }
   btn.disabled = true;
+  if (first) {
+    try {
+      const { consent: _c, ...answers } = body;
+      await rpc('submit_questionnaire', { answers });
+      location.href = 'home.html';
+    } catch (x) { err.textContent = x.message; err.hidden = false; btn.disabled = false; }
+    return;
+  }
   try {
     if (!(await rpc('check_enroll_code', { code: body.enroll_code.trim() }))) {
       document.getElementById('q-code').classList.add('bad');
-      throw new Error('That study code is not right.');
+      throw new Error('That code is not right, or it has already been used.');
     }
     const password = body.password || newPassword();
     const { password: _p, ...answers } = body;

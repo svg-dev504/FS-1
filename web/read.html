@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="build" content="dev">
+<script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Reader · Reading study</title>
@@ -11,40 +12,47 @@
 </head>
 <body>
 <header class="bar">
-  <a class="btn small" href="home.html" id="home" title="Back to my papers">← Papers</a>
   <div class="title" id="title">Loading…</div>
   <span class="phase pill" id="phase" hidden></span>
+  <nav class="pager" aria-label="Pages">
+    <button class="btn small" id="prev" title="Previous page (←)">‹ Previous</button>
+    <button class="btn small" id="next" title="Next page (→)">Next ›</button>
+  </nav>
+  <div class="progress" id="progress" role="progressbar" aria-label="How far through the paper" aria-valuemin="0" aria-valuemax="100" title="How far through the paper"><i id="progress-fill"></i></div>
   <div class="tools">
-    <button class="btn small" id="btn-outline" title="Sections (O)">☰ Sections</button>
-    <button class="btn small" id="btn-search" title="Search (Ctrl+F)">⌕ Search</button>
-    <span class="zoom" role="group" aria-label="Text size">
-      <button class="btn small" id="zoom-out" title="Smaller text (Ctrl −)">A−</button>
-      <button class="btn small" id="zoom-in" title="Larger text (Ctrl +)">A+</button>
+    <span class="zoom" role="group" aria-label="Zoom">
+      <button class="btn small" id="zoom-out" title="Zoom out (Ctrl −)">−</button>
+      <button class="btn small" id="zoom-reset" title="Back to 100% (Ctrl 0)">100%</button>
+      <button class="btn small" id="zoom-in" title="Zoom in (Ctrl +)">+</button>
     </span>
-    <button class="btn small" id="btn-marks" hidden title="My marks">✎ My marks</button>
-    <button class="btn small primary" id="btn-finish">Finish paper</button>
+    <button class="btn small" id="btn-howto" title="How to use this page">?</button>
+    <button class="btn small theme-btn" data-theme-toggle type="button"></button>
+    <button class="btn small primary" id="btn-close">Close paper</button>
   </div>
-  <div class="progress"><i id="progress"></i></div>
 </header>
 
-<main id="doc" tabindex="-1" aria-live="off"></main>
+<!-- Step 2 only: the marking tools. -->
+<div class="toolbox" id="toolbox" role="toolbar" aria-label="Marking tools" hidden>
+  <div class="tb-tools">
+    <button class="tool on" type="button" data-tool="text" title="Select words, then say what made them hard"><span class="ic" aria-hidden="true">🖍</span>Highlight text</button>
+    <button class="tool" type="button" data-tool="region" title="Draw a box on a figure or table"><span class="ic" aria-hidden="true">⬚</span>Mark a region</button>
+    <button class="tool" type="button" data-tool="note" title="Click a passage or heading to leave a note beside it"><span class="ic" aria-hidden="true">🗒</span>Sticky note</button>
+  </div>
+  <div class="tb-hint small" id="tool-hint"></div>
+  <button class="btn small" type="button" id="btn-marks" title="Everything you have marked">My marks · <span id="marks-n">0</span></button>
+</div>
 
-<aside id="outline" class="drawer" hidden aria-label="Sections">
-  <div class="drawer-head"><b>Sections</b><button class="btn small" data-close>✕</button></div>
-  <nav id="outline-list"></nav>
-</aside>
+<main id="doc" class="stage" tabindex="-1" aria-live="off">
+  <div class="sheet-wrap"><div class="sheet" id="sheet">
+    <div class="page" id="page"><div class="clip"><div class="flow" id="flow"></div></div></div>
+    <div class="notes" id="notes" aria-label="Sticky notes"></div>
+  </div></div>
+</main>
 
 <aside id="marks" class="drawer right" hidden aria-label="My marks">
   <div class="drawer-head"><b>My marks</b><button class="btn small" data-close>✕</button></div>
   <div id="marks-list" class="stack"></div>
 </aside>
-
-<div id="search" class="overlay-top" hidden>
-  <div class="search-box card">
-    <div class="row"><input id="search-q" type="text" placeholder="Search this paper" autocomplete="off"><button class="btn small" data-close>✕</button></div>
-    <div id="search-results"></div>
-  </div>
-</div>
 
 <div id="viewer" class="viewer" hidden>
   <div class="viewer-bar">

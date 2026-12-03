@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="build" content="dev">
+<script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>My papers · Reading study</title>
@@ -14,11 +15,15 @@
   .bar { height: 4px; background: var(--surface-2); border-radius: 2px; overflow: hidden; margin-top: 8px; }
   .bar > i { display: block; height: 100%; background: var(--accent); }
   @media (max-width: 560px) { .paper { flex-wrap: wrap; } }
+  .btn.mark { background: #c77700; border-color: #c77700; color: #fff; }
+  .paper.marking .bar > i { background: #c77700; }
+  .paper.finished { opacity: .75; }
+  .paper.finished .n { color: var(--ok); }
 </style>
 </head>
 <body>
 <main class="page stack">
-  <div class="row"><div class="brand">Paper reading study</div><span class="spacer"></span><span id="who" class="muted small"></span><button class="btn small" id="out">Sign out</button></div>
+  <div class="row"><div class="brand">Paper reading study</div><span class="spacer"></span><span id="who" class="muted small"></span><button class="btn small theme-btn" data-theme-toggle type="button"></button><button class="btn small" id="out">Sign out</button></div>
   <div class="card stack">
     <h1 id="h">Your papers</h1>
     <p class="muted" id="intro" style="margin:0"></p>
@@ -34,25 +39,28 @@ recordVisit('open_home');
 document.getElementById('out').onclick = signOut;
 const p = me.profile;
 document.getElementById('who').textContent = `${p.name || ''} · ${p.code}`;
-document.getElementById('intro').textContent = {
-  reading: 'Read the papers in the order shown, the way you normally would. The reader shows one passage at a time; move with the mouse wheel, the arrow keys, or by clicking a passage. You can stop and come back later — the reader remembers where you were.',
-  annotation: 'Please go back through the papers and mark the places you found difficult: passages that were hard to follow, figures or parts of figures that were hard to find or interpret, and figures or tables you kept going back to. Use your own words wherever the labels do not fit.',
-  done: 'Thank you — you have finished the reading part of the study.',
-}[p.phase];
-if (p.phase === 'annotation') document.getElementById('h').textContent = 'Mark what was difficult';
+document.getElementById('intro').textContent =
+  'Each paper has two steps. Step 1: read it the way you normally would — you can close it and come back later; it opens where you stopped. ' +
+  'When you have reached the last page, choose “I have finished reading”. Step 2: go back through the paper and mark what you found difficult.';
 const papers = await rpc('my_papers');
 const list = document.getElementById('list');
 if (!papers.length) list.append(el('p', { class: 'card muted' }, 'No papers have been assigned to you yet.'));
+const STEP = {
+  not_started: ['Step 1 of 2 · not started', 'Start reading', 'primary'],
+  reading: ['Step 1 of 2 · reading', 'Continue reading', 'primary'],
+  marking: ['Step 2 of 2 · marking what was difficult', 'Mark difficulties', 'mark'],
+  finished: ['Done — thank you', null, ''],
+};
 papers.forEach((a, i) => {
-  const progress = a.status === 'finished' ? 1 : a.last_index != null && a.n_blocks ? (a.last_index + 1) / a.n_blocks : 0;
-  const label = p.phase === 'annotation' ? 'Annotate' : a.status === 'not_started' ? 'Start reading' : a.status === 'finished' ? 'Open again' : 'Continue';
-  list.append(el('div', { class: 'card paper' },
-    el('div', { class: 'n' }, i + 1),
+  const [what, action, kind] = STEP[a.status] || STEP.not_started;
+  const progress = a.status === 'finished' || a.status === 'marking' ? 1 : a.last_page && a.n_pages ? a.last_page / a.n_pages : 0;
+  list.append(el('div', { class: `card paper ${a.status}` },
+    el('div', { class: 'n' }, a.status === 'finished' ? '✓' : i + 1),
     el('div', { style: 'flex:1;min-width:200px' },
       el('div', { class: 't' }, a.title),
-      el('div', { class: 'small muted' }, a.status === 'finished' ? 'Finished' : a.status === 'reading' ? `In progress · ${Math.round(progress * 100)}%` : 'Not started'),
-      el('div', { class: 'bar' }, el('i', { style: { width: `${Math.round(progress * 100)}%` } }))),
-    p.phase === 'done' ? null : el('a', { class: 'btn' + (a.status !== 'finished' || p.phase === 'annotation' ? ' primary' : ''), href: `read.html?paper=${encodeURIComponent(a.paper_id)}` }, label)));
+      el('div', { class: 'small muted' }, what),
+      a.status === 'finished' ? null : el('div', { class: 'bar' }, el('i', { style: { width: `${Math.round(progress * 100)}%` } }))),
+    action ? el('a', { class: `btn ${kind}`, href: `read.html?paper=${encodeURIComponent(a.paper_id)}` }, action) : null));
 });
 </script>
 </body>

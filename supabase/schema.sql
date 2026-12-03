@@ -107,13 +107,24 @@ create table if not exists public.events (
     'ref_click', 'outline_open', 'outline_close', 'search_open', 'search_query', 'search_close',
     'visibility', 'window', 'idle_start', 'idle_end', 'heartbeat', 'selection', 'copy', 'resize',
     'annotation_create', 'annotation_update', 'annotation_delete', 'annotate_mode', 'familiarity',
-    'paper_finish', 'link_out', 'help', 'error')),
+    'paper_finish', 'link_out', 'help', 'error', 'page')),
   block_id text check (char_length(block_id) <= 40),
   phase text,
   data jsonb not null default '{}' check (octet_length(data::text) < 8000),
   unique (session_id, seq)
 );
 create index if not exists events_pp on public.events (participant_id, paper_id, t_client);
+-- Page reader (3 Dec 2026): page turns are events of type 'page'; the
+-- assignment keeps the last page for resuming.
+alter table public.events drop constraint if exists events_type_check;
+alter table public.events add constraint events_type_check check (type in (
+    'session_start', 'session_end', 'focus', 'scroll', 'zoom', 'pan', 'figure_open', 'figure_close',
+    'ref_click', 'outline_open', 'outline_close', 'search_open', 'search_query', 'search_close',
+    'visibility', 'window', 'idle_start', 'idle_end', 'heartbeat', 'selection', 'copy', 'resize',
+    'annotation_create', 'annotation_update', 'annotation_delete', 'annotate_mode', 'familiarity',
+    'paper_finish', 'link_out', 'help', 'error', 'page'));
+alter table public.assignments add column if not exists last_page int;
+alter table public.assignments add column if not exists n_pages int;
 
 create table if not exists public.labels (
   id bigint generated always as identity primary key,
@@ -209,6 +220,8 @@ language sql immutable as $$
       'Application-focused: Papers applying existing methods to specific domains or real-world problems.'));
 $$;
 
+-- check_enroll_code, registration_open and study_before_signup are redefined
+-- further down (section "invites and screenshots") to accept invite codes.
 create or replace function public.check_enroll_code(code text) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.study_settings where key = 'enroll_code' and value <> '' and value = code);
@@ -268,12 +281,13 @@ create trigger study_before_signup before insert on auth.users
 
 -- ------------------------------------------------------------------ participant functions
 
-create or replace function public.my_papers()
+drop function if exists public.my_papers();
+create function public.my_papers()
 returns table (paper_id text, title text, n_blocks int, ord int, status text, familiarity_paper int,
-               familiarity_topic int, last_block text, last_index int)
+               familiarity_topic int, last_block text, last_index int, last_page int, n_pages int)
 language sql stable security definer set search_path = public as $$
   select a.paper_id, p.title, p.n_blocks, a.position, a.status, a.familiarity_paper, a.familiarity_topic,
-         a.last_block, a.last_index
+         a.last_block, a.last_index, a.last_page, a.n_pages
   from public.assignments a join public.papers p on p.id = a.paper_id
   where a.participant_id = auth.uid()
   order by a.position, a.id;
@@ -317,7 +331,8 @@ begin
 end $$;
 
 -- Every event takes its paper and phase from its session (never from the
--- browser); a focus event also records the reader's position for resuming.
+-- browser); a page (or, from the old reader, focus) event also records the
+-- reader's position for resuming.
 create or replace function public.events_before_insert() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
@@ -330,7 +345,12 @@ begin
   new.paper_id := s.paper_id;
   new.phase := s.phase;
   new.t_server := now();
-  if new.type = 'focus' and new.block_id is not null then
+  if new.type = 'page' and (new.data->>'page') ~ '^[0-9]+$' then
+    update public.assignments set last_block = coalesce(new.block_id, last_block),
+      last_page = (new.data->>'page')::int,
+      n_pages = case when (new.data->>'n_pages') ~ '^[0-9]+$' then (new.data->>'n_pages')::int else n_pages end
+    where participant_id = new.participant_id and paper_id = s.paper_id;
+  elsif new.type = 'focus' and new.block_id is not null then
     update public.assignments set last_block = new.block_id,
       last_index = case when (new.data->>'index') ~ '^[0-9]+$' then (new.data->>'index')::int else last_index end
     where participant_id = new.participant_id and paper_id = s.paper_id;
@@ -527,3 +547,496 @@ begin
     alter publication supabase_realtime add table public.visits;
   end if;
 end $$;
+
+-- ------------------------------------------------------------------ invites and screenshots (added 3 Dec 2026)
+-- Invites: the researcher adds a participant on the dashboard, which reserves
+-- the next login ID (P06, ...) and makes a one-time invite code. The person
+-- types that code in the questionnaire instead of the shared study code and
+-- gets the reserved ID. The shared study code still works while it is set.
+
+alter table public.participants add column if not exists questionnaire_done boolean not null default true;
+
+create table if not exists public.invites (
+  code text primary key check (code ~ '^[A-Z0-9]{6,12}$'),
+  participant_code text not null unique check (participant_code ~ '^P[0-9]+$'),
+  note text not null default '' check (char_length(note) <= 200),
+  created_at timestamptz not null default now(),
+  used_by uuid references public.participants(user_id) on delete set null,
+  used_at timestamptz
+);
+
+create or replace function public.next_participant_code() returns text
+language sql stable security definer set search_path = public as $$
+  select 'P' || lpad((coalesce(max(substring(c from 2)::int), 0) + 1)::text, 2, '0')
+  from (select code as c from public.participants where code ~ '^P[0-9]+$'
+        union all select participant_code from public.invites) x;
+$$;
+
+create or replace function public.admin_create_invite(note text default '') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  alphabet constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   -- no 0/O, 1/I
+  c text;
+  pc text;
+  b bytea;
+begin
+  if not public.is_admin() then raise exception 'STUDY: admins only'; end if;
+  perform pg_advisory_xact_lock(724150);
+  pc := public.next_participant_code();
+  loop
+    b := extensions.gen_random_bytes(8);
+    c := '';
+    for i in 0..7 loop c := c || substr(alphabet, (get_byte(b, i) % 32) + 1, 1); end loop;
+    exit when not exists (select 1 from public.invites where code = c);
+  end loop;
+  insert into public.invites (code, participant_code, note) values (c, pc, left(coalesce(note, ''), 200));
+  return jsonb_build_object('code', c, 'participant_code', pc);
+end $$;
+
+create or replace function public.check_enroll_code(code text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.study_settings where key = 'enroll_code' and value <> '' and value = code)
+      or exists (select 1 from public.invites i where i.code = upper(btrim(check_enroll_code.code)) and i.used_at is null);
+$$;
+
+create or replace function public.registration_open() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.study_settings where key = 'enroll_code' and value <> '')
+      or exists (select 1 from public.invites where used_at is null);
+$$;
+
+-- The questionnaire answers, checked; returns the chosen paper kinds.
+create or replace function public.checked_answers(m jsonb) returns jsonb
+language plpgsql stable set search_path = public as $$
+declare
+  q jsonb := public.questionnaire();
+  kinds jsonb;
+begin
+  if coalesce(btrim(m->>'name'), '') = '' then raise exception 'STUDY: name missing'; end if;
+  if not coalesce((q->'gender') ? (m->>'gender'), false) then raise exception 'STUDY: gender missing'; end if;
+  if not coalesce((q->'role') ? (m->>'role'), false) then raise exception 'STUDY: role missing'; end if;
+  if not coalesce((q->'reading_freq') ? (m->>'reading_freq'), false) then raise exception 'STUDY: reading frequency missing'; end if;
+  if m->>'gender' = 'Other' and coalesce(btrim(m->>'gender_other'), '') = '' then raise exception 'STUDY: gender missing'; end if;
+  if m->>'role' = 'Other' and coalesce(btrim(m->>'role_other'), '') = '' then raise exception 'STUDY: role missing'; end if;
+  select coalesce(jsonb_agg(k), '[]'::jsonb) into kinds
+    from jsonb_array_elements_text(coalesce(m->'paper_kinds', '[]'::jsonb)) k where (q->'paper_kinds') ? k;
+  if jsonb_array_length(kinds) = 0 then raise exception 'STUDY: paper kinds missing'; end if;
+  return kinds;
+end $$;
+
+-- Two ways in. (1) The researcher makes the login in the dashboard (an invite
+-- plus "answers later"): the account exists at once with the reserved ID and
+-- the researcher's password, and the questionnaire is asked at first sign-in.
+-- (2) The person fills in the questionnaire with an invite code or the shared
+-- study code and chooses a password.
+create or replace function public.study_before_signup() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  m jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  later boolean := coalesce(m->>'answers_later', '') = 'true';
+  new_code text;
+  invite text;
+  kinds jsonb := '[]'::jsonb;
+begin
+  if m->>'study_role' is distinct from 'participant' then
+    return new;
+  end if;
+  if not later then kinds := public.checked_answers(m); end if;
+
+  perform pg_advisory_xact_lock(724150);
+  select i.code, i.participant_code into invite, new_code from public.invites i
+  where i.code = upper(btrim(coalesce(m->>'enroll_code', ''))) and i.used_at is null;
+  if invite is null then
+    if later then raise exception 'STUDY: invite code not valid'; end if;
+    if not exists (select 1 from public.study_settings where key = 'enroll_code' and value <> '' and value = m->>'enroll_code') then
+      raise exception 'STUDY: wrong study code or invite code';
+    end if;
+    new_code := public.next_participant_code();
+  end if;
+  if later then
+    insert into public.participants (user_id, code, questionnaire_done, order_group)
+    values (new.id, new_code, false, case when (select count(*) from public.participants) % 2 = 0 then 'AB' else 'BA' end);
+  else
+    insert into public.participants (user_id, code, name, gender, gender_other, role, role_other, reading_freq,
+                                     paper_kinds, order_group)
+    values (new.id, new_code, left(btrim(m->>'name'), 200), m->>'gender', left(m->>'gender_other', 200), m->>'role',
+            left(m->>'role_other', 200), m->>'reading_freq', kinds,
+            case when (select count(*) from public.participants) % 2 = 0 then 'AB' else 'BA' end);
+  end if;
+  if invite is not null then
+    update public.invites set used_by = new.id, used_at = now() where code = invite;
+  end if;
+  new.raw_user_meta_data := jsonb_build_object('study_role', 'participant', 'code', new_code);
+  return new;
+end $$;
+
+-- A participant whose login the researcher made answers the questionnaire here.
+create or replace function public.submit_questionnaire(answers jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  kinds jsonb := public.checked_answers(answers);
+begin
+  update public.participants set name = left(btrim(answers->>'name'), 200), gender = answers->>'gender',
+    gender_other = left(answers->>'gender_other', 200), role = answers->>'role', role_other = left(answers->>'role_other', 200),
+    reading_freq = answers->>'reading_freq', paper_kinds = kinds, questionnaire_done = true
+  where user_id = auth.uid() and not questionnaire_done;
+  if not found then raise exception 'STUDY: the questionnaire is already done'; end if;
+end $$;
+
+-- Screenshots: the reader draws an image of what it shows (never the rest of
+-- the screen) at random moments and after interactions, uploads it to the
+-- private "screens" bucket under <participant>/<session>/, and records it here.
+
+create table if not exists public.screenshots (
+  id bigint generated always as identity primary key,
+  participant_id uuid not null default auth.uid() references public.participants(user_id) on delete cascade,
+  session_id uuid not null references public.reading_sessions(id) on delete cascade,
+  paper_id text,
+  phase text,
+  seq int,
+  t_client double precision not null,
+  trigger text not null check (trigger in ('random', 'start', 'ref_click', 'figure_open', 'zoom', 'jump', 'search',
+    'outline', 'annotation', 'selection', 'look_back', 'resume')),
+  block_id text check (char_length(block_id) <= 40),
+  path text not null check (char_length(path) <= 200),
+  width int, height int, bytes int,
+  created_at timestamptz not null default now()
+);
+create index if not exists screenshots_ps on public.screenshots (participant_id, session_id, t_client);
+
+create or replace function public.screenshots_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  s record;
+begin
+  select participant_id, paper_id, phase into s from public.reading_sessions where id = new.session_id;
+  if s is null or s.participant_id <> new.participant_id then raise exception 'STUDY: unknown session'; end if;
+  if new.path not like new.participant_id::text || '/' || new.session_id::text || '/%' then
+    raise exception 'STUDY: screenshot path must be <participant>/<session>/...';
+  end if;
+  if (select count(*) from public.screenshots where session_id = new.session_id) >= 600 then
+    raise exception 'STUDY: screenshot limit for this session reached';
+  end if;
+  new.paper_id := s.paper_id;
+  new.phase := s.phase;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists screenshots_before_insert on public.screenshots;
+create trigger screenshots_before_insert before insert on public.screenshots
+  for each row execute function public.screenshots_before_insert();
+
+do $$
+declare t text;
+begin
+  foreach t in array array['invites', 'screenshots'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from anon', t);
+    execute format('grant select, insert, update, delete on public.%I to authenticated', t);
+    execute format('drop policy if exists admin_all on public.%I', t);
+    execute format('create policy admin_all on public.%I for all to authenticated using (public.is_admin()) with check (public.is_admin())', t);
+  end loop;
+end $$;
+drop policy if exists own_screens_write on public.screenshots;
+create policy own_screens_write on public.screenshots for insert to authenticated with check (participant_id = auth.uid());
+
+revoke all on function public.admin_create_invite(text), public.next_participant_code() from public, anon;
+grant execute on function public.admin_create_invite(text) to authenticated;
+revoke all on function public.screenshots_before_insert() from public, anon, authenticated;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('screens', 'screens', false, 800000, array['image/jpeg', 'image/webp'])
+on conflict (id) do update set file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists screens_own_insert on storage.objects;
+create policy screens_own_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'screens' and (storage.foldername(name))[1] = auth.uid()::text
+              and exists (select 1 from public.participants where user_id = auth.uid()));
+drop policy if exists screens_admin_read on storage.objects;
+create policy screens_admin_read on storage.objects for select to authenticated
+  using (bucket_id = 'screens' and public.is_admin());
+drop policy if exists screens_admin_delete on storage.objects;
+create policy screens_admin_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'screens' and public.is_admin());
+
+do $$
+begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime'
+                 and schemaname = 'public' and tablename = 'screenshots') then
+    alter publication supabase_realtime add table public.screenshots;
+  end if;
+end $$;
+
+
+-- ------------------------------------------------------------------ recordings (added 3 Dec 2026)
+-- Short recordings of the reader page (about a minute, three per sitting),
+-- made with rrweb from the page itself: the page's content, scrolling and
+-- pointer, never the rest of the screen. Each is a gzipped JSON file in the
+-- private "recordings" bucket under <participant>/<session>/, listed here.
+
+create table if not exists public.recordings (
+  id bigint generated always as identity primary key,
+  participant_id uuid not null default auth.uid() references public.participants(user_id) on delete cascade,
+  session_id uuid not null references public.reading_sessions(id) on delete cascade,
+  paper_id text,
+  phase text,
+  k int not null check (k between 1 and 10),
+  t_start double precision not null,
+  t_end double precision not null check (t_end >= t_start),
+  n_events int, bytes int,
+  block_id text check (char_length(block_id) <= 40),
+  path text not null check (char_length(path) <= 200),
+  created_at timestamptz not null default now()
+);
+create index if not exists recordings_ps on public.recordings (participant_id, session_id, t_start);
+
+create or replace function public.recordings_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  s record;
+begin
+  select participant_id, paper_id, phase into s from public.reading_sessions where id = new.session_id;
+  if s is null or s.participant_id <> new.participant_id then raise exception 'STUDY: unknown session'; end if;
+  if new.path not like new.participant_id::text || '/' || new.session_id::text || '/%' then
+    raise exception 'STUDY: recording path must be <participant>/<session>/...';
+  end if;
+  if (select count(*) from public.recordings where session_id = new.session_id) >= 10 then
+    raise exception 'STUDY: recording limit for this session reached';
+  end if;
+  new.paper_id := s.paper_id;
+  new.phase := s.phase;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists recordings_before_insert on public.recordings;
+create trigger recordings_before_insert before insert on public.recordings
+  for each row execute function public.recordings_before_insert();
+
+alter table public.recordings enable row level security;
+revoke all on public.recordings from anon;
+grant select, insert, update, delete on public.recordings to authenticated;
+drop policy if exists admin_all on public.recordings;
+create policy admin_all on public.recordings for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists own_recordings_write on public.recordings;
+create policy own_recordings_write on public.recordings for insert to authenticated with check (participant_id = auth.uid());
+
+revoke all on function public.recordings_before_insert(), public.checked_answers(jsonb) from public, anon, authenticated;
+revoke all on function public.submit_questionnaire(jsonb) from public, anon;
+grant execute on function public.submit_questionnaire(jsonb) to authenticated;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('recordings', 'recordings', false, 6000000, array['application/gzip'])
+on conflict (id) do update set file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists recordings_own_insert on storage.objects;
+create policy recordings_own_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'recordings' and (storage.foldername(name))[1] = auth.uid()::text
+              and exists (select 1 from public.participants where user_id = auth.uid()));
+drop policy if exists recordings_admin_read on storage.objects;
+create policy recordings_admin_read on storage.objects for select to authenticated
+  using (bucket_id = 'recordings' and public.is_admin());
+drop policy if exists recordings_admin_delete on storage.objects;
+create policy recordings_admin_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'recordings' and public.is_admin());
+
+do $$
+begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime'
+                 and schemaname = 'public' and tablename = 'recordings') then
+    alter publication supabase_realtime add table public.recordings;
+  end if;
+end $$;
+
+-- ------------------------------------------------------------------ read, then mark (3 Dec 2026)
+-- Each paper has two steps. Reading: the reader logs what they do; no
+-- screenshots or recordings. When they have reached the last page they may
+-- say they have finished reading, and the paper moves to marking: they mark
+-- what was difficult (text, regions of figures, sticky notes). While marking
+-- nothing they do is logged (only when the sitting opens and closes);
+-- screenshots and recordings are made then instead.
+--   status: not_started -> reading -> marking -> finished
+alter table public.assignments drop constraint if exists assignments_status_check;
+alter table public.assignments add constraint assignments_status_check
+  check (status in ('not_started', 'reading', 'marking', 'finished'));
+alter table public.assignments add column if not exists reached_end_at timestamptz;   -- first time on the last page
+alter table public.assignments add column if not exists read_at timestamptz;          -- said they finished reading
+
+drop function if exists public.my_papers();
+create function public.my_papers()
+returns table (paper_id text, title text, n_blocks int, ord int, status text, familiarity_paper int,
+               familiarity_topic int, last_block text, last_index int, last_page int, n_pages int, reached_end boolean)
+language sql stable security definer set search_path = public as $$
+  select a.paper_id, p.title, p.n_blocks, a.position, a.status, a.familiarity_paper, a.familiarity_topic,
+         a.last_block, a.last_index, a.last_page, a.n_pages, a.reached_end_at is not null
+  from public.assignments a join public.papers p on p.id = a.paper_id
+  where a.participant_id = auth.uid()
+  order by a.position, a.id;
+$$;
+
+-- The sitting's step comes from the paper's status, never from the browser.
+create or replace function public.start_session(pid text, client jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  st text;
+  ph text;
+  sid uuid;
+begin
+  if not exists (select 1 from public.participants where user_id = auth.uid()) then raise exception 'STUDY: not a participant'; end if;
+  select status into st from public.assignments where participant_id = auth.uid() and paper_id = pid;
+  if st is null then raise exception 'STUDY: paper not assigned'; end if;
+  if st = 'finished' then raise exception 'STUDY: this paper is finished'; end if;
+  ph := case when st = 'marking' then 'annotation' else 'reading' end;
+  insert into public.reading_sessions (participant_id, paper_id, phase, client)
+  values (auth.uid(), pid, ph, coalesce(client, '{}'::jsonb)) returning id into sid;
+  update public.assignments set status = 'reading', started_at = now()
+  where participant_id = auth.uid() and paper_id = pid and status = 'not_started';
+  return jsonb_build_object('session_id', sid, 'phase', ph);
+end $$;
+
+-- Reading is finished only once the last page has been reached.
+create or replace function public.finish_reading(pid text) returns void
+language plpgsql security definer set search_path = public as $$
+declare st text; reached timestamptz;
+begin
+  select status, reached_end_at into st, reached from public.assignments where participant_id = auth.uid() and paper_id = pid;
+  if st is null then raise exception 'STUDY: paper not assigned'; end if;
+  if st in ('marking', 'finished') then return; end if;
+  if reached is null then raise exception 'STUDY: reach the last page first'; end if;
+  update public.assignments set status = 'marking', read_at = now() where participant_id = auth.uid() and paper_id = pid;
+end $$;
+
+create or replace function public.finish_marking(pid text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.assignments set status = 'finished', finished_at = now()
+  where participant_id = auth.uid() and paper_id = pid and status = 'marking';
+  if not found then raise exception 'STUDY: this paper is not being marked'; end if;
+end $$;
+drop function if exists public.finish_paper(text);
+
+-- Events: while marking only the opening and closing of the sitting are kept;
+-- a page event on the last page records that the end was reached.
+create or replace function public.events_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  s record;
+begin
+  select participant_id, paper_id, phase into s from public.reading_sessions where id = new.session_id;
+  if s is null or s.participant_id <> new.participant_id then
+    raise exception 'STUDY: unknown session';
+  end if;
+  if s.phase = 'annotation' and new.type not in ('session_start', 'session_end') then
+    return null;
+  end if;
+  new.paper_id := s.paper_id;
+  new.phase := s.phase;
+  new.t_server := now();
+  if new.type = 'page' and (new.data->>'page') ~ '^[0-9]+$' then
+    update public.assignments set last_block = coalesce(new.block_id, last_block),
+      last_page = (new.data->>'page')::int,
+      n_pages = case when (new.data->>'n_pages') ~ '^[0-9]+$' then (new.data->>'n_pages')::int else n_pages end,
+      reached_end_at = case when reached_end_at is null and (new.data->>'n_pages') ~ '^[0-9]+$'
+                              and (new.data->>'page')::int >= (new.data->>'n_pages')::int then now() else reached_end_at end
+    where participant_id = new.participant_id and paper_id = s.paper_id;
+  elsif new.type = 'focus' and new.block_id is not null then
+    update public.assignments set last_block = new.block_id,
+      last_index = case when (new.data->>'index') ~ '^[0-9]+$' then (new.data->>'index')::int else last_index end
+    where participant_id = new.participant_id and paper_id = s.paper_id;
+  elsif new.type = 'session_end' then
+    update public.reading_sessions set ended_at = now(), end_reason = left(new.data->>'reason', 60)
+    where id = new.session_id;
+  end if;
+  return new;
+end $$;
+
+-- Marks: only while the paper is being marked. A sticky note ('note') is
+-- words beside a passage and needs no label.
+do $$
+declare c record;
+begin
+  for c in select conname, pg_get_constraintdef(oid) d from pg_constraint
+           where conrelid = 'public.annotations'::regclass and contype = 'c' loop
+    if c.d like '%kind = ANY%' or c.d like '%label_id IS NOT NULL%' then   -- the old kind list and label rule
+      execute format('alter table public.annotations drop constraint %I', c.conname);
+    end if;
+  end loop;
+end $$;
+alter table public.annotations drop constraint if exists annotations_kind_ok;
+alter table public.annotations add constraint annotations_kind_ok check (kind in ('text', 'block', 'region', 'note'));
+alter table public.annotations drop constraint if exists annotations_label_ok;
+alter table public.annotations add constraint annotations_label_ok
+  check (kind = 'note' or label_id is not null or coalesce(btrim(custom_label), '') <> '');
+alter table public.annotations drop constraint if exists annotations_note_ok;
+alter table public.annotations add constraint annotations_note_ok check (kind <> 'note' or btrim(note) <> '');
+
+create or replace function public.annotations_before_write() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    if not exists (select 1 from public.assignments where participant_id = new.participant_id and paper_id = new.paper_id) then
+      raise exception 'STUDY: paper not assigned';
+    end if;
+    if not exists (select 1 from public.assignments where participant_id = new.participant_id and paper_id = new.paper_id and status = 'marking') then
+      raise exception 'STUDY: marks are made after finishing reading';
+    end if;
+    new.phase := 'annotation';
+    new.created_at := now();
+  else
+    -- participants may change only the label, their words, the note, or delete
+    new.participant_id := old.participant_id; new.paper_id := old.paper_id; new.block_id := old.block_id;
+    new.kind := old.kind; new.start_offset := old.start_offset; new.end_offset := old.end_offset;
+    new.quote := old.quote; new.region := old.region; new.phase := old.phase; new.created_at := old.created_at;
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+
+-- Screenshots and recordings: only while marking.
+create or replace function public.screenshots_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  s record;
+begin
+  select participant_id, paper_id, phase into s from public.reading_sessions where id = new.session_id;
+  if s is null or s.participant_id <> new.participant_id then raise exception 'STUDY: unknown session'; end if;
+  if s.phase <> 'annotation' then raise exception 'STUDY: screenshots are taken only while marking'; end if;
+  if new.path not like new.participant_id::text || '/' || new.session_id::text || '/%' then
+    raise exception 'STUDY: screenshot path must be <participant>/<session>/...';
+  end if;
+  if (select count(*) from public.screenshots where session_id = new.session_id) >= 600 then
+    raise exception 'STUDY: screenshot limit for this session reached';
+  end if;
+  new.paper_id := s.paper_id;
+  new.phase := s.phase;
+  new.created_at := now();
+  return new;
+end $$;
+
+create or replace function public.recordings_before_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  s record;
+begin
+  select participant_id, paper_id, phase into s from public.reading_sessions where id = new.session_id;
+  if s is null or s.participant_id <> new.participant_id then raise exception 'STUDY: unknown session'; end if;
+  if s.phase <> 'annotation' then raise exception 'STUDY: recordings are made only while marking'; end if;
+  if new.path not like new.participant_id::text || '/' || new.session_id::text || '/%' then
+    raise exception 'STUDY: recording path must be <participant>/<session>/...';
+  end if;
+  if (select count(*) from public.recordings where session_id = new.session_id) >= 10 then
+    raise exception 'STUDY: recording limit for this session reached';
+  end if;
+  new.paper_id := s.paper_id;
+  new.phase := s.phase;
+  new.created_at := now();
+  return new;
+end $$;
+
+insert into public.labels (name, description, color, scope, sort)
+values ('Too dense / cluttered', 'A figure or part of one with too many elements to take in.', '#b5651d', 'figure', 5)
+on conflict (name) do nothing;
+
+revoke all on function public.my_papers(), public.finish_reading(text), public.finish_marking(text),
+  public.start_session(text, jsonb) from public, anon;
+grant execute on function public.my_papers(), public.finish_reading(text), public.finish_marking(text),
+  public.start_session(text, jsonb) to authenticated;

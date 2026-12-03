@@ -1,16 +1,22 @@
 """Offline analysis of an exported study bundle (dashboard > Export > Everything).
 
-    python analysis/analyze.py study_bundle.zip --out results/ [--settle-ms 1500] [--pause-s 60] [--crossref-window-s 300]
+    python analysis/analyze.py study_bundle.zip --out results/ [--settle-ms 1500] [--pause-s 120]
 
 Recomputes every measure from the raw events with the parameters you give
 (so thresholds can be varied for a sensitivity check), and writes CSV tables:
 
   metrics.csv                one row per participant x paper, all measures
   by_condition.csv           mean / median / min / max of each measure per condition (A, B)
-  dwell_by_category.csv      active seconds per participant x paper x section role
-  section_transitions.csv    settled moves between section roles (from -> to counts), per condition
+  sittings.csv               one row per participant x paper x sitting (date, pages, turns, break before)
+  page_dwell.csv             active seconds per participant x paper x page
+  page_sequence.csv          every settled page visit in order (participant x paper x step)
+  section_dwell.csv          active seconds, passages read and read again per participant x paper x section
+  passages.csv               every passage read: section, page, active seconds, times read, read again
+  passage_sequence.csv       every settled passage visit in order (participant x paper x step)
+  traversal.csv              every move, like a game record: unit (§3.2 ¶4, Figure 2, Figure 2 caption),
+                             page, sitting and kind of move (next, skip ahead, back, to a figure, figure <-> caption)
   figure_visits.csv          one row per participant x paper x figure/table
-  episodes.csv               every episode (cross-reference, look-back, re-reading, pause)
+  episodes.csv               every episode (cross-reference, look-back, re-reading, break, pause)
   annotations_by_label.csv   annotation counts per label x section role x block type
   annotations.csv            every annotation with its label and location
 
@@ -36,11 +42,10 @@ def main():
     ap.add_argument('bundle')
     ap.add_argument('--out', default='results')
     ap.add_argument('--settle-ms', type=int, default=1500)
-    ap.add_argument('--pause-s', type=int, default=60)
-    ap.add_argument('--crossref-window-s', type=int, default=300)
+    ap.add_argument('--pause-s', type=int, default=120)
     ap.add_argument('--phase', default='reading', help="events of this phase only ('all' for every phase)")
     args = ap.parse_args()
-    params = {'settle_ms': args.settle_ms, 'pause_s': args.pause_s, 'crossref_window_s': args.crossref_window_s}
+    params = {'settle_ms': args.settle_ms, 'pause_s': args.pause_s}
 
     z = zipfile.ZipFile(args.bundle)
     table = lambda name: json.loads(z.read(f'tables/{name}.json'))  # noqa: E731
@@ -66,8 +71,8 @@ def main():
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    metrics, dwell_rows, fig_rows, ep_rows = [], [], [], []
-    trans = defaultdict(Counter)
+    metrics, dwell_rows, fig_rows, ep_rows, sit_rows, seq_rows = [], [], [], [], [], []
+    sec_rows, passage_rows, pseq_rows, move_rows = [], [], [], []
     for a in assignments:
         pid, paper_id = a['participant_id'], a['paper_id']
         if paper_id not in papers or pid not in participants:
@@ -81,18 +86,26 @@ def main():
                 'position': a['position'], 'familiarity_paper': a['familiarity_paper'],
                 'familiarity_topic': a['familiarity_topic']}
         metrics.append({**base, **r['summary']})
-        for cat, ms in r['dwell']['category'].items():
-            dwell_rows.append({**base, 'category': cat, 'active_s': round(ms / 1000, 1)})
+        for page, ms in sorted(r['dwell']['page'].items()):
+            dwell_rows.append({**base, 'page': page, 'active_s': round(ms / 1000, 1)})
         for f in r['figures']:
-            fig_rows.append({**base, **{k: v for k, v in f.items() if k != 'cited_by'}, 'n_citing': len(f['cited_by'])})
+            fig_rows.append({**base, **{k: (json.dumps(v) if isinstance(v, list) else v) for k, v in f.items()}})
         for e in r['episodes']:
             ep_rows.append({**base, **{k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in e.items()}})
-        sec_cat = {s['id']: overrides[paper_id].get(s['id'], s['category']) for s in paper['sections']}
-        blk = {b['id']: b for b in paper['blocks']}
-        seq = [sec_cat.get(blk[v['block']]['section'], 'other') for v in r['settled']]
-        for x, y in zip(seq, seq[1:]):
-            if x != y:
-                trans[a['condition']][(x, y)] += 1
+        for x in r['sittings']:
+            sit_rows.append({**base, **x})
+        for k, v in enumerate(r['settled']):
+            seq_rows.append({**base, 'step': k + 1, 'page': v['page'], 'start': v['start'], 'active_s': round(v['active_ms'] / 1000, 1),
+                             'how': v['method']})
+        for x in r['sections']:
+            sec_rows.append({**base, **x, 'active_s': round(x['active_ms'] / 1000, 1)})
+        for x in r['passages']:
+            passage_rows.append({**base, **x, 'active_s': round(x['active_ms'] / 1000, 1)})
+        for x in r['moves']:
+            move_rows.append({**base, **x, 'active_s': round(x['active_ms'] / 1000, 1)})
+        for k, v in enumerate(r['passage_visits']):
+            pseq_rows.append({**base, 'step': k + 1, 'block': v['block'], 'start': v['start'],
+                              'active_s': round(v['active_ms'] / 1000, 1), 'how': v['method']})
 
     write(out / 'metrics.csv', metrics)
     numeric = [k for k in (metrics[0] if metrics else {}) if isinstance(metrics[0][k], (int, float)) and k not in ('position',)]
@@ -105,11 +118,15 @@ def main():
                 by_cond.append({'condition': cond, 'measure': k, 'n': len(vals), 'mean': round(statistics.mean(vals), 3),
                                 'median': round(statistics.median(vals), 3), 'min': min(vals), 'max': max(vals)})
     write(out / 'by_condition.csv', by_cond)
-    write(out / 'dwell_by_category.csv', dwell_rows)
+    write(out / 'sittings.csv', sit_rows)
+    write(out / 'page_dwell.csv', dwell_rows)
+    write(out / 'page_sequence.csv', seq_rows)
+    write(out / 'section_dwell.csv', sec_rows)
+    write(out / 'passages.csv', passage_rows)
+    write(out / 'passage_sequence.csv', pseq_rows)
+    write(out / 'traversal.csv', move_rows)
     write(out / 'figure_visits.csv', fig_rows)
     write(out / 'episodes.csv', ep_rows)
-    write(out / 'section_transitions.csv', [{'condition': c, 'from': f, 'to': t, 'count': n}
-                                             for c, cnt in trans.items() for (f, t), n in cnt.most_common()])
     ann_rows, counts = [], Counter()
     for x in annotations:
         paper = papers.get(x['paper_id'])

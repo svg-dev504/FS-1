@@ -25,15 +25,12 @@ class AgentUnavailable(RuntimeError):
 
 def build_input(result, paper, annotations, overrides):
     t0 = result['visits'][0]['start'] if result['visits'] else 0
-    trace = [{'block': v['block'], 'index': v['index'], 'kind': v['kind'],
-              'min': round((v['start'] - t0) / 60000, 2), 'active_s': round(v['active_ms'] / 1000, 1)}
+    trace = [{'page': v['page'], 'min': round((v['start'] - t0) / 60000, 2), 'active_s': round(v['active_ms'] / 1000, 1)}
              for v in result['settled']][:MAX_TRACE]
-    wanted = {v['block'] for v in trace}
+    wanted = {b['id'] for b in paper['blocks'] if b['type'] in ('figure', 'table', 'algorithm')}
     for e in result['episodes']:
-        for key in ('figure', 'from', 'to', 'block'):
-            if e.get(key):
-                wanted.add(e[key])
-        wanted.update(e.get('text_blocks', []))
+        if e.get('figure'):
+            wanted.add(e['figure'])
     wanted.update(a['block_id'] for a in annotations)
     blocks = [{'id': b['id'], 'index': i, 'type': b['type'], 'label': b.get('label'),
                'section': b['section'], 'preview': (b.get('caption') or b.get('text') or '')[:140]}
@@ -52,6 +49,8 @@ def build_input(result, paper, annotations, overrides):
         'sections': [{'id': s['id'], 'title': s['title'], 'category': overrides.get(s['id'], s['category'])}
                      for s in paper['sections']],
         'blocks': blocks,
+        'pages': result.get('pages', []),
+        'sittings': result.get('sittings', []),
         'trace': trace,
         'episodes': episodes,
         'figures': result['figures'],

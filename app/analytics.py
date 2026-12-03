@@ -2,79 +2,314 @@
 
 Everything here is plain code over the event log, so every number is
 reproducible from the export. Definitions follow the study plan's three
-measure groups (A navigation, B text-figure, C continuity) with the focused
-reader's *block* (one paragraph / figure / table) in place of the PDF page.
+measure groups: A document navigation, B text-figure navigation, C reading
+continuity. web/js/analytics.js is a line-by-line port (tests/js/parity.mjs
+checks both give the same results).
 
 Vocabulary
-    visit           a stretch of time a block is in focus
-    active time     time the page is visible and the reader has not gone idle
-                    (the reader's own idle detector, no input for N seconds)
-    settled visit   a visit with at least `settle_ms` of active time. Visits
-                    shorter than that are the reader passing *through*
-                    blurred blocks on the way somewhere, so transitions are
-                    counted between settled visits.
-    text block      paragraph, equation, references
-    visual block    figure, table, algorithm
-    pause           a gap of more than `pause_s` between interaction events
-                    (heartbeats are not interaction). Inactivity is not loss of
-                    attention: these measure *interaction continuity*.
+    page            the reader shows the paper in fixed-size pages; every page
+                    event logs the page (1-based), where it came from, how
+                    (button, key, wheel, swipe, search, marks; start, restore
+                    and layout are automatic) and the range of blocks on it.
+    page turn       every non-automatic page change, quick flips included.
+    passage         a block (paragraph, figure, table, equation, ...). In the
+                    reading phase one passage on the page is in focus (the
+                    rest blurred); every focus event logs it, how the focus
+                    moved (wheel, key, click, swipe, search; via 'page' when a
+                    page turn moved it) and its section.
+    visit           a stretch of time one page is shown (page visit) or one
+                    passage is in focus (passage visit).
+    active time     time the reader is visible and not idle (the reader's own
+                    idle detector: no input for idle_seconds).
+    settled visit   a visit with at least `settle_ms` of active time; shorter
+                    ones are flipping through. Moves between pages are
+                    counted between settled visits. A passage *read again* is
+                    a settled visit to a passage that already had one.
+    figure          a figure, table or algorithm block. A figure is on a page
+                    if its block is in that page's range; a page *mentions*
+                    a figure if a block on it links to the figure.
+    text -> figure  a settled move from a page that mentions figure F (and
+                    does not show it) to a page that shows F; figure -> text
+                    the other way round.
+    sitting         one session: from opening the paper to closing it (or
+                    leaving the page). Between sittings is a break.
+    pause           within a sitting, a gap of more than `pause_s` between
+                    interaction events. Inactivity is not loss of attention:
+                    these measure *interaction continuity*.
 """
 
-import bisect
+import datetime
 import math
-from collections import Counter, defaultdict
+import re
+from collections import Counter
 
-VISUAL = {'figure', 'table', 'algorithm'}
-TEXT = {'paragraph', 'equation', 'references'}
-NON_INTERACTION = {'heartbeat', 'session_end', 'visibility', 'idle_start', 'window'}
-DEFAULTS = {'settle_ms': 1500, 'pause_s': 60, 'crossref_window_s': 300, 'lookback_min_blocks': 3}
+# Figures are the visual units. A figure's caption is a unit of its own (type
+# 'caption', right after the figure), so going between a figure and its caption
+# is a move like any other. Tables and algorithms are read as text.
+VISUAL = {'figure'}
+NON_INTERACTION = {'heartbeat', 'session_end', 'visibility', 'idle_start', 'window', 'resize'}
+NOT_A_START = {'session_start', 'figure_close', 'familiarity', 'resize', 'window', 'help'}
+AUTO = {'start', 'restore', 'layout'}
+DEFAULTS = {'settle_ms': 1500, 'pause_s': 120, 'lookback_min_pages': 2}
+DAY = 86400000
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _params(params):
     p = dict(DEFAULTS)
     for k, v in (params or {}).items():
-        if k in p and v is not None:
-            p[k] = type(p[k])(v)
+        if k in p and v is not None and v != '':
+            p[k] = float(v) if not float(v).is_integer() else int(float(v))
     return p
 
 
+def split_captions(paper):
+    """The paper with each figure's caption as its own unit after the figure.
+    Papers loaded by the website are split already (web/js/paper.js); this
+    does the same from the stored caption text, and leaves split papers as
+    they are."""
+    blocks = paper.get('blocks') or []
+    if any(b.get('type') == 'caption' for b in blocks):
+        return paper
+    out = []
+    for b in blocks:
+        cap = (b.get('caption') or '').strip() if b.get('type') == 'figure' else ''
+        if not cap:
+            out.append(b)
+            continue
+        words = len(cap.split())
+        out.append(dict(b, words=max(0, (b.get('words') or 0) - words)))
+        out.append({'id': f"{b['id']}:cap", 'type': 'caption', 'of': b['id'], 'section': b.get('section'),
+                    'label': f"{b['label']} caption" if b.get('label') else 'Caption',
+                    'text': cap, 'caption': None, 'words': words, 'refs': []})
+    for i, b in enumerate(out):
+        if 'index' in b:
+            out[i] = dict(b, index=i)
+    return dict(paper, blocks=out)
+
+
 def paper_index(paper, category_overrides=None):
+    paper = split_captions(paper)
     blocks = paper['blocks']
     idx = {b['id']: i for i, b in enumerate(blocks)}
     sections = {s['id']: dict(s) for s in paper.get('sections', [])}
     for sid, cat in (category_overrides or {}).items():
         if sid in sections:
             sections[sid]['category'] = cat
-    cites = defaultdict(set)      # visual block -> text blocks citing it
+    cites = {}      # visual block -> text blocks citing it
     for b in blocks:
         for r in b.get('refs', []):
-            if r.get('kind') in ('figure', 'table', 'algorithm'):
-                cites[r['target']].add(b['id'])
+            if r.get('kind') in VISUAL:
+                cites.setdefault(r['target'], set()).add(b['id'])
     return {'blocks': blocks, 'idx': idx, 'by_id': {b['id']: b for b in blocks},
             'sections': sections, 'cites': cites}
 
 
-def _kind(block):
-    if block is None:
+SEC_NUM = re.compile(r'^((?:[0-9]+|[A-Z])(?:\.[0-9]+)*)\.?\s')
+MOVE_COUNTS = {'next': 'moves_next', 'skip_ahead': 'moves_skip_ahead', 'back': 'moves_back', 'to_figure': 'moves_to_figure',
+               'to_text': 'moves_to_text', 'figure_caption': 'figure_caption_switches', 'figure_to_figure': 'moves_figure_to_figure'}
+
+
+def _short(t, n=28):
+    t = ' '.join((t or '').split())
+    return t if len(t) <= n else t[:n - 1].rstrip() + '…'
+
+
+def unit_names(pi):
+    """Where each unit is, in the words a reader of the paper would use:
+    '§3.2 ¶4' for text (tables, equations and lists are passages of their
+    section), the figure's own label for a figure, '<figure> caption' for its
+    caption. Unnumbered sections go by the nearest numbered one and their title."""
+    secs = pi['sections']
+
+    def num(sid):
+        s = secs.get(sid)
+        mt = SEC_NUM.match(s.get('title') or '') if s else None
+        if mt and (mt.group(1)[0] in '0123456789' or s.get('category') == 'appendix'):
+            return mt.group(1)
         return None
-    return 'visual' if block['type'] in VISUAL else 'text'
+
+    def sec_name(sid):
+        s = secs.get(sid)
+        if s is None:
+            return ''
+        if num(sid):
+            return '§' + num(sid)
+        up, seen = s.get('parent'), set()
+        while up in secs and up not in seen:
+            seen.add(up)
+            if num(up):
+                return f"§{num(up)} · {_short(s.get('title'))}"
+            up = secs[up].get('parent')
+        return _short(s.get('title'))
+
+    count, figs, out = Counter(), 0, {}
+    for b in pi['blocks']:
+        sid, t, label = b.get('section'), b['type'], (b.get('label') or '').strip()
+        sn = sec_name(sid)
+        para = None
+        if t == 'figure':
+            figs += 1
+            bare = not label or re.match(r'^\(?[a-zA-Z0-9]\)?$', label)
+            name, kind = (f'Unlabelled figure {figs}' if bare else label), 'figure'
+        elif t == 'caption':
+            fig = out.get(b.get('of'))
+            name, kind = (f"{fig['name']} caption" if fig else label or 'Caption'), 'caption'
+        else:
+            count[sid] += 1
+            para = count[sid]
+            name, kind = f'{sn} ¶{para}'.strip(), 'text'
+            if t in ('table', 'algorithm') and label:
+                name += f' · {label}'
+        out[b['id']] = {'name': name, 'kind': kind, 'section': sid, 'para': para, 'of': b.get('of'),
+                        'index': pi['idx'][b['id']]}
+    text_n = 0
+    for b in pi['blocks']:
+        if out[b['id']]['kind'] == 'text':
+            text_n += 1
+            out[b['id']]['text_n'] = text_n
+    return out
 
 
-def build_visits(events, pi):
-    """Walk the events in time order and cut them into focus visits with
-    active (visible, not idle) time. Returns visits and the activity spans."""
+def traversal(events, pi, pvisits, settle_ms, sitting_of):
+    """Every settled move of the focus, in order, like the moves of a game:
+    which unit, on which page, in which sitting, and what kind of move it was
+    from the unit before (next, skip ahead, back, to a figure, back to the
+    text, between a figure and its caption). A visit counts once it is held
+    for settle_ms; a new sitting always starts a new entry."""
+    names = unit_names(pi)
+    held = []
+    for v in pvisits:
+        if v['active_ms'] < settle_ms or v['block'] not in names:
+            continue
+        if held and held[-1]['block'] == v['block'] and held[-1]['session'] == v['session']:
+            held[-1]['active_ms'] += v['active_ms']
+            held[-1]['end'] = v['end']
+            continue
+        held.append(dict(v))
+    pages = [(e['t_client'], e['session_id'], (e.get('data') or {})['page']) for e in events
+             if e['type'] == 'page' and _is_int((e.get('data') or {}).get('page'))]
+    last_page, j = {}, 0
+    out, prev, last_text_sec, has_text = [], None, None, False
+    for v in held:
+        while j < len(pages) and pages[j][0] <= v['start']:
+            last_page[pages[j][1]] = pages[j][2]
+            j += 1
+        u = names[v['block']]
+        page = last_page.get(v['session'])
+        x = {'n': len(out) + 1, 'start': v['start'], 'end': v['end'], 'active_ms': round(v['active_ms']),
+             'sitting': sitting_of.get(v['session']), 'page': page, 'block': v['block'], 'unit': u['name'],
+             'kind': u['kind'], 'section': u['section'], 'move': 'start', 'dir': None, 'distance': None,
+             'section_change': False, 'page_change': False}
+        if prev is not None:
+            pu = names[prev['block']]
+            x['distance'] = u['index'] - pu['index']
+            x['dir'] = 'forward' if x['distance'] > 0 else 'back'
+            x['page_change'] = page != prev['page']
+            if x['sitting'] != prev['sitting']:
+                x['move'] = 'resume'
+            elif {pu['kind'], u['kind']} == {'figure', 'caption'} and (u['of'] == prev['block'] or pu['of'] == v['block']):
+                x['move'] = 'figure_caption'
+            elif pu['kind'] == 'text' and u['kind'] != 'text':
+                x['move'] = 'to_figure'
+            elif pu['kind'] != 'text' and u['kind'] == 'text':
+                x['move'] = 'to_text'
+            elif pu['kind'] != 'text':
+                x['move'] = 'figure_to_figure'
+            else:
+                step = u['text_n'] - pu['text_n']
+                x['move'] = 'next' if step == 1 else 'skip_ahead' if step > 1 else 'back'
+        if u['kind'] == 'text':
+            x['section_change'] = has_text and u['section'] != last_text_sec
+            last_text_sec, has_text = u['section'], True
+        out.append(x)
+        prev = x
+    return out
+
+
+def traversal_text(moves):
+    """The moves as one line: units joined by arrows, [p.N] where a new page
+    starts, [sitting N] where the paper was opened again."""
+    parts = []
+    for x in moves:
+        marks = []
+        if x['move'] == 'resume':
+            marks.append(f"[sitting {x['sitting']}]")
+        if x['page'] is not None and (x['move'] in ('start', 'resume') or x['page_change']):
+            marks.append(f"[p.{x['page']}]")
+        parts.append(' '.join(marks + [x['unit']]))
+    return ' → '.join(parts)
+
+
+def page_info(events, pi):
+    """What is on each page, from the block range logged with each page event."""
+    ranges = {}
+    n_pages = 0
+    for e in events:
+        d = e.get('data') or {}
+        if e['type'] in ('session_start', 'page') and _is_int(d.get('n_pages')):
+            n_pages = max(n_pages, d['n_pages'])
+        if e['type'] != 'page' or not _is_int(d.get('page')):
+            continue
+        rg = d.get('range')
+        if isinstance(rg, list) and len(rg) == 2 and _is_int(rg[0]) and _is_int(rg[1]):
+            ranges[d['page']] = rg
+        elif d['page'] not in ranges:
+            ranges[d['page']] = None
+    info = {}
+    for p, rg in ranges.items():
+        figures, cites = [], set()
+        if rg:
+            for i in range(max(0, rg[0]), min(rg[1], len(pi['blocks']) - 1) + 1):
+                b = pi['blocks'][i]
+                if b['type'] in VISUAL:
+                    figures.append(b['id'])
+                for r in b.get('refs', []):
+                    if r.get('kind') in VISUAL:
+                        cites.add(r['target'])
+        info[p] = {'range': rg, 'figures': figures, 'cites': cites}
+    for p in ranges:
+        n_pages = max(n_pages, p)
+    return info, n_pages
+
+
+def _page_key(e, d):
+    return d['page'] if e['type'] == 'page' and _is_int(d.get('page')) else None
+
+
+def _focus_key(e, d):
+    return e.get('block_id') if e['type'] == 'focus' and e.get('block_id') else None
+
+
+def build_visits(events):
+    """Cut the events into page visits with active (visible, not idle) time."""
+    return _visits(events, _page_key, 'page')
+
+
+def build_passage_visits(events):
+    """Cut the events into passage visits (the passage in focus) with active time."""
+    return _visits(events, _focus_key, 'block')
+
+
+def _visits(events, key_of, field):
     visits = []
-    current = None          # open visit dict
+    current = None
     active = False
     last_t = None
-    session = None
-    viewer_open = None
+    session = object()
 
     def close(t):
         nonlocal current
         if current is not None:
             if active and last_t is not None:
-                current['active_ms'] += max(0.0, t - last_t)
+                current['active_ms'] += max(0, t - last_t)
             current['end'] = t
             visits.append(current)
             current = None
@@ -82,13 +317,11 @@ def build_visits(events, pi):
     def tick(t):
         nonlocal last_t
         if current is not None and active and last_t is not None:
-            current['active_ms'] += max(0.0, t - last_t)
+            current['active_ms'] += max(0, t - last_t)
         last_t = t
 
     for e in events:
-        t = e['t_client']
-        typ = e['type']
-        data = e.get('data') or {}
+        t, typ, data = e['t_client'], e['type'], e.get('data') or {}
         if e['session_id'] != session:
             if current is not None:
                 close(last_t if last_t is not None else t)
@@ -96,341 +329,119 @@ def build_visits(events, pi):
             active = True
             last_t = t
         tick(t)
-        if typ == 'focus':
-            to = e.get('block_id')
-            if current is not None and current['block'] == to:
+        key = key_of(e, data)
+        if key is not None:
+            if current is not None and current[field] == key:
                 continue
             close(t)
-            if to in pi['idx']:
-                current = {'block': to, 'start': t, 'end': t, 'active_ms': 0.0,
-                           'method': data.get('method'), 'session': session,
-                           'viewer_ms': 0.0, 'zooms': 0}
+            current = {field: key, 'start': t, 'end': t, 'active_ms': 0,
+                       'method': data.get('method'), 'session': session}
             last_t = t
-        elif typ in ('idle_start',) or (typ == 'visibility' and data.get('state') == 'hidden'):
+        elif typ == 'idle_start' or (typ == 'visibility' and data.get('state') == 'hidden'):
             active = False
-        elif typ in ('idle_end',) or (typ == 'visibility' and data.get('state') == 'visible'):
+        elif typ == 'idle_end' or (typ == 'visibility' and data.get('state') == 'visible'):
             active = True
         elif typ == 'session_end':
             close(t)
             active = False
-        elif typ == 'figure_open':
-            viewer_open = t
-        elif typ == 'figure_close' and viewer_open is not None:
-            if current is not None:
-                current['viewer_ms'] += max(0.0, t - viewer_open)
-            viewer_open = None
-        elif typ == 'zoom' and current is not None and data.get('target') == 'figure':
-            current['zooms'] += 1
     if current is not None:
         close(last_t)
-    for v in visits:
-        b = pi['by_id'].get(v['block'])
-        v['index'] = pi['idx'].get(v['block'])
-        v['type'] = b['type'] if b else None
-        v['kind'] = _kind(b)
-        v['section'] = b['section'] if b else None
     return visits
 
 
-def settle(visits, settle_ms):
+def settle(visits, settle_ms, field='page'):
     out = []
     for v in visits:
-        if v['active_ms'] < settle_ms and v['viewer_ms'] <= 0 and v['zooms'] == 0:
+        if v['active_ms'] < settle_ms:
             continue
-        if out and out[-1]['block'] == v['block']:
-            prev = out[-1]
-            prev['active_ms'] += v['active_ms']
-            prev['viewer_ms'] += v['viewer_ms']
-            prev['end'] = v['end']
+        if out and out[-1][field] == v[field]:
+            out[-1]['active_ms'] += v['active_ms']
+            out[-1]['end'] = v['end']
             continue
         out.append(dict(v))
     return out
 
 
-def _transition_counts(seq, pi, prefix):
-    m = Counter()
-    for a, b in zip(seq, seq[1:]):
-        d = b['index'] - a['index']
-        m[f'{prefix}transitions'] += 1
-        m[f'{prefix}forward'] += d > 0
-        m[f'{prefix}backward'] += d < 0
-        m[f'{prefix}jumps'] += abs(d) > 1
-    return m
+def _is_interaction(e):
+    return (e['type'] not in NON_INTERACTION and e['type'] != 'session_start'
+            and not (e['type'] == 'page' and (e.get('data') or {}).get('method') in AUTO))
+
+
+def _sittings(events, visits):
+    """One sitting = one session: from opening the paper to closing it."""
+    by = {}
+    page = None
+    for e in events:
+        t, d = e['t_client'], e.get('data') or {}
+        if e['session_id'] not in by:
+            by[e['session_id']] = {'session': e['session_id'], 'start': t, 'end': t, 'tz': 0, 'first_page': None,
+                                   'last_page': None, 'turns': 0, 'active_ms': 0, 'end_reason': None}
+            page = None
+        s = by[e['session_id']]
+        s['end'] = t
+        if e['type'] == 'session_start' and _is_num(d.get('tz')):
+            s['tz'] = d['tz']
+        if e['type'] == 'page' and _is_int(d.get('page')):
+            if s['first_page'] is None:
+                s['first_page'] = d['page']
+            if d.get('method') not in AUTO and d['page'] != page:
+                s['turns'] += 1
+            s['last_page'] = d['page']
+            page = d['page']
+        if e['type'] == 'session_end':
+            s['end_reason'] = d.get('reason')
+    for v in visits:
+        if v['session'] in by:
+            by[v['session']]['active_ms'] += v['active_ms']
+    out = list(by.values())
+    for k, s in enumerate(out):
+        s['n'] = k + 1
+        s['day'] = math.floor((s['start'] + s['tz'] * 60000) / DAY)
+        s['date'] = (datetime.date(1970, 1, 1) + datetime.timedelta(days=s['day'])).isoformat()
+        s['break_before_ms'] = max(0, s['start'] - out[k - 1]['end']) if k else None
+    return out
 
 
 def _pauses(events, pause_ms):
-    inter = [e for e in events if e['type'] not in NON_INTERACTION]
-    pauses = []
-    for a, b in zip(inter, inter[1:]):
-        gap = b['t_client'] - a['t_client']
-        if gap > pause_ms:
-            pauses.append({'start': a['t_client'], 'end': b['t_client'], 'ms': gap,
-                           'block': a.get('block_id'),
-                           'between_sessions': a['session_id'] != b['session_id']})
-    return pauses
+    out = []
+    prev, page = None, None
+    for e in events:
+        d = e.get('data') or {}
+        if e['type'] == 'page' and _is_int(d.get('page')):
+            page = d['page']
+        if not _is_interaction(e):
+            continue
+        if prev and prev['session_id'] == e['session_id'] and e['t_client'] - prev['t_client'] > pause_ms:
+            out.append({'start': prev['t_client'], 'end': e['t_client'], 'ms': e['t_client'] - prev['t_client'],
+                        'page': prev['page']})
+        prev = {'session_id': e['session_id'], 't_client': e['t_client'], 'page': page}
+    return out
 
 
 def _resumptions(events):
-    """Resume points (page visible again, a new session) and the time to the
-    next interaction, plus whether the reader went back within 60 s."""
-    back_times = [e['t_client'] for e in events if e['type'] == 'focus'
-                  and (e.get('data') or {}).get('dir') == 'backward']
+    """Time from opening the paper again (a new sitting) or coming back to the
+    tab, to the first action. The very first opening is not a resumption."""
+    back_times = [e['t_client'] for e in events if e['type'] == 'page'
+                  and (e.get('data') or {}).get('method') not in AUTO and (e.get('data') or {}).get('dir') == 'backward']
     out = []
-    pending = None
+    pending, first, page = None, True, None
     for e in events:
         typ, data = e['type'], e.get('data') or {}
+        if typ == 'page' and _is_int(data.get('page')):
+            page = data['page']
         if typ == 'session_start' or (typ == 'visibility' and data.get('state') == 'visible'):
-            pending = {'at': e['t_client'], 'why': 'session' if typ == 'session_start' else 'return',
-                       'block': e.get('block_id')}
+            if typ == 'session_start' and first:
+                first = False
+                pending = None
+                continue
+            pending = {'at': e['t_client'], 'why': 'sitting' if typ == 'session_start' else 'return', 'page': page}
             continue
-        automatic = typ == 'focus' and data.get('method') in ('start', 'restore')
-        if pending and not automatic and typ not in NON_INTERACTION and                 typ not in ('session_start', 'figure_close', 'familiarity', 'resize', 'window'):
-            i = bisect.bisect_left(back_times, pending['at'])
-            back = i < len(back_times) and back_times[i] <= pending['at'] + 60000
-            out.append({**pending, 'latency_ms': e['t_client'] - pending['at'], 'went_back_60s': back})
+        if pending and _is_interaction(e) and typ not in NOT_A_START:
+            back = any(pending['at'] <= t <= pending['at'] + 60000 for t in back_times)
+            out.append({**pending, 'page': page if pending['why'] == 'sitting' else pending['page'],
+                        'latency_ms': e['t_client'] - pending['at'], 'went_back_60s': back})
             pending = None
     return out
-
-
-def _crossref_episodes(settled, pi, window_ms):
-    """Returns to the same figure with text read in between, within a window."""
-    episodes = []
-    by_fig = defaultdict(list)
-    for i, v in enumerate(settled):
-        if v['kind'] == 'visual':
-            by_fig[v['block']].append(i)
-    for fig, positions in by_fig.items():
-        chain = [positions[0]]
-        for p in positions[1:]:
-            prev = chain[-1]
-            between = settled[prev + 1:p]
-            if between and any(x['kind'] == 'text' for x in between) and \
-                    settled[p]['start'] - settled[prev]['end'] <= window_ms:
-                chain.append(p)
-            else:
-                if len(chain) > 1:
-                    episodes.append(_episode(fig, chain, settled, pi))
-                chain = [p]
-        if len(chain) > 1:
-            episodes.append(_episode(fig, chain, settled, pi))
-    return episodes
-
-
-def _episode(fig, chain, settled, pi):
-    texts = []
-    for a, b in zip(chain, chain[1:]):
-        texts += [x['block'] for x in settled[a + 1:b] if x['kind'] == 'text']
-    texts = list(dict.fromkeys(texts))
-    citing = pi['cites'].get(fig, set())
-    return {
-        'kind': 'cross_reference', 'figure': fig, 'label': pi['by_id'][fig].get('label'),
-        'returns': len(chain) - 1, 'text_blocks': texts,
-        'text_cites_figure': [t for t in texts if t in citing],
-        'start': settled[chain[0]]['start'], 'end': settled[chain[-1]]['end'],
-        'figure_ms': sum(settled[i]['active_ms'] for i in chain),
-    }
-
-
-def _lookbacks(settled, pi, min_blocks):
-    """A settled jump back of at least `min_blocks`, and whether the reader came
-    back to (near) where they left within the next three visits."""
-    out = []
-    for i in range(1, len(settled)):
-        a, b = settled[i - 1], settled[i]
-        if a['index'] - b['index'] >= min_blocks:
-            returned = any(abs(x['index'] - a['index']) <= 1 for x in settled[i + 1:i + 4])
-            out.append({'kind': 'look_back', 'from': a['block'], 'to': b['block'],
-                        'distance': a['index'] - b['index'], 'to_kind': b['kind'],
-                        'returned': returned, 'start': b['start'], 'end': b['end'],
-                        'cited': b['block'] in pi['cites'] and a['block'] in pi['cites'][b['block']]})
-    return out
-
-
-def analyse(events, paper, params=None, category_overrides=None, annotations=None):
-    """All measures for one participant reading one paper."""
-    p = _params(params)
-    pi = paper_index(paper, category_overrides)
-    events = sorted(events, key=lambda e: (e['t_client'], e.get('seq', 0)))
-    visits = build_visits(events, pi)
-    settled = settle(visits, p['settle_ms'])
-
-    m = Counter()
-    nav = [e for e in events if e['type'] == 'focus' and (e.get('data') or {}).get('method')
-           not in ('start', 'restore')]
-    m['focus_changes'] = len(nav)
-    for e in nav:
-        d = e.get('data') or {}
-        m['focus_backward'] += d.get('dir') == 'backward'
-        m['focus_forward'] += d.get('dir') == 'forward'
-        m[f"via_{d.get('method', 'other')}"] += 1
-    m.update(_transition_counts(settled, pi, 'settled_'))
-
-    # Revisits
-    seen, fig_seen = set(), set()
-    for v in settled:
-        if v['block'] in seen:
-            m['revisits'] += 1
-            if v['kind'] == 'visual':
-                m['figure_revisits'] += 1
-        seen.add(v['block'])
-    for v in settled:
-        if v['kind'] == 'visual':
-            fig_seen.add(v['block'])
-
-    # Text-figure transitions between settled visits
-    for a, b in zip(settled, settled[1:]):
-        if a['kind'] == 'text' and b['kind'] == 'visual':
-            m['text_to_figure'] += 1
-            if a['block'] in pi['cites'].get(b['block'], ()):
-                m['text_to_figure_cited'] += 1
-            elif a['section'] == b['section']:
-                m['text_to_figure_same_section'] += 1
-        elif a['kind'] == 'visual' and b['kind'] == 'text':
-            m['figure_to_text'] += 1
-            if b['block'] in pi['cites'].get(a['block'], ()):
-                m['figure_to_text_cited'] += 1
-
-    # Scroll, zoom, search, references, annotations
-    zooms = []
-    for e in events:
-        d = e.get('data') or {}
-        if e['type'] == 'scroll':
-            m['scroll_px'] += abs(d.get('dy', 0))
-            m['scroll_inner_px'] += abs(d.get('inner', 0))
-        elif e['type'] == 'zoom':
-            frm, to = d.get('from') or 1, d.get('to') or 1
-            mag = abs(math.log2(to / frm)) if frm > 0 and to > 0 else 0
-            target = d.get('target', 'figure')
-            m[f'zoom_ops_{target}'] += 1
-            m[f'zoom_magnitude_{target}'] += mag
-            zooms.append({'t': e['t_client'], 'block': e.get('block_id'), 'target': target,
-                          'from': frm, 'to': to})
-        elif e['type'] == 'search_query':
-            m['searches'] += 1
-        elif e['type'] == 'ref_click':
-            m['ref_clicks'] += 1
-            m[f"ref_clicks_{d.get('kind', 'other')}"] += 1
-        elif e['type'] == 'figure_open':
-            m['figure_viewer_opens'] += 1
-        elif e['type'] == 'selection':
-            m['text_selections'] += 1
-
-    # Dwell
-    dwell_block = Counter()
-    viewer_block = Counter()
-    for v in visits:
-        dwell_block[v['block']] += v['active_ms']
-        viewer_block[v['block']] += v['viewer_ms']
-    dwell_section, dwell_category, dwell_type = Counter(), Counter(), Counter()
-    for bid, ms in dwell_block.items():
-        b = pi['by_id'][bid]
-        dwell_section[b['section']] += ms
-        cat = pi['sections'].get(b['section'], {}).get('category', 'other')
-        dwell_category[cat] += ms
-        dwell_type['visual' if b['type'] in VISUAL else 'text'] += ms
-    active_ms = sum(dwell_block.values())
-
-    # Continuity
-    pauses = _pauses(events, p['pause_s'] * 1000)
-    resumptions = _resumptions(events)
-    sessions = sorted({e['session_id'] for e in events})
-    span_ms = (events[-1]['t_client'] - events[0]['t_client']) if events else 0
-
-    # Episodes
-    crossrefs = _crossref_episodes(settled, pi, p['crossref_window_s'] * 1000)
-    lookbacks = _lookbacks(settled, pi, p['lookback_min_blocks'])
-    rereads = [{'kind': 're_reading', 'block': b, 'visits': n,
-                'dwell_ms': dwell_block[b]} for b, n in Counter(v['block'] for v in settled).items() if n >= 3]
-    long_pauses = [{'kind': 'pause', **x} for x in pauses]
-    figure_stats = []
-    for b in pi['blocks']:
-        if b['type'] not in VISUAL:
-            continue
-        vs = [v for v in settled if v['block'] == b['id']]
-        cited_by = sorted(pi['cites'].get(b['id'], ()), key=lambda x: pi['idx'][x])
-        first_cite = next((v['start'] for v in settled if v['block'] in cited_by), None)
-        figure_stats.append({
-            'block': b['id'], 'label': b.get('label'), 'type': b['type'],
-            'visits': len(vs), 'dwell_ms': dwell_block.get(b['id'], 0.0),
-            'viewer_ms': viewer_block.get(b['id'], 0.0),
-            'zoom_ops': sum(1 for z in zooms if z['block'] == b['id'] and z['target'] == 'figure'),
-            'cited_by': cited_by,
-            'first_visit_before_citing_text': (vs[0]['start'] < first_cite) if (vs and first_cite) else None,
-        })
-    word_rate = []
-    for v in settled:
-        b = pi['by_id'][v['block']]
-        if b['type'] == 'paragraph' and v['active_ms'] > 0 and b.get('words'):
-            word_rate.append(b['words'] / (v['active_ms'] / 60000))
-
-    n_blocks = len(pi['blocks'])
-    n_visual = sum(1 for b in pi['blocks'] if b['type'] in VISUAL)
-    trans = max(1, m['settled_transitions'])
-    summary = {
-        # A. navigation
-        'block_transitions': m['focus_changes'],
-        'backward_transitions': m['focus_backward'],
-        'settled_transitions': m['settled_transitions'],
-        'settled_backward': m['settled_backward'],
-        'settled_jumps': m['settled_jumps'],
-        'linearity': round(1 - (m['settled_backward'] + m['settled_jumps']) / trans, 3) if m['settled_transitions'] else None,
-        'revisits': m['revisits'],
-        'coverage': round(len({v['block'] for v in settled}) / n_blocks, 3) if n_blocks else 0,
-        'scroll_px': round(m['scroll_px']),
-        'scroll_inner_px': round(m['scroll_inner_px']),
-        'zoom_ops_text': m['zoom_ops_text'],
-        'zoom_ops_figure': m['zoom_ops_figure'],
-        'zoom_magnitude_text': round(m['zoom_magnitude_text'], 2),
-        'zoom_magnitude_figure': round(m['zoom_magnitude_figure'], 2),
-        'nav_wheel': m['via_wheel'], 'nav_key': m['via_key'], 'nav_click': m['via_click'],
-        'nav_outline': m['via_outline'], 'nav_search': m['via_search'], 'nav_ref': m['via_ref'],
-        'nav_back': m['via_back'], 'nav_touch': m['via_touch'],
-        'searches': m['searches'], 'ref_clicks': m['ref_clicks'],
-        # B. text-figure
-        'figures_visited': len(fig_seen), 'figures_total': n_visual,
-        'figure_revisits': m['figure_revisits'],
-        'text_to_figure': m['text_to_figure'], 'text_to_figure_cited': m['text_to_figure_cited'],
-        'figure_to_text': m['figure_to_text'], 'figure_to_text_cited': m['figure_to_text_cited'],
-        'crossref_episodes': len(crossrefs),
-        'crossref_returns': sum(c['returns'] for c in crossrefs),
-        'figure_dwell_s': round(dwell_type['visual'] / 1000, 1),
-        'figure_viewer_opens': m['figure_viewer_opens'],
-        'figure_share': round(dwell_type['visual'] / active_ms, 3) if active_ms else None,
-        # C. continuity
-        'sessions': len(sessions),
-        'span_min': round(span_ms / 60000, 1),
-        'active_min': round(active_ms / 60000, 1),
-        'pauses': sum(1 for x in pauses if not x['between_sessions']),
-        'pause_total_min': round(sum(x['ms'] for x in pauses if not x['between_sessions']) / 60000, 1),
-        'median_resumption_s': _median([r['latency_ms'] / 1000 for r in resumptions]),
-        'resumptions_with_lookback': sum(1 for r in resumptions if r['went_back_60s']),
-        'median_words_per_min': _median(word_rate),
-        'annotations': len(annotations or []),
-    }
-    return {
-        'params': p,
-        'summary': summary,
-        'dwell': {
-            'block': {k: round(v) for k, v in dwell_block.items()},
-            'section': {k: round(v) for k, v in dwell_section.items()},
-            'category': {k: round(v) for k, v in dwell_category.items()},
-        },
-        'figures': figure_stats,
-        'visits': [{k: v[k] for k in ('block', 'index', 'type', 'kind', 'start', 'end', 'active_ms',
-                                       'method', 'section', 'viewer_ms')} for v in visits],
-        'settled': [{k: v[k] for k in ('block', 'index', 'kind', 'start', 'end', 'active_ms')} for v in settled],
-        'pauses': pauses,
-        'resumptions': resumptions,
-        'zooms': zooms,
-        'episodes': _number(crossrefs + lookbacks + rereads + long_pauses),
-    }
-
-
-def _number(episodes):
-    episodes = sorted(episodes, key=lambda e: e.get('start') or 0)
-    for i, e in enumerate(episodes, 1):
-        e['id'] = f'E{i}'
-    return episodes
 
 
 def _median(values):
@@ -438,18 +449,295 @@ def _median(values):
     if not values:
         return None
     n = len(values)
-    mid = values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2
-    return round(mid, 1)
+    return values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2
 
 
-def live_state(events_tail, paper):
-    """Cheap per-participant state for the live dashboard from recent events."""
-    if not events_tail:
-        return {}
-    last_focus = next((e for e in reversed(events_tail) if e['type'] == 'focus'), None)
-    block = last_focus.get('block_id') if last_focus else None
-    pi_blocks = {b['id']: b for b in paper['blocks']} if paper else {}
-    b = pi_blocks.get(block)
-    return {'block': block, 'block_index': b and paper['blocks'].index(b),
-            'block_type': b and b['type'], 'section': b and b['section'],
-            'label': b and b.get('label')}
+def _med(values):
+    v = _median(values)
+    return None if v is None else round(v, 1)
+
+
+def analyse(events, paper, params=None, category_overrides=None, annotations=None):
+    """All measures for one participant reading one paper."""
+    p = _params(params)
+    pi = paper_index(paper, category_overrides)
+    events = sorted(events, key=lambda e: (e['t_client'], e.get('seq') or 0))
+    info, n_pages = page_info(events, pi)
+    empty = {'range': None, 'figures': [], 'cites': set()}
+
+    def on(page):
+        return info.get(page, empty)
+
+    visits = build_visits(events)
+    settled = settle(visits, p['settle_ms'])
+    m = Counter()
+
+    # A. page turns: every turn the reader made (quick flips included)
+    for e in events:
+        d = e.get('data') or {}
+        if (e['type'] != 'page' or not _is_int(d.get('page')) or d.get('method') in AUTO
+                or not _is_int(d.get('from')) or d['from'] == d['page']):
+            continue
+        dist = d['page'] - d['from']
+        m['page_turns'] += 1
+        m['forward_turns' if dist > 0 else 'backward_turns'] += 1
+        if abs(dist) > 1:
+            m['page_jumps'] += 1
+        m[f"via_{d.get('method') or 'other'}"] += 1
+    # ... and settled moves: between pages held at least settle_ms
+    for i in range(1, len(settled)):
+        d = settled[i]['page'] - settled[i - 1]['page']
+        m['settled_turns'] += 1
+        if d < 0:
+            m['settled_backward'] += 1
+    seen = set()
+    for v in settled:
+        if v['page'] in seen and v['method'] != 'restore':
+            m['page_revisits'] += 1
+        seen.add(v['page'])
+
+    # B. text and figures, between settled pages
+    pairs = {}      # (figure, text page) -> moves to the figure from that text page
+    for i in range(1, len(settled)):
+        a, b = settled[i - 1], settled[i]
+        A, B = on(a['page']), on(b['page'])
+        to_fig = to_text = False
+        for f in B['figures']:
+            if f not in A['figures'] and f in A['cites']:
+                to_fig = True
+                key = f'{f}|{a["page"]}'
+                pairs.setdefault(key, {'figure': f, 'text_page': a['page'], 'figure_page': b['page'], 'moves': []})
+                pairs[key]['moves'].append(b)
+        for f in A['figures']:
+            if f not in B['figures'] and f in B['cites']:
+                to_text = True
+        if to_fig:
+            m['text_to_figure'] += 1
+        if to_text:
+            m['figure_to_text'] += 1
+    crossrefs = []
+    for x in pairs.values():
+        if len(x['moves']) < 2:
+            continue
+        b = pi['by_id'].get(x['figure'])
+        crossrefs.append({'kind': 'cross_reference', 'figure': x['figure'], 'label': b.get('label') if b else None,
+                          'text_page': x['text_page'], 'figure_page': x['figure_page'], 'returns': len(x['moves']) - 1,
+                          'start': x['moves'][0]['start'], 'end': x['moves'][-1]['end']})
+
+    zooms = []
+    viewer, opens, fig_zooms = Counter(), Counter(), Counter()
+    open_ = None
+    for e in events:
+        d = e.get('data') or {}
+        if e['type'] == 'scroll':
+            m['scroll_px'] += abs(d['dist']) if _is_num(d.get('dist')) else abs(d.get('dy') or 0)
+            m['wheel_px'] += abs(d['wheel_dy']) if _is_num(d.get('wheel_dy')) else 0
+        elif e['type'] == 'zoom':
+            frm, to = d.get('from') or 1, d.get('to') or 1
+            mag = abs(math.log2(to / frm)) if frm > 0 and to > 0 else 0
+            target = 'figure' if d.get('target') == 'figure' else 'page'
+            m[f'zoom_ops_{target}'] += 1
+            m[f'zoom_magnitude_{target}'] += mag
+            if target == 'figure':
+                fig_zooms[e.get('block_id')] += 1
+            zooms.append({'t': e['t_client'], 'block': e.get('block_id'), 'target': target, 'from': frm, 'to': to})
+        elif e['type'] == 'search_query':
+            m['searches'] += 1
+        elif e['type'] == 'ref_click':
+            m['ref_clicks'] += 1
+        elif e['type'] == 'figure_open':
+            m['figure_viewer_opens'] += 1
+            opens[e.get('block_id')] += 1
+            open_ = {'block': e.get('block_id'), 't': e['t_client']}
+        elif e['type'] == 'figure_close' and open_:
+            viewer[open_['block']] += max(0, e['t_client'] - open_['t'])
+            open_ = None
+        elif e['type'] == 'session_end':
+            open_ = None
+
+    dwell_page = Counter()
+    for v in visits:
+        dwell_page[v['page']] += v['active_ms']
+    active_ms = sum(dwell_page.values())
+
+    # A. passages: moves of the focus, time on each passage, passages read again
+    for e in events:
+        d = e.get('data') or {}
+        if e['type'] != 'focus' or not e.get('block_id') or d.get('method') in AUTO or not d.get('from') or d['from'] == e['block_id']:
+            continue
+        m['passage_moves'] += 1
+        if d.get('dir') == 'backward':
+            m['passage_back'] += 1
+        if d.get('via') != 'page':
+            m['within_page_moves'] += 1
+    pvisits = build_passage_visits(events)
+    psettled = settle(pvisits, p['settle_ms'], 'block')
+    dwell_block = Counter()
+    for v in pvisits:
+        dwell_block[v['block']] += v['active_ms']
+    read_count, reread_count = Counter(), Counter()
+    for v in psettled:
+        if read_count[v['block']] and v['method'] != 'restore':
+            m['passage_rereads'] += 1
+            reread_count[v['block']] += 1
+        read_count[v['block']] += 1
+    page_of = {}
+    for pg in sorted(info):
+        rg = on(pg)['range']
+        if rg:
+            for i in range(max(0, rg[0]), min(rg[1], len(pi['blocks']) - 1) + 1):
+                page_of.setdefault(pi['blocks'][i]['id'], pg)
+    sec_of = {b['id']: b.get('section') for b in pi['blocks']}
+    sitting_list = _sittings(events, visits)
+    moves = traversal(events, pi, pvisits, p['settle_ms'], {s['session']: s['n'] for s in sitting_list})
+    names = unit_names(pi)
+    for x in moves:
+        if x['move'] in MOVE_COUNTS:
+            m[MOVE_COUNTS[x['move']]] += 1
+        if x['move'] not in ('start', 'resume'):
+            m['moves'] += 1
+        if x['section_change']:
+            m['section_changes'] += 1
+    caption_of = {b['of']: b['id'] for b in pi['blocks'] if b['type'] == 'caption' and b.get('of')}
+    switches = Counter()
+    for x in moves:
+        if x['move'] == 'figure_caption':
+            switches[x['block'] if x['kind'] == 'figure' else names[x['block']]['of']] += 1
+    passages = [{'block': b['id'], 'unit': names[b['id']]['name'], 'type': b['type'], 'section': b.get('section'), 'page': page_of.get(b['id']),
+                 'active_ms': round(dwell_block[b['id']]), 'visits': read_count[b['id']], 'rereads': reread_count[b['id']]}
+                for b in pi['blocks'] if dwell_block[b['id']] or read_count[b['id']]]
+    sec_total, sec_dwell, sec_visits, sec_rereads, sec_read = Counter(), Counter(), Counter(), Counter(), Counter()
+    for b in pi['blocks']:
+        sec_total[b.get('section')] += 1
+        sec_dwell[b.get('section')] += dwell_block[b['id']]
+        sec_visits[b.get('section')] += read_count[b['id']]
+        sec_rereads[b.get('section')] += reread_count[b['id']]
+        if read_count[b['id']]:
+            sec_read[b.get('section')] += 1
+    sections = [{'section': sid, 'title': s.get('title'), 'level': s.get('level'), 'active_ms': round(sec_dwell[sid]),
+                 'passages': sec_total[sid], 'passages_read': sec_read[sid], 'visits': sec_visits[sid], 'rereads': sec_rereads[sid]}
+                for sid, s in pi['sections'].items() if sec_total[sid]]
+    top = None
+    for x in sections:
+        if x['active_ms'] > 0 and (top is None or x['active_ms'] > top['active_ms']):
+            top = x
+
+    figures = []
+    for b in pi['blocks']:
+        if b['type'] not in VISUAL:
+            continue
+        pages = sorted(pg for pg in info if b['id'] in on(pg)['figures'])
+        cited_on = sorted(pg for pg in info if b['id'] in on(pg)['cites'] and b['id'] not in on(pg)['figures'])
+        vs = [v for v in settled if v['page'] in pages]
+        screen = sum(v['active_ms'] for v in visits if v['page'] in pages)
+        first_cite = next((v for v in settled if v['page'] in cited_on), None)
+        figures.append({'block': b['id'], 'label': b.get('label'), 'type': b['type'], 'pages': pages, 'cited_on': cited_on,
+                        'visits': len(vs), 'revisits': max(0, len(vs) - 1), 'screen_ms': screen,
+                        'viewer_ms': viewer[b['id']], 'viewer_opens': opens[b['id']], 'zoom_ops': fig_zooms[b['id']],
+                        'focus_ms': round(dwell_block[b['id']]), 'caption': caption_of.get(b['id']),
+                        'caption_ms': round(dwell_block[caption_of[b['id']]]) if b['id'] in caption_of else None,
+                        'caption_switches': switches[b['id']],
+                        'first_seen_before_citing_text': (vs[0]['start'] < first_cite['start'])
+                        if vs and first_cite else None})
+
+    # C. sittings, breaks between them, pauses within them, resuming
+    sittings = sitting_list
+    days = {s['day'] for s in sittings}
+    breaks = [s['break_before_ms'] for s in sittings[1:]]
+    pauses = _pauses(events, p['pause_s'] * 1000)
+    resumptions = _resumptions(events)
+    last_page = settled[-1]['page'] if settled else None
+
+    lbs = []
+    for i in range(1, len(settled)):
+        a, b = settled[i - 1], settled[i]
+        if a['page'] - b['page'] >= p['lookback_min_pages']:
+            returned = any(abs(x['page'] - a['page']) <= 1 for x in settled[i + 1:i + 4])
+            lbs.append({'kind': 'look_back', 'from_page': a['page'], 'to_page': b['page'], 'distance': a['page'] - b['page'],
+                        'returned': returned, 'start': b['start'], 'end': b['end'],
+                        'figure_page': len(on(b['page'])['figures']) > 0
+                        and all(f not in on(b['page'])['figures'] for f in on(a['page'])['figures'])})
+    visit_count = Counter()
+    for v in settled:
+        visit_count[v['page']] += 1
+    rereads = []
+    for pg, n in visit_count.items():
+        if n >= 3:
+            first = next(v for v in settled if v['page'] == pg)
+            rereads.append({'kind': 're_reading', 'page': pg, 'visits': n, 'dwell_ms': dwell_page[pg],
+                            'start': first['start'], 'end': first['end']})
+    for blk, n in read_count.items():
+        if n >= 3:
+            first = next(v for v in psettled if v['block'] == blk)
+            rereads.append({'kind': 're_reading_passage', 'block': blk, 'section': sec_of.get(blk), 'page': page_of.get(blk),
+                            'visits': n, 'dwell_ms': dwell_block[blk], 'start': first['start'], 'end': first['end']})
+    brks = []
+    for k, s in enumerate(sittings[1:]):
+        prev = sittings[k]
+        r = next((x for x in resumptions if x['why'] == 'sitting' and s['start'] <= x['at'] <= s['end']), None)
+        brks.append({'kind': 'break', 'ms': s['break_before_ms'], 'start': prev['end'], 'end': s['start'],
+                     'from_page': prev['last_page'], 'to_page': s['first_page'], 'same_day': prev['day'] == s['day'],
+                     'resume_latency_ms': r['latency_ms'] if r else None})
+    long_pauses = [{'kind': 'pause', **x} for x in pauses]
+
+    n_visual = sum(1 for b in pi['blocks'] if b['type'] in VISUAL)
+    finished = any(e['type'] == 'paper_finish' for e in events)
+    nonzero = [v for v in dwell_page.values() if v > 0]
+    summary = {
+        'n_pages': n_pages, 'pages_seen': len(seen), 'coverage': round(len(seen) / n_pages, 3) if n_pages else None,
+        'page_turns': m['page_turns'], 'forward_turns': m['forward_turns'], 'backward_turns': m['backward_turns'],
+        'page_jumps': m['page_jumps'], 'turns_per_min': round(m['page_turns'] / (active_ms / 60000), 1) if active_ms else None,
+        'settled_turns': m['settled_turns'], 'settled_backward': m['settled_backward'], 'page_revisits': m['page_revisits'],
+        'median_page_s': _med([v / 1000 for v in nonzero]), 'scroll_px': round(m['scroll_px']), 'wheel_px': round(m['wheel_px']),
+        'passages_total': len(pi['blocks']), 'passages_read': len(read_count),
+        'passage_moves': m['passage_moves'], 'passage_back': m['passage_back'], 'within_page_moves': m['within_page_moves'],
+        'passage_rereads': m['passage_rereads'], 'passages_reread': len(reread_count),
+        'median_passage_s': _med([v / 1000 for v in dwell_block.values() if v > 0]),
+        'top_section': top['title'] if top else None,
+        'zoom_ops_page': m['zoom_ops_page'], 'zoom_magnitude_page': round(m['zoom_magnitude_page'], 2),
+        'nav_button': m['via_button'], 'nav_key': m['via_key'], 'nav_wheel': m['via_wheel'], 'nav_swipe': m['via_swipe'],
+        'nav_search': m['via_search'], 'nav_marks': m['via_marks'], 'searches': m['searches'], 'ref_clicks': m['ref_clicks'],
+        'figures_total': n_visual, 'figures_seen': sum(1 for f in figures if f['visits'] or f['viewer_opens']),
+        'figure_revisits': sum(f['revisits'] for f in figures),
+        'text_to_figure': m['text_to_figure'], 'figure_to_text': m['figure_to_text'],
+        'crossref_pairs': len(crossrefs), 'crossref_returns': sum(c['returns'] for c in crossrefs),
+        'figure_screen_s': round(sum(f['screen_ms'] for f in figures) / 1000, 1),
+        'figure_enlarged_s': round(sum(f['viewer_ms'] for f in figures) / 1000, 1),
+        'figure_viewer_opens': m['figure_viewer_opens'], 'zoom_ops_figure': m['zoom_ops_figure'],
+        'zoom_magnitude_figure': round(m['zoom_magnitude_figure'], 2),
+        'sittings': len(sittings), 'days': len(days), 'same_day': len(days) <= 1,
+        'active_min': round(active_ms / 60000, 1), 'sittings_min': round(sum(s['end'] - s['start'] for s in sittings) / 60000, 1),
+        'span_h': round((sittings[-1]['end'] - sittings[0]['start']) / 3600000, 1) if sittings else 0,
+        'breaks': len(breaks), 'break_total_min': round(sum(breaks) / 60000, 1), 'median_break_min': _med([x / 60000 for x in breaks]),
+        'pauses': len(pauses), 'pause_total_min': round(sum(x['ms'] for x in pauses) / 60000, 1),
+        'median_resumption_s': _med([r['latency_ms'] / 1000 for r in resumptions]),
+        'resumptions_with_lookback': sum(1 for r in resumptions if r['went_back_60s']),
+        'last_page': last_page, 'finished': finished, 'annotations': len(annotations or []),
+        'page_sequence': ' '.join(str(v['page']) for v in settled),
+        'moves': m['moves'], 'moves_next': m['moves_next'], 'moves_skip_ahead': m['moves_skip_ahead'], 'moves_back': m['moves_back'],
+        'section_changes': m['section_changes'], 'moves_to_figure': m['moves_to_figure'], 'moves_to_text': m['moves_to_text'],
+        'moves_figure_to_figure': m['moves_figure_to_figure'], 'figure_caption_switches': m['figure_caption_switches'],
+        'traversal': traversal_text(moves),
+    }
+    episodes = sorted(crossrefs + lbs + rereads + brks + long_pauses, key=lambda e: e.get('start') or 0)
+    for i, e in enumerate(episodes):
+        e['id'] = f'E{i + 1}'
+
+    def pick(v, keys):
+        return {k: v.get(k) for k in keys}
+
+    return {
+        'params': p, 'summary': summary,
+        'dwell': {'page': {k: round(v) for k, v in dwell_page.items()},
+                  'block': {k: round(v) for k, v in dwell_block.items()},
+                  'section': {x['section']: x['active_ms'] for x in sections}},
+        'pages': [{'page': pg, 'range': on(pg)['range'], 'figures': on(pg)['figures'], 'active_ms': round(dwell_page[pg])}
+                  for pg in sorted(info)],
+        'figures': figures, 'passages': passages, 'sections': sections,
+        'passage_visits': [pick(v, ['block', 'start', 'end', 'active_ms', 'method']) for v in psettled],
+        'sittings': [pick(s, ['n', 'session', 'start', 'end', 'date', 'first_page', 'last_page', 'turns', 'active_ms',
+                              'end_reason', 'break_before_ms']) for s in sittings],
+        'visits': [pick(v, ['page', 'start', 'end', 'active_ms', 'method', 'session']) for v in visits],
+        'settled': [pick(v, ['page', 'start', 'end', 'active_ms', 'method']) for v in settled],
+        'pauses': pauses, 'resumptions': resumptions, 'zooms': zooms, 'episodes': episodes, 'moves': moves,
+    }

@@ -1,5 +1,6 @@
 // Load a paper bundle from the private storage bucket.
 import { sb } from './sb.js';
+import { splitCaptions } from './captions.js';
 
 const cache = new Map();
 
@@ -8,7 +9,7 @@ export async function loadPaper(paperId, { assets = false } = {}) {
   if (cache.has(key)) return structuredClone(cache.get(key));
   const { data, error } = await sb.storage.from('papers').download(`${paperId}/paper.json`);
   if (error) throw new Error('This paper could not be loaded (it is missing or not assigned to you).');
-  const paper = JSON.parse(await data.text());
+  const paper = splitCaptions(JSON.parse(await data.text()));
   paper.blocks.forEach((b, i) => { b.index = i; });
   paper.assets = {};
   if (assets) {
@@ -30,3 +31,4 @@ export async function loadPaper(paperId, { assets = false } = {}) {
 export function withAssets(html, paper) {
   return (html || '').replace(/src="assets\/([^"]+)"/g, (_m, name) => `src="${paper.assets[name] || ''}"`);
 }
+
