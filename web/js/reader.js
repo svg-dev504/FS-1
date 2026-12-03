@@ -59,6 +59,7 @@ const me = await requireRole('any');
 const preview = me.role === 'admin';      // researchers can look at a paper without being logged
 const params = new URLSearchParams(location.search);
 const viewOf = preview ? params.get('of') : null;     // a participant's annotated copy, read only
+let viewWho = null;                                   // and their user id
 cfg = { page: { w: 720, h: 940, margin: 56 }, turn_ms: 520, reading_line: 0.4, blur_px: 4, ref_links: false, headings_visible: true,
   idle_seconds: 180, heartbeat_seconds: 15, max_scale: 1.15, min_scale: 0.85, ...(CONFIG.reader || {}) };
 try {
@@ -67,6 +68,10 @@ try {
     phase = params.get('mode') === 'marking' || viewOf ? 'annotation' : 'reading';
     const row = await q(sb.from('papers').select('title').eq('id', paperId));
     if (row.length) P.title = row[0].title;
+    if (viewOf) {
+      viewWho = (await q(sb.from('participants').select('user_id').eq('code', viewOf)))[0]?.user_id;
+      if (!viewWho) throw new Error(`There is no participant ${viewOf}`);
+    }
   } else {
     const mine = (await rpc('my_papers')).find((a) => a.paper_id === paperId);
     if (!mine) throw new Error('This paper is not assigned to you');
@@ -792,13 +797,11 @@ document.querySelectorAll('#toolbox .tool').forEach((b) => { b.onclick = () => s
 async function loadAnnotations() {
   labels = await q(sb.from('labels').select('*').eq('active', true).order('sort'));
   if (viewOf) {
-    const who = (await q(sb.from('participants').select('user_id').eq('code', viewOf)))[0];
-    if (!who) throw new Error(`No participant ${viewOf}`);
-    annotations = await q(sb.from('annotations').select('*').eq('participant_id', who.user_id).eq('paper_id', paperId).is('deleted_at', null).order('created_at'));
+    annotations = await q(sb.from('annotations').select('*').eq('participant_id', viewWho).eq('paper_id', paperId).is('deleted_at', null).order('created_at'));
   } else {
     annotations = preview ? [] : await q(sb.from('annotations').select('*').eq('paper_id', paperId).is('deleted_at', null).order('created_at'));
   }
-  blocks.forEach((b) => {
+  if (!viewOf) blocks.forEach((b) => {
     b.el.append(el('div', { class: 'mark-tools' },
       el('button', { class: 'btn small', title: 'Mark this whole passage', onclick: (e) => { e.stopPropagation(); annotateDialog({ block_id: b.id, kind: 'block' }); } }, '✎ Mark whole')));
   });
@@ -1130,6 +1133,9 @@ if (viewOf) {             // their marks only: no tools
   document.querySelectorAll('#toolbox .tool').forEach((b) => { b.hidden = true; });
   document.body.dataset.tool = 'view';
   $('tool-hint').textContent = `${viewOf}'s marks, as they left them. Click a mark to read it.`;
+  $('btn-marks').firstChild.textContent = 'Their marks · ';
+  $('btn-marks').title = `Everything ${viewOf} marked`;
+  document.querySelector('#marks .drawer-head b').textContent = `${viewOf}'s marks`;
 }
 // Continue where they left off: the page they were on, if that page still
 // holds the passage logged with it; otherwise the page where that passage starts.
@@ -1147,4 +1153,4 @@ doc.focus({ preventScroll: true });
 let seenTutorial = false;
 try { seenTutorial = !!localStorage.getItem(`tut-marking-${me.id}`); } catch (_) {}
 if (annotating && !seenTutorial && !viewOf) showTutorial(0);
-else showHelp(annotating ? 'Marking: pick a tool at the top. ? shows the tutorial again.' : how === 'restore' && !firstTime ? 'Welcome back — continuing where you left off.' : null);
+else if (!viewOf) showHelp(annotating ? 'Marking: pick a tool at the top. ? shows the tutorial again.' : how === 'restore' && !firstTime ? 'Welcome back — continuing where you left off.' : null);

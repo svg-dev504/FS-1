@@ -96,7 +96,7 @@ export class Live {
     const nPages = e.type === 'page' ? d.n_pages ?? null : st.n_pages ?? null;
     Object.assign(st, { block: e.block_id, block_index: b?.index ?? null, block_type: b?.type ?? null, section: b?.section ?? null,
       label: b?.label ?? null, page, n_pages: nPages,
-      name: [page ? `page ${page}${nPages ? ` of ${nPages}` : ''}` : null, b?.name ?? null].filter(Boolean).join(' · ') || e.block_id });
+      name: b?.name ?? e.block_id });
   }
 
   async onEvent(e) {

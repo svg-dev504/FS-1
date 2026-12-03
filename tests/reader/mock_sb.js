@@ -1,5 +1,6 @@
 // Stand-in for web/js/sb.js so the real reader runs without Supabase (tests only).
 //   ?status=not_started|reading|marking   ?reached_end=1   ?fam=none   ?last_page=N   ?last_block=ID   ?role=admin
+//   ?role=admin&of=T02 opens T02's annotated copy (participant T02 exists, with no marks; any other code does not)
 export { currentTheme } from '/web/js/theme.js';
 import { CONFIG } from '/web/config.js';
 export { CONFIG };
@@ -25,14 +26,15 @@ const LABELS = [
 ];
 let ids = 100;
 // A query chain: every call returns the chain; awaiting it gives the rows (labels), or the row written.
-function chain(table, row = null) {
+function chain(table, row = null, find = {}) {
   return new Proxy(function () {}, {
     get: (_t, k) => {
-      if (k === 'then') return (res) => res({ data: row ?? (table === 'labels' ? LABELS : []), error: null });
+      if (k === 'then') return (res) => res({ data: row ?? (table === 'labels' ? LABELS : table === 'participants' && find.code === 'T02' ? [{ user_id: 'u2' }] : []), error: null });
       return (...a) => {
+        if (k === 'eq') find[a[0]] = a[1];
         if (k === 'insert') { row = { id: ++ids, ...a[0], created_at: new Date().toISOString() }; window.__db.push([table, 'insert', row]); }
         if (k === 'update') { row = { ...a[0] }; window.__db.push([table, 'update', row]); }
-        return chain(table, row);
+        return chain(table, row, find);
       };
     },
   });
