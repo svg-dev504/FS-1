@@ -5,9 +5,9 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { analyse, DEFAULTS } from './analytics.js';
 import { CONFIG, q, rpc, sb } from './sb.js';
 import { loadPaper } from './paper.js';
-import { MEASURES, fmtMeasure, glance, plural } from './measures.js';
+import { MEASURES, fmtMeasure, glance, nameWithUnit, plural } from './measures.js';
 import { ARXIV_ID, fetchArxiv, slug } from './arxiv.js';
-import { blockNames, sessionTimeline, timelineCsvRows } from './timeline.js';
+import { activityText, blockNames, sessionTimeline, timelineCsvRows } from './timeline.js';
 
 export const CATEGORIES = ['abstract', 'introduction', 'related work', 'method', 'data', 'results', 'conclusion', 'appendix', 'references', 'other'];
 
@@ -398,6 +398,7 @@ export async function importAgentNote(file) {
 }
 
 // ------------------------------------------------------------------ export
+// CSV with a UTF-8 mark first, so Excel shows §, ×, → and accents correctly.
 function csv(rows, columns) {
   columns = columns || [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const cell = (v) => {
@@ -405,7 +406,7 @@ function csv(rows, columns) {
     const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  return [columns.join(','), ...rows.map((r) => columns.map((c) => cell(r[c])).join(','))].join('\r\n') + '\r\n';
+  return '\ufeff' + [columns.join(','), ...rows.map((r) => columns.map((c) => cell(r[c])).join(','))].join('\r\n') + '\r\n';
 }
 function download(name, content, type) {
   const url = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
@@ -418,6 +419,50 @@ async function eventRowsWithCodes() {
   const codes = Object.fromEntries((await q(sb.from('participants').select('user_id, code'))).map((p) => [p.user_id, p.code]));
   const rows = await all(() => sb.from('events').select('*').order('participant_id').order('t_client').order('seq'));
   return rows.map((r) => ({ id: r.id, code: codes[r.participant_id], ...r }));
+}
+
+// A participant's activity log, oldest first: every step in the words of the
+// Live page, with the event it comes from. Heartbeats and scroll batches are
+// left out (they are in csv/events.csv).
+const QUIET = new Set(['heartbeat', 'scroll']);
+const ACTIVITY_COLUMNS = ['time_utc', 'local_time', 'what', 'paper', 'unit', 'step', 'source', 'event', 'sitting_id', 'details'];
+export function activityCsv({ events, visits, marks, namesOf, labelOf }) {
+  const nameIn = (paper, block) => (block ? namesOf(paper)?.get(block)?.name || block : '');
+  const said = (e, nm) => activityText({ ...e, block_name: nm }, labelOf)
+    ?? (e.type === 'page' ? `turned to page ${e.data?.page ?? '?'}` : e.type === 'focus' ? `${nm || 'a passage'} in focus` : e.type.replace(/_/g, ' '));
+  const rows = [
+    ...events.filter((e) => !QUIET.has(e.type)).map((e) => {
+      const nm = nameIn(e.paper_id, e.block_id);
+      return { at: e.t_server, what: said(e, nm), paper: e.paper_id, unit: nm, step: e.phase, source: 'reader', event: e.type, sitting_id: e.session_id, details: e.data };
+    }),
+    ...visits.map((v) => ({ at: v.at, what: activityText({ type: `visit_${v.kind}` }) || v.kind, source: 'site', event: v.kind, details: v.client ? { client: v.client } : null })),
+    ...marks.map((m) => {
+      const label = labelOf(m.label_id);
+      return { at: m.created_at, what: `made a mark${label ? `: ${label}` : m.kind === 'note' ? ': sticky note' : m.custom_label ? `: ${m.custom_label}` : ''}${m.deleted_at ? ' (deleted later)' : ''}`,
+        paper: m.paper_id, unit: nameIn(m.paper_id, m.block_id), step: 'marking', source: 'mark', event: m.deleted_at ? 'mark_deleted_later' : 'mark',
+        details: { kind: m.kind, own_words: m.custom_label || null, note: m.note || null, quote: m.quote || null } };
+    }),
+  ].filter((r) => r.at).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return csv(rows.map((r) => ({ ...r, time_utc: new Date(r.at).toISOString(), local_time: new Date(r.at).toLocaleString(),
+    step: r.step === 'annotation' ? 'marking' : r.step || '' })), ACTIVITY_COLUMNS);
+}
+async function paperNames() {
+  const cache = new Map();
+  return async (ids) => { for (const id of ids) if (id && !cache.has(id)) { try { cache.set(id, blockNames(await loadPaper(id))); } catch (_) { cache.set(id, new Map()); } } return (id) => cache.get(id); };
+}
+
+// The whole activity log of one participant, as a CSV download.
+export async function exportActivity(pid) {
+  const code = (await q(sb.from('participants').select('code').eq('user_id', pid)))[0]?.code || 'participant';
+  const [events, visits, marks, labels] = await Promise.all([
+    all(() => sb.from('events').select('t_server, type, block_id, paper_id, phase, data, session_id').eq('participant_id', pid).not('type', 'in', '(heartbeat,scroll)').order('id')),
+    all(() => sb.from('visits').select('kind, at, client').eq('participant_id', pid).order('at')),
+    all(() => sb.from('annotations').select('created_at, deleted_at, paper_id, block_id, kind, label_id, custom_label, note, quote').eq('participant_id', pid).order('created_at')),
+    q(sb.from('labels').select('id, name')),
+  ]);
+  const namesOf = await (await paperNames())(new Set([...events, ...marks].map((x) => x.paper_id)));
+  const labelOf = (id) => labels.find((l) => l.id === id)?.name || null;
+  download(`FS-1_${code}_activity_${new Date().toISOString().slice(0, 10)}.csv`, activityCsv({ events, visits, marks, namesOf, labelOf }), 'text/csv');
 }
 
 const ANN_COLUMNS = ['id', 'code', 'participant_id', 'paper_id', 'block_id', 'block_index', 'block_type', 'block_label', 'section',
@@ -438,7 +483,8 @@ export async function exportFile(kind, params, opts = {}) {
 // The plain-named measures, one row per participant x paper.
 function measureRows(rows) {
   return rows.map((r) => ({ participant: r.code, paper: r.paper_id, condition: r.condition, status: r.status,
-    ...Object.fromEntries(MEASURES.map((m) => [`${m.group}_${m.name}${m.unit ? ` (${m.unit === 'dur' ? 's' : m.unit})` : ''}`, m.unit === '%' && r[m.key] != null ? Math.round(r[m.key] * 1000) / 10 : r[m.key]])),
+    ...Object.fromEntries(MEASURES.flatMap((m) => [[`${m.group}_${nameWithUnit(m, { csv: true })}`, m.unit === '%' && r[m.key] != null ? Math.round(r[m.key] * 1000) / 10 : r[m.key]],
+      ...(m.unit === 'text' ? [[`${m.group}_${m.name} (count)`, r[`${m.key}_n`]]] : [])])),
     days: r.days, same_day: r.same_day, pages_read: r.pages_seen, n_pages: r.n_pages, passages_read: r.passages_read, passages_total: r.passages_total,
     most_time_in: r.top_section, finished: r.finished, page_order: r.page_sequence }));
 }
@@ -491,6 +537,7 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
   zip.file('README.txt', `FS-1 reading study export, ${new Date().toISOString()}.\n\n` +
     'START HERE: participants/<ID>/\n' +
     '  profile.json            questionnaire answers, phase, condition order, your notes\n' +
+    '  activity.csv            everything they did, oldest first, in the words of the Live page (time, what, paper, passage/figure, step)\n' +
     '  summary.txt             the measures for each paper, in plain words\n' +
     '  marks.csv               every mark they made, with the passage and your codes\n' +
     '  <paper>/measures.json   the same measures for that paper (plain names)\n' +
@@ -501,7 +548,7 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
     '  <paper>/passages.csv    every passage they read: section, page, time, times read, read again\n' +
     '  <paper>/passage_order.csv   the passages in the order read\n' +
     '  <paper>/moves.csv       every move, like a game record: unit (§3.2 ¶4, Figure 2, Figure 2 caption), page, sitting, kind of move\n' +
-    '  <paper>/figures.csv     each figure: page, visits, time on the figure and on its caption, switches between them, time enlarged, zooms\n' +
+    '  <paper>/figures.csv     each figure: page, visits, time on the figure and on its caption, switches between them, return visits, moves with a passage that mentions it, times and time enlarged, zooms\n' +
     '  <paper>/sitting_N_<date>/timeline.csv   what they did, step by step, with times\n\n' +
     'measures.csv: one row per participant x paper, every measure, plain names.\n\n' +
     'For your own analysis:\n' +
@@ -515,6 +562,7 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
 async function perParticipant(zip, tables, events, params, onProgress) {
   const labels = tables.labels;
   const labelOf = (id) => labels.find((l) => l.id === id)?.name || null;
+  const names = await paperNames();
   const rowsForMeasures = [];
   const ymd = (t) => new Date(t).toISOString().slice(0, 16).replace('T', '_').replace(':', '');
   const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '-');
@@ -526,6 +574,10 @@ async function perParticipant(zip, tables, events, params, onProgress) {
     profile.papers = tables.assignments.filter((a) => a.participant_id === user_id).sort((a, b) => a.position - b.position)
       .map((a) => ({ paper: a.paper_id, condition: a.condition, position: a.position + 1, status: a.status, familiarity_paper: a.familiarity_paper, familiarity_topic: a.familiarity_topic }));
     zip.file(`${dir}/profile.json`, JSON.stringify(profile, null, 2));
+    const theirEvents = events.filter((e) => e.participant_id === user_id);
+    const theirMarks = tables.annotations.filter((x) => x.participant_id === user_id);
+    zip.file(`${dir}/activity.csv`, activityCsv({ events: theirEvents, visits: tables.visits.filter((v) => v.participant_id === user_id), marks: theirMarks,
+      namesOf: await names(new Set([...theirEvents, ...theirMarks].map((x) => x.paper_id))), labelOf }));
     let marks = [];
     try { marks = await annotationRows({ participant: user_id }); } catch (_) {}
     zip.file(`${dir}/marks.csv`, csv(marks.map((m) => ({ paper: m.paper_id, passage: m.block_label || m.block_type || '', block_id: m.block_id, section: m.section_title,
@@ -557,7 +609,7 @@ async function perParticipant(zip, tables, events, params, onProgress) {
         mentioned_on_pages: f.cited_on.join(' '), visits: f.visits, revisits: f.revisits, seconds_on_screen: Math.round(f.screen_ms / 100) / 10,
         seconds_enlarged: Math.round(f.viewer_ms / 100) / 10, times_enlarged: f.viewer_opens, zoom_steps: f.zoom_ops,
         seconds_figure_in_focus: Math.round((f.focus_ms || 0) / 100) / 10, seconds_caption_in_focus: f.caption_ms == null ? '' : Math.round(f.caption_ms / 100) / 10,
-        figure_caption_switches: f.caption_switches,
+        figure_caption_switches: f.caption_switches, return_visits_in_focus: f.focus_returns, moves_with_a_passage_that_mentions_it: f.mentioned_moves,
         seen_before_its_text: f.first_seen_before_citing_text ?? '' }))));
       const secTitle = new Map(paper.sections.map((x) => [x.id, x.title]));
       const textOf = new Map(paper.blocks.map((b) => [b.id, (b.caption || b.text || '').replace(/\s+/g, ' ').slice(0, 80)]));

@@ -60,9 +60,18 @@ export const MEASURES = [
   { key: 'crossref_returns', group: 'B', name: 'Repeated cross-referencing', noun: 'repeat',
     explain: () => 'Times they went from the same page of text to the same figure again (the first trip is not counted).',
     more: (S) => `${c(S.crossref_pairs, 'text page → figure pair')} visited more than once` },
-  { key: 'figure_enlarged_s', group: 'B', name: 'Figures enlarged', unit: 'dur',
-    explain: () => 'Time with a figure opened large (to zoom and pan).',
-    more: (S) => `opened large ${c(S.figure_viewer_opens, 'time')} · ${c(S.zoom_ops_figure, 'zoom step')}` },
+  { key: 'figure_viewer_opens', group: 'B', name: 'Figure enlargements', noun: 'enlargement',
+    explain: () => 'Times they opened a figure in the large viewer (to zoom and pan), all figures together.',
+    more: (S) => (S.most_enlarged ? `most often: ${S.most_enlarged} (${c(S.most_enlarged_n, 'time')})` : 'no figure enlarged') },
+  { key: 'figure_enlarged_s', group: 'B', name: 'Time figures were enlarged', unit: 'dur',
+    explain: () => 'Time with a figure open in the large viewer, all figures together.',
+    more: (S) => `${c(S.zoom_ops_figure, 'zoom step')} inside the viewer` },
+  { key: 'most_returned', group: 'B', name: 'Figure returned to most', unit: 'text',
+    explain: (P) => `The figure they came back to most often: return visits in focus, each held at least ${sec(P)} (the first visit not counted).`,
+    more: (S) => (S.most_returned ? c(S.most_returned_n, 'return visit') : 'no figure read a second time') },
+  { key: 'most_crossref', group: 'B', name: 'Most cross-referenced figure', unit: 'text',
+    explain: () => 'The figure with the most moves between it and a passage that mentions it, either way (text → figure, figure → text).',
+    more: (S) => (S.most_crossref ? c(S.most_crossref_n, 'move') : 'no move between a figure and a passage that mentions it') },
 
   { key: 'active_min', group: 'C', name: 'Reading time', unit: 'min',
     explain: () => 'Time the paper was open, in view and in use, over all sittings. Time in other tabs and long idle spells are left out.',
@@ -78,8 +87,24 @@ export const MEASURES = [
     more: (S) => `turned back a page first: ${c(S.resumptions_with_lookback, 'time')}` },
 ];
 
+// A measure's name with its unit, for column headers: "Page turns (×)",
+// "Reading time (min)". In a CSV the time columns are plain seconds.
+export function nameWithUnit(m, { csv = false } = {}) {
+  if (m.unit === 'text') return m.name;
+  const u = m.unit === 'dur' ? (csv ? 's' : 'time') : m.unit === '%' ? '%' : m.unit || (m.noun ? (csv ? 'count' : '×') : null);
+  if (!u) return m.name;
+  return m.name.endsWith(')') ? `${m.name.slice(0, -1)}, ${u})` : `${m.name} (${u})`;   // "Time per passage (median, s)"
+}
+
+// A cell of the side-by-side table: a named figure also shows its count.
+export function fmtCell(m, S) {
+  const v = S[m.key];
+  return m.unit === 'text' && v != null ? `${v} (${S[`${m.key}_n`]}×)` : fmtMeasure(m, v);
+}
+
 export function fmtMeasure(m, v) {
   if (v == null || Number.isNaN(v)) return '–';
+  if (m.unit === 'text') return String(v);
   if (m.unit === '%') return pct(v);
   if (m.unit === 'min') return v >= 120 ? fmtDur(v * 60000) : `${v} min`;
   if (m.unit === 's') return `${v} s`;

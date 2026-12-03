@@ -162,3 +162,25 @@ export function timelineCsvRows(rows, names) {
     block_id: r.block_id || '', block: r.block_id ? names.get(r.block_id)?.name || '' : '',
   }));
 }
+
+// One line of a participant's activity log, in words (the Live page and the
+// downloaded activity.csv use the same words); null when not worth a line.
+// e.block_name: the name of the unit the event is about.
+export function activityText(e, labelOf = () => null) {
+  if (e.type?.startsWith('visit_')) return { visit_sign_in: 'signed in', visit_open_home: 'opened their paper list', visit_sign_out: 'signed out' }[e.type];
+  if (e.type === 'page') {
+    const d = e.data || {};
+    if (d.method === 'start') return `opened the paper on page ${d.page}`;
+    if (d.method === 'restore') return `opened the paper again on page ${d.page}`;
+    if (d.method === 'search') return `jumped to page ${d.page} from a search`;
+    if ((d.distance ?? 0) < 0) return `turned back to page ${d.page}`;
+    if ((d.distance ?? 0) > 1) return `skipped ahead to page ${d.page}`;
+    return null;
+  }
+  if (e.type === 'focus') {      // only moves back within a page: re-reading
+    const d = e.data || {};
+    return d.via !== 'page' && d.dir === 'backward' ? `went back to ${e.block_name || 'an earlier passage'}` : null;
+  }
+  const t = describe(e, () => e.block_name, labelOf);
+  return t ? t.charAt(0).toLowerCase() + t.slice(1) : null;
+}

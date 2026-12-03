@@ -167,7 +167,7 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
     const page = lastPage.has(v.session) ? lastPage.get(v.session) : null;
     const x = { n: out.length + 1, start: v.start, end: v.end, active_ms: pyRound(v.active_ms),
       sitting: sittingOf.has(v.session) ? sittingOf.get(v.session) : null, page, block: v.block, unit: u.name,
-      kind: u.kind, section: u.section, move: 'start', dir: null, distance: null, section_change: false, page_change: false, mentioned: null };
+      kind: u.kind, section: u.section, move: 'start', dir: null, distance: null, section_change: false, page_change: false, mentioned: null, figure: null };
     if (prev !== null) {
       const pu = names.get(prev.block);
       x.distance = u.index - pu.index;
@@ -188,6 +188,7 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
         const [textB, figU, figB] = x.move === 'to_figure' ? [prev.block, u, v.block] : [v.block, pu, prev.block];
         const fig = figU.kind === 'caption' ? figU.of : figB;
         x.mentioned = (pi.byId.get(textB)?.refs || []).some((r) => r.target === fig);
+        x.figure = fig;
       }
     }
     if (u.kind === 'text') {
@@ -202,6 +203,14 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
 
 // The moves as one line: units joined by arrows, [p.N] where a new page
 // starts, [sitting N] where the paper was opened again.
+// The figure with the highest count in field (the first in the paper on a
+// tie), as { key: its name, key_n: the count }; null when every count is 0.
+function topFigure(figures, names, field, key) {
+  let best = null;
+  for (const f of figures) if (f[field] && (best === null || f[field] > best[field])) best = f;
+  return { [key]: best ? names.get(best.block).name : null, [`${key}_n`]: best ? best[field] : 0 };
+}
+
 export function traversalText(moves) {
   return moves.map((x) => {
     const marks = [];
@@ -516,6 +525,8 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   let top = null;
   for (const x of sections) if (x.active_ms > 0 && (top === null || x.active_ms > top.active_ms)) top = x;
 
+  const mentionMoves = new Counter();
+  for (const x of moves) if (x.mentioned) mentionMoves.add(x.figure);
   const figures = [];
   for (const b of pi.blocks) {
     if (!VISUAL.has(b.type)) continue;
@@ -528,6 +539,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
       screen_ms: screen, viewer_ms: viewer.get(b.id), viewer_opens: opens.get(b.id), zoom_ops: figZooms.get(b.id),
       focus_ms: pyRound(dwellBlock.get(b.id)), caption: captionOf.get(b.id) ?? null,
       caption_ms: captionOf.has(b.id) ? pyRound(dwellBlock.get(captionOf.get(b.id))) : null, caption_switches: switches.get(b.id),
+      focus_returns: rereadCount.get(b.id), mentioned_moves: mentionMoves.get(b.id),
       first_seen_before_citing_text: vs.length && firstCite ? vs[0].start < firstCite.start : null });
   }
 
@@ -588,6 +600,9 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     nav_search: m.get('via_search'), nav_marks: m.get('via_marks'), searches: m.get('searches'), ref_clicks: m.get('ref_clicks'),
     figures_total: nVisual, figures_seen: figures.filter((f) => f.visits || f.viewer_opens).length,
     figure_revisits: figures.reduce((s, f) => s + f.revisits, 0),
+    ...topFigure(figures, names, 'viewer_opens', 'most_enlarged'),
+    ...topFigure(figures, names, 'focus_returns', 'most_returned'),
+    ...topFigure(figures, names, 'mentioned_moves', 'most_crossref'),
     text_to_figure: m.get('text_to_figure'), figure_to_text: m.get('figure_to_text'),
     crossref_pairs: crossrefs.length, crossref_returns: crossrefs.reduce((s, c) => s + c.returns, 0),
     figure_screen_s: r1(figures.reduce((s, f) => s + f.screen_ms, 0) / 1000), figure_enlarged_s: r1(figures.reduce((s, f) => s + f.viewer_ms, 0) / 1000),

@@ -5,8 +5,8 @@ import { el, toast } from './ui.js';
 import { fmtDur, hbars, pageChart, sparkline } from './charts.js';
 import { newPassword, requireRole, signOut } from './sb.js';
 import { Live } from './live.js';
-import { GROUPS, MEASURES, fmtMeasure, glance, plural } from './measures.js';
-import { blockNames, clock, describe as describeEvent } from './timeline.js';
+import { GROUPS, MEASURES, fmtCell, fmtMeasure, glance, nameWithUnit, plural } from './measures.js';
+import { activityText, blockNames, clock } from './timeline.js';
 import * as D from './data.js';
 import { loadPaper } from './paper.js';
 
@@ -134,7 +134,13 @@ async function pLive(p, body, show, alive) {
   body.append(
     card(el('div', { class: 'row' }, h3('Right now'), el('span', { class: 'spacer' }), el('span', { id: 'conn', class: 'small muted' }), soundButton()),
       el('div', { id: 'now', class: 'stack' })),
-    card(h3('What they did'), note('Newest first. What was recorded before you opened this page, and new activity as it happens.'),
+    card(el('div', { class: 'row' }, h3('What they did'), el('span', { class: 'spacer' }),
+      el('button', { class: 'btn small', title: 'Everything they did, oldest first, as a spreadsheet (CSV)', onclick: async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        try { await D.exportActivity(p.user_id); } catch (x) { toast(x.message, 8000); }
+        b.disabled = false;
+      } }, '⬇ Download the activity log (.csv)')),
+      note('Newest first. What was recorded before you opened this page, and new activity as it happens. The download has all of it, oldest first.'),
       el('div', { class: 'feed', id: 'log' }, note('Loading…'))));
   show();
   showConn();
@@ -214,24 +220,7 @@ function soundButton() {
   return b;
 }
 setInterval(() => document.querySelectorAll('[data-ago]').forEach((n) => { n.textContent = `Last activity ${ago(+n.dataset.ago || null)}`; }), 5000);
-function feedText(e) {
-  if (e.type?.startsWith('visit_')) return { visit_sign_in: 'signed in', visit_open_home: 'opened their paper list', visit_sign_out: 'signed out' }[e.type];
-  if (e.type === 'page') {
-    const d = e.data || {};
-    if (d.method === 'start') return `opened the paper on page ${d.page}`;
-    if (d.method === 'restore') return `opened the paper again on page ${d.page}`;
-    if (d.method === 'search') return `jumped to page ${d.page} from a search`;
-    if ((d.distance ?? 0) < 0) return `turned back to page ${d.page}`;
-    if ((d.distance ?? 0) > 1) return `skipped ahead to page ${d.page}`;
-    return null;
-  }
-  if (e.type === 'focus') {      // only moves back within a page: re-reading
-    const d = e.data || {};
-    return d.via !== 'page' && d.dir === 'backward' ? `went back to ${e.block_name || 'an earlier passage'}` : null;
-  }
-  const t = describeEvent(e, () => e.block_name, (id) => labels.find((l) => l.id === id)?.name);
-  return t ? t.charAt(0).toLowerCase() + t.slice(1) : null;
-}
+function feedText(e) { return activityText(e, (id) => labels.find((l) => l.id === id)?.name); }
 // ------------------------------------------------------------------ Participants
 async function renderPeople(alive) {
   await loadBase();
@@ -429,11 +418,12 @@ async function pAnalysis(p, body, show, alive) {
     card(h3(`Every move, in order (${r.moves.length})`),
       note(`Each unit they held in focus for at least ${r.params.settle_ms / 1000} s, in the order they read them, with the time into the sitting, the kind of move from the unit before, and how long it stayed in focus. Text is named by section and passage (§3.2 ¶4 is the 4th passage of section 3.2; tables and equations count as passages and also show their label), figures by their label, captions on their own. “Mentioned” means the passage refers to that figure (a cross-reference). A line marks each new page and each new sitting.`),
       movesList(r.moves, t0)),
-    section('B', figs.length ? table(['Figure', 'On page (no.)', 'Mentioned on pages (no.)', 'Visits to its page (×)', 'Figure in focus (time)', 'Caption in focus (time)', 'Figure ↔ caption (×)', 'Enlarged (time)', 'Zoom steps (×)'],
+    section('B', figs.length ? table(['Figure', 'On page (no.)', 'Mentioned on pages (no.)', 'Visits to its page (×)', 'Figure in focus (time)', 'Return visits in focus (×)', 'Moves with a passage that mentions it (×)', 'Caption in focus (time)', 'Figure ↔ caption (×)', 'Times enlarged (×)', 'Enlarged (time)', 'Zoom steps (×)'],
       figs.map((f) => el('tr', {}, el('td', {}, nm(f.block)), el('td', { class: 'num' }, f.pages.join(', ') || '–'), el('td', { class: 'num' }, f.cited_on.join(', ') || '–'),
         el('td', { class: 'num' }, f.visits), el('td', { class: 'num' }, f.focus_ms ? fmtDur(f.focus_ms) : '–'),
+        el('td', { class: 'num' }, f.focus_returns || '–'), el('td', { class: 'num' }, f.mentioned_moves || '–'),
         el('td', { class: 'num' }, f.caption ? (f.caption_ms ? fmtDur(f.caption_ms) : '–') : 'no caption'), el('td', { class: 'num' }, f.caption_switches || '–'),
-        el('td', { class: 'num' }, f.viewer_ms ? fmtDur(f.viewer_ms) : '–'), el('td', { class: 'num' }, f.zoom_ops || '–'))))
+        el('td', { class: 'num' }, f.viewer_opens || '–'), el('td', { class: 'num' }, f.viewer_ms ? fmtDur(f.viewer_ms) : '–'), el('td', { class: 'num' }, f.zoom_ops || '–'))))
       : note('They have not reached a page with a figure yet.')),
     section('C', table(['Sitting (no.)', 'Opened (date, time)', 'Reading time', 'Pages (first → last)', 'Page turns (×)', 'Break before it (time)', 'How it ended'],
       r.sittings.map((x) => el('tr', {}, el('td', {}, x.n), el('td', { class: 'num' }, when(x.start)), el('td', { class: 'num' }, fmtDur(x.active_ms)),
@@ -641,10 +631,10 @@ async function renderData(alive) {
     card(el('div', { class: 'row' }, h3('Everyone, side by side'), el('span', { class: 'spacer' }),
       el('button', { class: 'btn small', onclick: () => D.exportFile('measures', params).catch((x) => toast(x.message)) }, 'Download as CSV')),
       rows.length ? el('div', { class: 'scroll-x' }, el('table', { class: 'data' },
-        el('thead', {}, el('tr', {}, [['Participant'], ['Paper'], ['Picked by'], ...MEASURES.map((m) => [m.name, m.explain(params)])].map(([h, t], i) => el('th', { class: i > 2 ? 'num' : '', title: t || '' }, h)))),
+        el('thead', {}, el('tr', {}, [['Participant'], ['Paper'], ['Picked by'], ...MEASURES.map((m) => [nameWithUnit(m), m.explain(params)])].map(([h, t], i) => el('th', { class: i > 2 ? 'num' : '', title: t || '' }, h)))),
         el('tbody', {}, rows.map((x) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${x.code}/analysis/${encodeURIComponent(x.paper_id)}`; } },
           el('td', {}, el('b', {}, x.code)), el('td', { title: paperTitle(x.paper_id) }, paperTitle(x.paper_id).slice(0, 28)), el('td', {}, x.condition === 'A' ? 'them' : 'me'),
-          MEASURES.map((m) => el('td', { class: 'num' }, fmtMeasure(m, x[m.key])))))))) : note('No papers assigned yet.'),
+          MEASURES.map((m) => el('td', { class: m.unit === 'text' ? '' : 'num' }, fmtCell(m, x)))))))) : note('No papers assigned yet.'),
       note('Hover a column name for what it means. Click a row to open that analysis.')));
   mount(alive, node);
 }

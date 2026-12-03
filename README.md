@@ -34,7 +34,7 @@ phase are filled in by the database from the session, never by the browser.
 | Page dwell | `page` + `visibility`, `idle_start/end`, `session_end` | active time per page (hidden tab and idle spells left out) |
 | Scrolling within a page, passage dwell, re-reading | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar); `via: page` when a turn moved it; `section`), `scroll` (`wheel_dy`) | moves within pages, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
 | Zoom (page vs figure) | `zoom` (`target` page / figure, `from`, `to`, `method`), `pan` | count and magnitude (Σ\|log2 ratio\|), separately for the page and for figures |
-| Figure revisits, inspection | pages holding a figure, `figure_open/close` | visits, time on screen, time enlarged, zooms, per figure |
+| Figure revisits, inspection | pages holding a figure, `figure_open/close`, `focus` | visits, time on screen, return visits in focus, times and time enlarged, zooms, per figure; the figure enlarged most, returned to most, and with the most moves to and from passages that mention it |
 | Text ↔ figure transitions | page turns + which pages mention which figure; `focus` on figures and captions | text→figure, figure→text (pages and passages), and whether the passage mentions that figure (a cross-reference); switches between a figure and its own caption |
 | Every move (traversal) | `focus`, `page`, `session_start` | each unit held in focus, in order, like a game record: `§3.2 ¶4` for text (tables count as passages), `Figure 2`, `Figure 2 caption`; the page and sitting it was read in; the kind of move (next, skip ahead, back, to a figure, back to the text, figure ↔ caption); section changes. Dashboard: *Every move*; export: `moves.csv` / `traversal.csv` |
 | Repeated cross-referencing | — | going to the same figure again from the same page of text |
@@ -107,7 +107,8 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     now, which paper and step, where they are, the pages so far, and a log of
     each step as it happens. Alerts by sound and desktop notification; a bell
     per participant. Each participant has their own, so several can read at
-    once.
+    once. *Download the activity log (.csv)* gives all of it, oldest first
+    (also `activity.csv` in each participant's folder of the export).
   * *Papers*: their papers, and **Assign a paper** by arXiv ID (it is fetched
     from arxiv.org in the browser, converted, stored, and added to their list).
     Each paper shows its step (Not started / Reading / Marking / Done), which

@@ -267,3 +267,7 @@ class Traversal(unittest.TestCase):
         # §2 ¶1 mentions Figure 1, so going to the figure follows a mention; §1 ¶2 does not
         self.assertEqual([x['mentioned'] for x in r['moves'] if x['move'] in ('to_figure', 'to_text')], [True, False])
         self.assertEqual((S['moves_to_figure_mentioned'], S['moves_to_text_mentioned']), (1, 0))
+        # Figure 1: read twice in focus (one return), one move from a passage that mentions it, never enlarged
+        self.assertEqual((fig['focus_returns'], fig['mentioned_moves'], fig['viewer_opens']), (1, 1, 0))
+        self.assertEqual((S['most_returned'], S['most_returned_n'], S['most_crossref'], S['most_crossref_n']), ('Figure 1', 1, 'Figure 1', 1))
+        self.assertEqual((S['most_enlarged'], S['most_enlarged_n']), (None, 0))

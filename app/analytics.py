@@ -207,7 +207,7 @@ def traversal(events, pi, pvisits, settle_ms, sitting_of):
         x = {'n': len(out) + 1, 'start': v['start'], 'end': v['end'], 'active_ms': round(v['active_ms']),
              'sitting': sitting_of.get(v['session']), 'page': page, 'block': v['block'], 'unit': u['name'],
              'kind': u['kind'], 'section': u['section'], 'move': 'start', 'dir': None, 'distance': None,
-             'section_change': False, 'page_change': False, 'mentioned': None}
+             'section_change': False, 'page_change': False, 'mentioned': None, 'figure': None}
         if prev is not None:
             pu = names[prev['block']]
             x['distance'] = u['index'] - pu['index']
@@ -232,12 +232,23 @@ def traversal(events, pi, pvisits, settle_ms, sitting_of):
                 fig = fig_u['of'] if fig_u['kind'] == 'caption' else fig_b
                 refs = pi['by_id'].get(text_b, {}).get('refs') or []
                 x['mentioned'] = any(r.get('target') == fig for r in refs)
+                x['figure'] = fig
         if u['kind'] == 'text':
             x['section_change'] = has_text and u['section'] != last_text_sec
             last_text_sec, has_text = u['section'], True
         out.append(x)
         prev = x
     return out
+
+
+def _top_figure(figures, names, field, key):
+    """The figure with the highest count in field (the first in the paper on
+    a tie), as {key: its name, key_n: the count}; None when every count is 0."""
+    best = None
+    for f in figures:
+        if f[field] and (best is None or f[field] > best[field]):
+            best = f
+    return {key: names[best['block']]['name'] if best else None, key + '_n': best[field] if best else 0}
 
 
 def traversal_text(moves):
@@ -630,6 +641,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         if x['active_ms'] > 0 and (top is None or x['active_ms'] > top['active_ms']):
             top = x
 
+    mention_moves = Counter(x['figure'] for x in moves if x['mentioned'])
     figures = []
     for b in pi['blocks']:
         if b['type'] not in VISUAL:
@@ -645,6 +657,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
                         'focus_ms': round(dwell_block[b['id']]), 'caption': caption_of.get(b['id']),
                         'caption_ms': round(dwell_block[caption_of[b['id']]]) if b['id'] in caption_of else None,
                         'caption_switches': switches[b['id']],
+                        'focus_returns': reread_count[b['id']], 'mentioned_moves': mention_moves[b['id']],
                         'first_seen_before_citing_text': (vs[0]['start'] < first_cite['start'])
                         if vs and first_cite else None})
 
@@ -707,6 +720,9 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'nav_search': m['via_search'], 'nav_marks': m['via_marks'], 'searches': m['searches'], 'ref_clicks': m['ref_clicks'],
         'figures_total': n_visual, 'figures_seen': sum(1 for f in figures if f['visits'] or f['viewer_opens']),
         'figure_revisits': sum(f['revisits'] for f in figures),
+        **_top_figure(figures, names, 'viewer_opens', 'most_enlarged'),
+        **_top_figure(figures, names, 'focus_returns', 'most_returned'),
+        **_top_figure(figures, names, 'mentioned_moves', 'most_crossref'),
         'text_to_figure': m['text_to_figure'], 'figure_to_text': m['figure_to_text'],
         'crossref_pairs': len(crossrefs), 'crossref_returns': sum(c['returns'] for c in crossrefs),
         'figure_screen_s': round(sum(f['screen_ms'] for f in figures) / 1000, 1),
