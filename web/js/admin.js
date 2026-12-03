@@ -384,8 +384,8 @@ async function pAnalysis(p, body, show, alive) {
   const nm = (id) => names.get(id)?.name || id;
   const pageOfIndex = (i) => r.pages.find((x) => x.range && x.range[0] <= i && i <= x.range[1])?.page;
   const tiles = (g) => el('div', { class: 'tiles' }, MEASURES.filter((m) => m.group === g).map((m) => el('div', { class: 'tile', title: m.explain(r.params) },
-    el('div', { class: 'v' }, fmtMeasure(m, S[m.key])), el('div', { class: 'n' }, m.name),
-    el('div', { class: 'e' }, m.more ? m.more(S) : m.explain(r.params)))));
+    el('div', { class: 'v' }, fmtMeasure(m, S[m.key]), m.noun ? el('span', { class: 'noun' }, ` ${m.noun}`) : null), el('div', { class: 'n' }, m.name),
+    el('div', { class: 'e' }, m.more ? m.more(S, r.params) : m.explain(r.params)))));
   const section = (g, ...kids) => card(h3(`${g}. ${GROUPS[g].question}`), tiles(g), ...kids);
   const pathBox = el('div'), pageBox = el('div'), secBox = el('div');
   const secTitle = new Map((r.paper.sections || []).map((x) => [x.id, x.title]));
@@ -394,7 +394,8 @@ async function pAnalysis(p, body, show, alive) {
   const preview = new Map((r.paper.blocks || []).map((x) => [x.id, x.preview || '']));
   const passageRow = (x) => el('tr', {}, el('td', { title: preview.get(x.block) || '' }, nm(x.block)), el('td', { class: 'num' }, x.page ?? '–'),
     el('td', { class: 'num' }, fmtDur(x.active_ms)), el('td', { class: 'num' }, x.visits), el('td', { class: 'num' }, x.rereads || '–'));
-  const PASSAGE_HEAD = ['Passage (hover for its first words)', 'Page', 'Time', 'Read', 'Read again'];
+  const PASSAGE_HEAD = ['Passage (hover to see its first words)', 'Page (no.)', 'Time in focus (all visits)', 'Visits (×)', 'Return visits (×)'];
+  const passageKey = note(`Visits: times the passage came into focus and stayed at least ${r.params.settle_ms / 1000} s. Return visits: the visits after the first one (visits − 1). Time in focus: all visits added up.`);
   const figs = r.figures.filter((f) => f.pages.length || f.viewer_opens);
   const figurePages = new Set(r.pages.filter((x) => x.figures.length).map((x) => x.page));
   const t0 = r.visits[0].start;
@@ -421,20 +422,20 @@ async function pAnalysis(p, body, show, alive) {
     card(h3('Where the time went'),
       r.passages.length ? el('div', { class: 'stack' },
         el('div', { class: 'small muted' }, 'Reading time in each section (time with one of its passages in focus)'), secBox,
-        el('div', { class: 'small muted' }, 'Passages with the most reading time'), table(PASSAGE_HEAD, byTime.map(passageRow)),
-        el('div', { class: 'small muted' }, 'Passages read again'),
-        again.length ? table(PASSAGE_HEAD, again.map(passageRow)) : note('None: no passage was read a second time.'))
+        el('div', { class: 'small muted' }, 'The 12 passages with the most time in focus'), table(PASSAGE_HEAD, byTime.map(passageRow)),
+        el('div', { class: 'small muted' }, 'Passages they came back to, most return visits first'),
+        again.length ? table(PASSAGE_HEAD, again.map(passageRow)) : note('None: no passage was read a second time.'), passageKey)
         : note('No passage-level data: this reading was done before focused reading was added.')),
     card(h3(`Every move, in order (${r.moves.length})`),
-      note('Like the moves of a game: each unit they held in focus, in order. Text is named by section and passage (§3.2 ¶4 is the 4th passage of section 3.2; tables count as passages), figures by their label, captions separately. A line marks each new page and each new sitting.'),
+      note(`Each unit they held in focus for at least ${r.params.settle_ms / 1000} s, in the order they read them, with the time into the sitting, the kind of move from the unit before, and how long it stayed in focus. Text is named by section and passage (§3.2 ¶4 is the 4th passage of section 3.2; tables and equations count as passages and also show their label), figures by their label, captions on their own. “Mentioned” means the passage refers to that figure (a cross-reference). A line marks each new page and each new sitting.`),
       movesList(r.moves, t0)),
-    section('B', figs.length ? table(['Figure', 'On page', 'Mentioned on', 'Visits', 'In focus', 'Caption in focus', 'Figure ↔ caption', 'Enlarged', 'Zooms'],
+    section('B', figs.length ? table(['Figure', 'On page (no.)', 'Mentioned on pages (no.)', 'Visits to its page (×)', 'Figure in focus (time)', 'Caption in focus (time)', 'Figure ↔ caption (×)', 'Enlarged (time)', 'Zoom steps (×)'],
       figs.map((f) => el('tr', {}, el('td', {}, nm(f.block)), el('td', { class: 'num' }, f.pages.join(', ') || '–'), el('td', { class: 'num' }, f.cited_on.join(', ') || '–'),
         el('td', { class: 'num' }, f.visits), el('td', { class: 'num' }, f.focus_ms ? fmtDur(f.focus_ms) : '–'),
         el('td', { class: 'num' }, f.caption ? (f.caption_ms ? fmtDur(f.caption_ms) : '–') : 'no caption'), el('td', { class: 'num' }, f.caption_switches || '–'),
         el('td', { class: 'num' }, f.viewer_ms ? fmtDur(f.viewer_ms) : '–'), el('td', { class: 'num' }, f.zoom_ops || '–'))))
       : note('They have not reached a page with a figure yet.')),
-    section('C', table(['Sitting', 'Opened', 'Reading', 'Pages', 'Turns', 'Break before', 'Ended'],
+    section('C', table(['Sitting (no.)', 'Opened (date, time)', 'Reading time', 'Pages (first → last)', 'Page turns (×)', 'Break before it (time)', 'How it ended'],
       r.sittings.map((x) => el('tr', {}, el('td', {}, x.n), el('td', { class: 'num' }, when(x.start)), el('td', { class: 'num' }, fmtDur(x.active_ms)),
         el('td', { class: 'num' }, x.first_page != null ? `${x.first_page} → ${x.last_page}` : '–'), el('td', { class: 'num' }, x.turns),
         el('td', { class: 'num' }, x.break_before_ms != null ? fmtDur(x.break_before_ms) : '–'), el('td', { class: 'num' }, ENDED[x.end_reason] || x.end_reason || 'still open'))))),
@@ -456,17 +457,30 @@ async function pAnalysis(p, body, show, alive) {
 
 // The move-by-move log: one line per unit held in focus, with a divider at
 // each new page and each new sitting.
-const MOVE_WORDS = { start: 'started here', resume: 'opened again here', next: 'next', skip_ahead: 'skipped ahead', back: 'went back',
-  to_figure: 'to a figure', to_text: 'back to the text', figure_caption: 'figure ↔ caption', figure_to_figure: 'to another figure' };
+// What kind of move led to a unit, in words.
+function moveWords(x) {
+  const d = Math.abs(x.distance ?? 0);
+  switch (x.move) {
+    case 'start': return 'first unit read';
+    case 'resume': return 'first unit after opening the paper again';
+    case 'next': return 'text → the next passage';
+    case 'skip_ahead': return `text → a later passage (skipped ${d - 1} unit${d - 1 === 1 ? '' : 's'})`;
+    case 'back': return d === 1 ? 'text → back to the passage before' : `text → back to an earlier passage (${d} units back)`;
+    case 'to_figure': return x.mentioned ? 'text → figure, mentioned in that passage (cross-reference)' : 'text → figure, not mentioned in that passage';
+    case 'to_text': return x.mentioned ? 'figure → text that mentions this figure' : 'figure → text that does not mention it';
+    case 'figure_caption': return x.kind === 'caption' ? 'figure → its caption' : 'caption → its figure';
+    case 'figure_to_figure': return 'figure → another figure';
+    default: return x.move;
+  }
+}
 function movesList(moves, t0) {
   if (!moves.length) return note('No moves yet: nothing was held in focus long enough.');
   const items = [];
   for (const x of moves) {
     if (x.move === 'resume') items.push(el('li', { class: 'sep sitting' }, `Sitting ${x.sitting}`));
     if (x.move === 'start' || x.move === 'resume' || x.page_change) items.push(el('li', { class: 'sep' }, x.page != null ? `Page ${x.page}` : 'Page ?'));
-    const jump = (x.move === 'back' || x.move === 'skip_ahead') && x.distance != null ? ` ${Math.abs(x.distance)}` : '';
     items.push(el('li', { class: `mv ${x.kind} ${x.move}` }, el('span', { class: 'when' }, clock(x.start - t0)),
-      el('span', { class: 'u' }, x.unit), el('span', { class: 'how' }, `${MOVE_WORDS[x.move] || x.move}${jump}${x.section_change ? ' · new section' : ''}`),
+      el('span', { class: 'u' }, x.unit), el('span', { class: 'how' }, `${moveWords(x)}${x.section_change ? ' · new section' : ''}`),
       el('span', { class: 'held' }, fmtDur(x.active_ms))));
   }
   return el('ol', { class: 'moves' }, items);

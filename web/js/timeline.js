@@ -47,7 +47,7 @@ export function describe(e, nameOf = (id) => id, labelOf = () => null) {
   const d = e.data || {};
   const nm = () => nameOf(e.block_id) || 'the paper';
   switch (e.type) {
-    case 'session_start': return `Opened the paper${d.phase === 'annotation' ? ' to mark it' : d.phase && d.phase !== 'reading' ? ` (${d.phase} phase)` : ''}${d.w ? ` in a ${d.w}×${d.h} window` : ''}`;
+    case 'session_start': return `Opened the paper${d.phase === 'annotation' ? ' to mark it' : d.phase && d.phase !== 'reading' ? ` (${d.phase} phase)` : ''}${d.w ? ` · browser page area ${d.w} × ${d.h} px${d.screen_w ? ` (screen ${d.screen_w} × ${d.screen_h})` : ''}` : ''}`;
     case 'session_end': return { close: 'Closed the paper, to continue later', finish: 'Closed the paper and said they had finished it',
       pagehide: 'Left the page (closed the tab or went elsewhere)', phase_change: 'Sitting ended: you changed their stage' }[d.reason] || `Sitting ended (${d.reason || 'unknown'})`;
     case 'paper_finish': return 'Said they had finished reading';

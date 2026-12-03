@@ -132,7 +132,7 @@ function render() {
 
 function onBlockClick(e, i) {
   if (focusMode && i !== focus) { e.preventDefault(); e.stopPropagation(); return; }   // only scrolling moves the focus
-  if (annotating && tool !== 'text') { e.preventDefault(); e.stopPropagation(); return; }   // the region and note tools handle clicks
+  if (annotating && tool !== 'text' && !e.target.closest('.ann-region, .ann-chip, mark.ann')) { e.preventDefault(); e.stopPropagation(); return; }   // the region and note tools handle clicks; a click on a mark opens it
   const a = e.target.closest('a[data-target]');
   if (a) { e.preventDefault(); e.stopPropagation(); followRef(a, i); return; }
   if (e.target.tagName === 'IMG' && blocks[i].type === 'figure' && !document.body.classList.contains('drawing')) {
@@ -289,6 +289,7 @@ function turnEffect(from, k) {
 // passage in focus and the rest blurred. Only a re-layout (a late image) keeps
 // the passage that was in focus, since the reader did not move.
 function goTo(k, method, { where = 'top', animate = true, force = false } = {}) {
+  if (adjusting && k !== cur) stopAdjust();
   k = Math.max(0, Math.min(nPages - 1, k));
   if (k === cur && !force) { if (!AUTO.has(method)) nudge(); return; }
   const from = cur;
@@ -468,6 +469,7 @@ window.addEventListener('wheel', (e) => {
 window.addEventListener('keydown', (e) => {
   activity();
   if (!$('viewer').hidden) { viewerKey(e); return; }
+  if (adjusting && e.key === 'Escape') { stopAdjust(); return; }
   // No search: the browser's own find is blocked too (a natural reading experience); the attempt is logged.
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); logger?.log('search_open', curBlock(), { blocked: true, page: cur + 1 }); return; }
   if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomPage(1, 'ctrl_key'); return; }
@@ -571,7 +573,7 @@ async function startSession() {
   phase = r.phase;
   // Marking: only the opening and closing of the sitting are saved.
   logger = new Logger(sessionId, { onStatus: connectionStatus, keep: annotating ? new Set(['session_start', 'session_end']) : null });
-  logger.log('session_start', null, { phase, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, zoom, theme: currentTheme(),
+  logger.log('session_start', null, { phase, w: innerWidth, h: innerHeight, screen_w: screen.width, screen_h: screen.height, dpr: devicePixelRatio, zoom, theme: currentTheme(),
     tz: -new Date().getTimezoneOffset(), n_pages: nPages, pages: ranges, reader: cfg });
   window.addEventListener('themechange', (e) => logger.log('help', curBlock(), { theme: e.detail }));
 }
@@ -780,11 +782,12 @@ $('btn-close').onclick = () => {
 // Previews by the researcher show the tools but save nothing.
 let tool = 'text';
 const TOOL_HINT = {
-  text: 'Select words with the mouse, then press “Mark selection”. To mark a whole passage, use ✎ on its top right.',
+  text: 'Select words, then press “Mark selection”. Click an equation or a table to mark all of it; ✎ (top right) marks a whole passage.',
   region: 'Drag a box over the part of a figure or table that was hard to understand or too crowded.',
   note: 'Click a passage or heading to leave a note beside it about what was hard there.',
 };
 function setTool(t) {
+  if (adjusting) stopAdjust();
   tool = t;
   document.querySelectorAll('#toolbox .tool').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', String(b.dataset.tool === t)); });
   document.body.dataset.tool = t;
@@ -902,12 +905,12 @@ function paintAnnotations() {
   document.querySelectorAll('.ann-chips, .ann-region').forEach((n) => n.remove());
   blocks.forEach((b) => { b.el.classList.remove('ann-block'); b.el.style.removeProperty('--c'); b.el.normalize(); });
   for (const a of annotations) {
-    const b = byId[a.block_id]; if (!b || a.kind === 'note') continue;
+    const b = byId[a.block_id]; if (!b || a.kind === 'note' || a === adjusting) continue;
     if (a.kind === 'text') wrapRange(b.el, a.start_offset, a.end_offset, a);
     if (a.kind === 'block') { b.el.classList.add('ann-block'); b.el.style.setProperty('--c', colorOf(a)); }
     let chips = b.el.querySelector(':scope > .ann-chips');
     if (!chips) { chips = el('div', { class: 'ann-chips' }); b.el.append(chips); }
-    chips.append(el('span', { class: 'ann-chip', style: { '--c': colorOf(a) }, title: a.note || '', onclick: (e) => { e.stopPropagation(); annotateDialog(a, a); } }, nameOf(a)));
+    chips.append(el('span', { class: 'ann-chip', style: { '--c': colorOf(a) }, title: a.note || '', onclick: (e) => { e.stopPropagation(); markMenu(a, e); } }, nameOf(a)));
   }
   drawRegions();
   layoutNotes();
@@ -926,24 +929,215 @@ function wrapRange(root, s0, s1, a) {
   for (const [n, x0, x1] of parts) {
     const r = document.createRange(); r.setStart(n, x0); r.setEnd(n, x1);
     const m = el('mark', { class: 'ann', style: { '--c': colorOf(a) }, title: nameOf(a) });
-    m.addEventListener('click', (e) => { if (annotating && tool === 'text') { e.stopPropagation(); annotateDialog(a, a); } });
+    m.addEventListener('click', (e) => { if (annotating && getSelection()?.isCollapsed !== false) { e.stopPropagation(); markMenu(a, e); } });
     try { r.surroundContents(m); } catch (_) {}
   }
 }
 
 function drawRegions() {
   document.querySelectorAll('.ann-region').forEach((n) => n.remove());
-  for (const a of annotations.filter((x) => x.kind === 'region')) {
+  for (const a of annotations.filter((x) => x.kind === 'region' && x !== adjusting)) {
     const b = byId[a.block_id]; const media = b && mediaOf(b)[a.region.media || 0]; if (!media) continue;
     const box = boxIn(media, b.el);
     const r = el('div', { class: 'ann-region', title: nameOf(a), style: { '--c': colorOf(a), left: `${box.x + a.region.x * box.w}px`, top: `${box.y + a.region.y * box.h}px`, width: `${a.region.w * box.w}px`, height: `${a.region.h * box.h}px` } });
-    r.addEventListener('click', (e) => { e.stopPropagation(); annotateDialog(a, a); });
+    r.addEventListener('click', (e) => { e.stopPropagation(); markMenu(a, e); });
     b.el.append(r);
   }
 }
 function boxIn(node, container) {
   const a = node.getBoundingClientRect(), c = container.getBoundingClientRect();
   return { x: (a.left - c.left) / scale, y: (a.top - c.top) / scale, w: a.width / scale, h: a.height / scale };
+}
+
+// Highlight tool: an equation or a table is marked as a whole, with one click
+// (selecting its symbols or cells by hand is fiddly).
+const WHOLE = new Set(['equation', 'table']);
+doc.addEventListener('click', (e) => {
+  if (!annotating || viewOf || tool !== 'text' || e.target.closest('.ann-chip, .ann-region, .mark-tools, mark.ann, .sticky, .enlarge, #note-edit')) return;
+  const blk = e.target.closest('.blk'); const b = blk && byId[blk.dataset.id];
+  if (!b || !WHOLE.has(b.type)) return;
+  e.preventDefault(); e.stopPropagation();
+  annotateDialog({ block_id: b.id, kind: 'block' });
+}, true);
+
+// Clicking a mark: adjust it, change what it says, or delete it.
+function markMenu(a, e) {
+  if (viewOf) { toast(`${nameOf(a)}${a.note ? ': ' + a.note : ''}`, 6000); return; }
+  if (adjusting) return;
+  if (a.kind === 'note') { noteEditor(byId[a.block_id], a); return; }
+  closeMarkMenu();
+  const menu = el('div', { class: 'mark-menu', id: 'mark-menu', role: 'menu' },
+    el('div', { class: 'mm-head small', style: { '--c': colorOf(a) } }, nameOf(a)),
+    el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeMarkMenu(); adjustMark(a); } }, '↔ Adjust'),
+    el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeMarkMenu(); annotateDialog(a, a); } }, '✎ Change what it says'),
+    el('button', { class: 'btn small danger', role: 'menuitem', onclick: async () => {
+      closeMarkMenu();
+      try { await removeAnnotation(a); toast('Mark deleted'); } catch (x) { toast(x.message); }
+    } }, '🗑 Delete'));
+  document.body.append(menu);
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, e.clientX - w / 2))}px`;
+  menu.style.top = `${e.clientY + 12 + h < innerHeight ? e.clientY + 12 : Math.max(8, e.clientY - h - 12)}px`;
+  setTimeout(() => addEventListener('pointerdown', outsideMenu, true));
+}
+function outsideMenu(e) { if (!e.target.closest('#mark-menu')) closeMarkMenu(); }
+function closeMarkMenu() { $('mark-menu')?.remove(); removeEventListener('pointerdown', outsideMenu, true); }
+
+// Adjust: drag the ends of a highlight; move or resize the box on a figure or
+// table (a whole figure or table starts as a box around all of it); move a
+// whole-passage mark to another passage. The mark is saved again where it now
+// is, and the old one is kept as deleted.
+let adjusting = null, adjustEnd = null, toolBefore = null;
+function adjustBar(text, onSave) {
+  const bar = el('div', { class: 'adjust-bar', id: 'adjust-bar' }, el('span', {}, text),
+    el('button', { class: 'btn small primary', onclick: async () => {
+      try { await onSave(); } catch (x) { toast(x.message); return; }
+      stopAdjust();
+    } }, 'Save'),
+    el('button', { class: 'btn small', onclick: stopAdjust }, 'Cancel'));
+  document.body.append(bar);
+}
+function startAdjust(a, end) {
+  adjusting = a; adjustEnd = end;
+  toolBefore = tool; tool = 'adjust';          // the other tools' handlers stand aside
+  document.body.dataset.tool = 'adjust';
+  $('mark-pop').hidden = true;
+  paintAnnotations();
+}
+function stopAdjust() {
+  if (!adjusting) return;
+  adjustEnd?.();
+  adjusting = null; adjustEnd = null;
+  $('adjust-bar')?.remove();
+  tool = toolBefore;
+  document.body.dataset.tool = tool;
+  paintAnnotations();
+}
+async function replaceMark(a, changes) {
+  const draft = { block_id: a.block_id, kind: a.kind, start_offset: a.start_offset ?? null, end_offset: a.end_offset ?? null,
+    quote: a.quote ?? null, region: a.region ?? null, ...changes };
+  const made = await saveMark(draft, { label_id: a.label_id, custom_label: a.custom_label, note: a.note || '' }, null);
+  if (!made) return;
+  annotations = annotations.filter((x) => x.id !== a.id);
+  await q(sb.from('annotations').update({ deleted_at: new Date().toISOString() }).eq('id', a.id));
+  logger.log('annotation_delete', a.block_id, { id: a.id, replaced_by: made.id });
+  toast('Mark adjusted');
+}
+function adjustMark(a) {
+  const b = byId[a.block_id]; if (!b) return;
+  if (a.kind === 'text') return adjustText(a, b);
+  if (a.kind === 'region') return adjustBox(a, b, a.region);
+  if (mediaOf(b).length) return adjustBox(a, b, { media: 0, x: 0, y: 0, w: 1, h: 1 });
+  adjustBlock(a);
+}
+
+// A highlight: two handles at its ends, dragged to other words of the passage.
+function rangeAt(root, s0, s1) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('.mark-tools, .ann-chips, .enlarge') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  const r = document.createRange(); let pos = 0, started = false, last = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const len = n.nodeValue.length; last = n;
+    if (!started && s0 <= pos + len) { r.setStart(n, Math.max(0, s0 - pos)); started = true; }
+    if (started && s1 <= pos + len) { r.setEnd(n, Math.max(0, s1 - pos)); return r; }
+    pos += len;
+  }
+  if (last) r.setEnd(last, last.nodeValue.length);
+  return r;
+}
+function caretAt(x, y) {
+  if (document.caretPositionFromPoint) { const c = document.caretPositionFromPoint(x, y); return c && { node: c.offsetNode, off: c.offset }; }
+  const r = document.caretRangeFromPoint?.(x, y); return r && { node: r.startContainer, off: r.startOffset };
+}
+function adjustText(a, b) {
+  let s0 = a.start_offset, s1 = a.end_offset;
+  const hs = [el('div', { class: 'adj-handle start', title: 'Drag to change where the mark starts' }), el('div', { class: 'adj-handle end', title: 'Drag to change where the mark ends' })];
+  const hl = window.Highlight && CSS.highlights ? new Highlight() : null;
+  const place = () => {
+    const r = rangeAt(b.el, s0, s1);
+    if (hl) { hl.clear(); hl.add(r); }
+    const rects = [...r.getClientRects()].filter((x) => x.width > 0);
+    if (!rects.length) return;
+    const f = rects[0], l = rects[rects.length - 1];
+    Object.assign(hs[0].style, { left: `${f.left - 7}px`, top: `${f.top}px`, height: `${f.height}px` });
+    Object.assign(hs[1].style, { left: `${l.right - 1}px`, top: `${l.top}px`, height: `${l.height}px` });
+  };
+  hs.forEach((h, k) => h.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    hs.forEach((x) => { x.style.pointerEvents = 'none'; });
+    const move = (ev) => {
+      const c = caretAt(ev.clientX, ev.clientY);
+      if (!c || !b.el.contains(c.node) || c.node.parentElement?.closest('.mark-tools, .ann-chips, .enlarge')) return;
+      const pre = document.createRange(); pre.selectNodeContents(b.el); pre.setEnd(c.node, c.off);
+      const at = pre.toString().length;
+      if (k === 0) s0 = Math.min(at, s1 - 1); else s1 = Math.max(at, s0 + 1);
+      place();
+    };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); hs.forEach((x) => { x.style.pointerEvents = ''; }); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  }));
+  startAdjust(a, () => { hs.forEach((h) => h.remove()); if (hl) CSS.highlights.delete('adjust'); doc.removeEventListener('scroll', place); removeEventListener('resize', place); });
+  if (hl) CSS.highlights.set('adjust', hl);
+  document.body.append(...hs);
+  doc.addEventListener('scroll', place, { passive: true }); addEventListener('resize', place);
+  place();
+  adjustBar('Drag the handles at either end to change the words this mark covers.', async () => {
+    if (s0 === a.start_offset && s1 === a.end_offset) return;
+    await replaceMark(a, { start_offset: s0, end_offset: s1, quote: rangeAt(b.el, s0, s1).toString().trim().slice(0, 4000) });
+  });
+}
+
+// A box on a figure or table: drag inside it to move it, drag a corner to resize it.
+function adjustBox(a, b, region) {
+  const media = mediaOf(b)[region.media || 0]; if (!media) return;
+  const m = boxIn(media, b.el);
+  let { x, y, w, h } = region;
+  const corners = ['nw', 'ne', 'sw', 'se'].map((c) => el('i', { class: `adj-corner ${c}`, 'data-c': c }));
+  const box = el('div', { class: 'adj-box', style: { '--c': colorOf(a) } }, ...corners);
+  const place = () => Object.assign(box.style, { left: `${m.x + x * m.w}px`, top: `${m.y + y * m.h}px`, width: `${w * m.w}px`, height: `${h * m.h}px` });
+  box.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const c = e.target.dataset?.c || null, p0 = { x: e.clientX, y: e.clientY }, r0 = { x, y, w, h };
+    const min = 0.03;
+    const move = (ev) => {
+      const dx = (ev.clientX - p0.x) / scale / m.w, dy = (ev.clientY - p0.y) / scale / m.h;
+      if (!c) { x = Math.min(Math.max(0, r0.x + dx), 1 - r0.w); y = Math.min(Math.max(0, r0.y + dy), 1 - r0.h); }
+      else {
+        let L = r0.x, T = r0.y, R = r0.x + r0.w, B = r0.y + r0.h;
+        if (c.includes('w')) L = Math.min(Math.max(0, L + dx), R - min); else R = Math.max(Math.min(1, R + dx), L + min);
+        if (c.includes('n')) T = Math.min(Math.max(0, T + dy), B - min); else B = Math.max(Math.min(1, B + dy), T + min);
+        x = L; y = T; w = R - L; h = B - T;
+      }
+      place();
+    };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  });
+  startAdjust(a, () => box.remove());
+  b.el.append(box); place();
+  adjustBar('Drag the box to move it, or a corner to resize it.', async () => {
+    const same = a.kind === 'region' && [x, y, w, h].every((v, i) => Math.abs(v - [region.x, region.y, region.w, region.h][i]) < 1e-4);
+    if (same) return;
+    await replaceMark(a, { kind: 'region', region: { media: region.media || 0, x, y, w, h }, start_offset: null, end_offset: null, quote: null });
+  });
+}
+
+// A whole passage or equation: click the passage it should be on instead.
+function adjustBlock(a) {
+  let target = byId[a.block_id];
+  const pick = (e) => {
+    if (e.target.closest('#adjust-bar')) return;
+    const blk = e.target.closest('.blk'); if (!blk) return;
+    e.preventDefault(); e.stopPropagation();
+    target.el.classList.remove('adj-target');
+    target = byId[blk.dataset.id]; target.el.classList.add('adj-target');
+  };
+  startAdjust(a, () => { doc.removeEventListener('click', pick, true); target.el.classList.remove('adj-target'); });
+  target.el.classList.add('adj-target');
+  doc.addEventListener('click', pick, true);
+  adjustBar('Click the passage, equation or table this mark belongs on.', async () => {
+    if (target.id === a.block_id) return;
+    await replaceMark(a, { block_id: target.id });
+  });
 }
 
 // Region tool: press on a figure or table and drag a box over the part you mean.
@@ -954,7 +1148,7 @@ function mediaAt(target) {
   return m ? { b, m, mIndex: media.indexOf(m) } : null;
 }
 doc.addEventListener('pointerdown', (e) => {
-  if (!annotating || tool !== 'region' || e.button !== 0) return;
+  if (!annotating || tool !== 'region' || e.button !== 0 || e.target.closest('.ann-region, .ann-chip, mark.ann, #mark-menu')) return;
   const hit = mediaAt(e.target);
   if (!hit) { if (e.target.closest('.blk')) showHelp('Regions are drawn on figures and tables. Use “Highlight text” or a sticky note for text.', 4000); return; }
   e.preventDefault(); e.stopPropagation();
@@ -981,7 +1175,7 @@ doc.addEventListener('pointerdown', (e) => {
 // Sticky notes: click a passage or heading with the note tool; the note sits
 // in the margin to the right of the page, level with its passage.
 doc.addEventListener('click', (e) => {
-  if (!annotating || tool !== 'note' || e.target.closest('.ann-chip, .ann-region, .sticky, #note-edit, .mark-tools')) return;
+  if (!annotating || tool !== 'note' || e.target.closest('.ann-chip, .ann-region, mark.ann, .sticky, #note-edit, .mark-tools')) return;
   const blk = e.target.closest('.blk');
   const head = !blk && e.target.closest('.sec-h');
   const b = blk ? byId[blk.dataset.id] : head ? blocks[heads.find((h) => h.el === head)?.next] : null;
@@ -1054,7 +1248,7 @@ $('btn-marks').onclick = () => { $('marks').hidden = !$('marks').hidden; };
 // The tutorial: shown the first time someone marks, skippable, and again from the ? button.
 const TUTORIAL = [
   { tool: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved.' },
-  { tool: 'text', title: 'Highlight text', body: 'Select words with the mouse and press “Mark selection”, then choose what made them difficult (or write it in your own words). To mark a whole passage, hover over it and press ✎ Mark whole.' },
+  { tool: 'text', title: 'Highlight text', body: 'Select words with the mouse and press “Mark selection”, then choose what made them difficult (or write it in your own words). Click an equation or a table to mark all of it. To mark a whole passage, hover over it and press ✎ Mark whole. Click a mark to adjust it or delete it.' },
   { tool: 'region', title: 'Mark a region', body: 'For figures and tables: drag a box over the part that was hard to understand, or too dense and full of elements, then say what the problem was.' },
   { tool: 'note', title: 'Sticky note', body: 'Click a passage or heading to leave a note beside it, in your own words, about where and why you got stuck.' },
   { tool: null, title: 'When you are done', body: 'Everything you mark is listed under “My marks” (click one to go to it). Turn pages with ‹ Previous / Next › or ← / →. When you have finished, press Close paper → “I have finished marking”.' },

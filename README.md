@@ -23,7 +23,7 @@ your machine──► scripts/ (make paper bundles, pattern-agent notes, local d
 ## What gets recorded
 
 Every event carries participant, paper, session, a per-session sequence number,
-the reader's clock time (ms), the passage at the top of the page and the study phase. Paper and
+the reader's clock time (ms), the passage at the top of the page and the study phase. Each sitting also records the browser's page area and the screen size (px). Paper and
 phase are filled in by the database from the session, never by the browser.
 
 | Plan measure | Event(s) | Computed (`web/js/analytics.js` = `app/analytics.py`) as |
@@ -35,7 +35,7 @@ phase are filled in by the database from the session, never by the browser.
 | Scrolling within a page, passage dwell, re-reading | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar); `via: page` when a turn moved it; `section`), `scroll` (`wheel_dy`) | moves within pages, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
 | Zoom (page vs figure) | `zoom` (`target` page / figure, `from`, `to`, `method`), `pan` | count and magnitude (Σ\|log2 ratio\|), separately for the page and for figures |
 | Figure revisits, inspection | pages holding a figure, `figure_open/close` | visits, time on screen, time enlarged, zooms, per figure |
-| Text ↔ figure transitions | page turns + which pages mention which figure; `focus` on figures and captions | text→figure, figure→text (pages and passages); switches between a figure and its own caption |
+| Text ↔ figure transitions | page turns + which pages mention which figure; `focus` on figures and captions | text→figure, figure→text (pages and passages), and whether the passage mentions that figure (a cross-reference); switches between a figure and its own caption |
 | Every move (traversal) | `focus`, `page`, `session_start` | each unit held in focus, in order, like a game record: `§3.2 ¶4` for text (tables count as passages), `Figure 2`, `Figure 2 caption`; the page and sitting it was read in; the kind of move (next, skip ahead, back, to a figure, back to the text, figure ↔ caption); section changes. Dashboard: *Every move*; export: `moves.csv` / `traversal.csv` |
 | Repeated cross-referencing | — | going to the same figure again from the same page of text |
 | Duration, sittings, pauses, resumption | `session_start/end` (with time zone), `visibility`, `idle_*`, `heartbeat` | reading time over all sittings; number of sittings; same day or over how many days; breaks between sittings; pauses inside a sitting; time to first action after resuming; whether they turned back first |
@@ -56,9 +56,13 @@ the dashboard and in `analysis/analyze.py`.
 **Units.** A figure's caption is a unit of its own, shown right below the
 figure and blurred until it is in focus, so every look from a figure to its
 caption and back is a move. A float holding several captioned figures side by
-side is split into one figure per caption (`web/js/captions.js`). Tables (and
-algorithms) are read as text: shown whole in the page (shrunk to the column
-when wider), with their caption, and counted as passages of their section.
+side is split into one figure per caption (`web/js/captions.js`). Each display
+equation is a unit of its own too, split out of the paragraph around it
+(`web/js/equations.js`; the text before and after stay passages). Tables,
+equations (and algorithms) are read as text: shown whole in the page (shrunk to
+the column when wider) and counted as passages of their section. Both splits
+are made when a paper is loaded, so they apply to papers stored earlier; the
+first part keeps the block's id.
 
 ## The reader
 * **Reading phase**: one page at a time with a page-turn effect; on the page,
@@ -79,8 +83,13 @@ when wider), with their caption, and counted as passages of their section.
   and, once they have reached the last page, *I have finished reading*. That
   opens step 2, marking: the same pages without blur and with an orange frame,
   a small toolbox at the top (highlight text and choose the kind of difficulty;
-  draw a box on a figure or table — hard to understand, too dense, …; sticky
-  notes beside a passage) and a short tutorial that can be skipped. Nothing is
+  click an equation or a table to mark all of it; draw a box on a figure or
+  table — hard to understand, too dense, …; sticky notes beside a passage) and a
+  short tutorial that can be skipped. The progress bar stays at the top. Clicking
+  a mark offers **Adjust** (drag the ends of a highlight; move or resize a box —
+  a whole figure or table becomes a box that can be shrunk; move a whole-passage
+  mark to another passage), **Change what it says** and **Delete**. An adjusted
+  mark is saved anew and the old one kept as deleted. Nothing is
   logged while marking — only the marks are saved. *I have finished marking*
   ends the paper. The researcher sees the marks on the **annotated copy**:
   the paper as the participant left it, read only (`read.html?paper=…&of=P03`).

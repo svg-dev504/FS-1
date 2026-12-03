@@ -264,3 +264,6 @@ class Traversal(unittest.TestCase):
         fig = next(f for f in r['figures'] if f['block'] == 'b5')
         self.assertEqual((fig['caption'], fig['caption_switches']), ('b5:cap', 3))
         self.assertTrue(S['traversal'].startswith('[p.1] §1 ¶1 → §1 ¶2 → [p.2] §2 ¶1 → [p.3] Figure 1'))
+        # §2 ¶1 mentions Figure 1, so going to the figure follows a mention; §1 ¶2 does not
+        self.assertEqual([x['mentioned'] for x in r['moves'] if x['move'] in ('to_figure', 'to_text')], [True, False])
+        self.assertEqual((S['moves_to_figure_mentioned'], S['moves_to_text_mentioned']), (1, 0))

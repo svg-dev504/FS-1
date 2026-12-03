@@ -139,9 +139,28 @@ mark.ann { background: color-mix(in srgb, var(--c) 28%, transparent); border-bot
 body.annotating[data-tool=text] .blk:hover .mark-tools { display: inline-flex; }
 body.annotating .blk .enlarge { right: auto; left: 4px; }
 .mark-pop { position: fixed; z-index: 45; }
+/* A mark's menu, and adjusting a mark */
+.mark-menu { position: fixed; z-index: 46; display: flex; flex-direction: column; gap: 4px; padding: 8px; min-width: 200px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-family: var(--sans); }
+.mark-menu .btn { justify-content: flex-start; }
+.mark-menu .mm-head { border-left: 4px solid var(--c); padding: 2px 8px; margin-bottom: 2px; font-weight: 600; }
+.adjust-bar { position: fixed; top: 116px; left: 50%; transform: translateX(-50%); z-index: 44; display: flex; gap: 10px; align-items: center; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--toast-bg); color: var(--toast-ink); font-family: var(--sans); font-size: .9rem; box-shadow: var(--shadow); max-width: calc(100vw - 24px); }
+::highlight(adjust) { background-color: color-mix(in srgb, var(--mark) 35%, transparent); }
+.adj-handle { position: fixed; width: 8px; z-index: 43; cursor: ew-resize; background: var(--mark); border-radius: 3px; touch-action: none; }
+.adj-handle::after { content: ''; position: absolute; left: -4px; width: 16px; height: 16px; border-radius: 50%; background: var(--mark); }
+.adj-handle.start::after { top: -14px; }
+.adj-handle.end::after { bottom: -14px; }
+.adj-box { position: absolute; z-index: 6; border: 2px solid var(--c, var(--mark)); background: color-mix(in srgb, var(--c, var(--mark)) 16%, transparent); cursor: move; touch-action: none; }
+.adj-corner { position: absolute; box-sizing: border-box; width: 18px; height: 18px; background: var(--surface); border: 2px solid var(--c, var(--mark)); border-radius: 3px; }
+.adj-corner.nw { left: -10px; top: -10px; cursor: nwse-resize; } .adj-corner.se { right: -10px; bottom: -10px; cursor: nwse-resize; }
+.adj-corner.ne { right: -10px; top: -10px; cursor: nesw-resize; } .adj-corner.sw { left: -10px; bottom: -10px; cursor: nesw-resize; }
+body[data-tool=adjust] .blk { cursor: pointer; }
+.blk.adj-target { outline: 3px solid var(--mark); outline-offset: 2px; }
 .region-draw { position: absolute; border: 2px dashed var(--accent); background: rgba(47,93,138,.12); pointer-events: none; z-index: 5; }
 body.annotating[data-tool=region] .blk :is(img, svg, .ltx_tabular, table) { cursor: crosshair; }
 body.annotating[data-tool=region] .blk :is(img, svg, .ltx_tabular, table):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
+body.annotating[data-tool=text] .blk:is([data-type=equation], [data-type=table]) { cursor: pointer; user-select: none; }
+body.annotating[data-tool=text] .blk:is([data-type=equation], [data-type=table]):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
+body.annotating .blk:is([data-type=equation], [data-type=table]) .mark-tools { display: none !important; }
 body.annotating[data-tool=note] .blk, body.annotating[data-tool=note] .sec-h { cursor: copy; }
 body.annotating[data-tool=note] :is(.blk, .sec-h):hover { background: color-mix(in srgb, var(--note) 22%, transparent); }
 .labels { display: flex; flex-direction: column; gap: 6px; }
@@ -182,7 +201,8 @@ body { --mark: #c77700; --mark-soft: color-mix(in srgb, #c77700 13%, var(--surfa
 .phase.reading { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .phase.annotation { background: var(--mark-soft); color: var(--mark); border-color: color-mix(in srgb, var(--mark) 45%, transparent); }
 body.mode-marking .bar { border-bottom: 3px solid var(--mark); }
-body.mode-marking .bar .progress { display: none; }
+body.mode-marking .bar .progress { bottom: -3px; height: 5px; background: color-mix(in srgb, var(--mark) 30%, var(--surface)); }
+body.mode-marking .bar .progress i { background: var(--mark); }
 body.mode-marking .stage { top: 108px; background: color-mix(in srgb, var(--mark) 5%, var(--bg)); }
 body.mode-marking .drawer { top: 108px; }
 

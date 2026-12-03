@@ -133,7 +133,7 @@ export function unitNames(pi) {
       count.add(sid);
       para = count.get(sid);
       name = `${sn} ¶${para}`.trim(); kind = 'text';
-      if ((t === 'table' || t === 'algorithm') && label) name += ` · ${label}`;
+      if ((t === 'table' || t === 'algorithm' || t === 'equation') && label) name += ` · ${label}`;
     }
     out.set(b.id, { name, kind, section: sid, para, of: b.of ?? null, index: pi.idx.get(b.id) });
   }
@@ -167,7 +167,7 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
     const page = lastPage.has(v.session) ? lastPage.get(v.session) : null;
     const x = { n: out.length + 1, start: v.start, end: v.end, active_ms: pyRound(v.active_ms),
       sitting: sittingOf.has(v.session) ? sittingOf.get(v.session) : null, page, block: v.block, unit: u.name,
-      kind: u.kind, section: u.section, move: 'start', dir: null, distance: null, section_change: false, page_change: false };
+      kind: u.kind, section: u.section, move: 'start', dir: null, distance: null, section_change: false, page_change: false, mentioned: null };
     if (prev !== null) {
       const pu = names.get(prev.block);
       x.distance = u.index - pu.index;
@@ -182,6 +182,12 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
       else {
         const step = u.text_n - pu.text_n;
         x.move = step === 1 ? 'next' : step > 1 ? 'skip_ahead' : 'back';
+      }
+      // between text and a figure: does the passage mention that figure?
+      if (x.move === 'to_figure' || x.move === 'to_text') {
+        const [textB, figU, figB] = x.move === 'to_figure' ? [prev.block, u, v.block] : [v.block, pu, prev.block];
+        const fig = figU.kind === 'caption' ? figU.of : figB;
+        x.mentioned = (pi.byId.get(textB)?.refs || []).some((r) => r.target === fig);
       }
     }
     if (u.kind === 'text') {
@@ -490,6 +496,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     if (MOVE_COUNTS[x.move]) m.add(MOVE_COUNTS[x.move]);
     if (x.move !== 'start' && x.move !== 'resume') m.add('moves');
     if (x.section_change) m.add('section_changes');
+    if (x.mentioned) m.add(`${MOVE_COUNTS[x.move]}_mentioned`);
   }
   const captionOf = new Map(pi.blocks.filter((b) => b.type === 'caption' && b.of).map((b) => [b.of, b.id]));
   const switches = new Counter();
@@ -597,6 +604,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     moves: m.get('moves'), moves_next: m.get('moves_next'), moves_skip_ahead: m.get('moves_skip_ahead'), moves_back: m.get('moves_back'),
     section_changes: m.get('section_changes'), moves_to_figure: m.get('moves_to_figure'), moves_to_text: m.get('moves_to_text'),
     moves_figure_to_figure: m.get('moves_figure_to_figure'), figure_caption_switches: m.get('figure_caption_switches'),
+    moves_to_figure_mentioned: m.get('moves_to_figure_mentioned'), moves_to_text_mentioned: m.get('moves_to_text_mentioned'),
     traversal: traversalText(moves),
   };
   const round = (c) => Object.fromEntries([...c].map(([k, v]) => [String(k), pyRound(v)]));

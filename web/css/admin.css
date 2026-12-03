@@ -27,6 +27,7 @@ table.data tr.click:hover td { background: var(--surface-2); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .tile { background: var(--surface-2); border-radius: 10px; padding: 12px 14px; }
 .tile .v { font-size: 1.6rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.tile .v .noun { font-size: .95rem; font-weight: 500; color: var(--ink-2); }
 .tile .n { font-weight: 600; margin-top: 2px; }
 .tile .e { font-size: .8rem; color: var(--ink-2); margin-top: 4px; }
 .tile .x { font-size: .8rem; color: var(--ink-3); margin-top: 4px; }

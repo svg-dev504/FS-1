@@ -570,12 +570,13 @@ async function perParticipant(zip, tables, events, params, onProgress) {
         seconds: Math.round(v.active_ms / 100) / 10, how: v.method || '' }))));
       zip.file(`${pdir}/moves.csv`, csv(R.moves.map((x) => ({ step: x.n, sitting: x.sitting ?? '', page: x.page ?? '', unit: x.unit, kind: x.kind,
         section: secTitle.get(x.section) || '', move: x.move, direction: x.dir || '', distance: x.distance ?? '', new_section: x.section_change, new_page: x.page_change,
+        text_mentions_figure: x.mentioned == null ? '' : x.mentioned,
         clock_utc: new Date(x.start).toISOString(), seconds: Math.round(x.active_ms / 100) / 10, block_id: x.block }))));
       const plain = Object.fromEntries(MEASURES.map((m) => [m.name, { value: S[m.key], unit: m.unit || '', question: m.group, means: m.explain(params || {}) }]));
       zip.file(`${pdir}/measures.json`, JSON.stringify({ paper: a.paper, condition: a.condition, status: a.status, measures: plain, all_fields: S }, null, 2));
       summary.push(`${a.paper} (condition ${a.condition}, ${a.status})`);
       summary.push(`  ${glance(S)}`);
-      for (const m of MEASURES) summary.push(`  ${m.group} ${m.name}: ${fmtMeasure(m, S[m.key])}${m.more ? ` (${m.more(S)})` : ''}`);
+      for (const m of MEASURES) summary.push(`  ${m.group} ${m.name}: ${fmtMeasure(m, S[m.key])}${m.noun ? ' ' + m.noun : ''}${m.more ? ` (${m.more(S, params || {})})` : ''}`);
       summary.push(`  Pages in the order read: ${S.page_sequence || '–'}`);
       const topSecs = [...R.sections].filter((x) => x.active_ms > 0).sort((x, y) => y.active_ms - x.active_ms).slice(0, 5);
       if (topSecs.length) summary.push(`  Most reading time: ${topSecs.map((x) => `${x.title || x.section} (${Math.round(x.active_ms / 6000) / 10} min)`).join('; ')}`);

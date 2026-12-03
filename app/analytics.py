@@ -166,7 +166,7 @@ def unit_names(pi):
             count[sid] += 1
             para = count[sid]
             name, kind = f'{sn} ¶{para}'.strip(), 'text'
-            if t in ('table', 'algorithm') and label:
+            if t in ('table', 'algorithm', 'equation') and label:
                 name += f' · {label}'
         out[b['id']] = {'name': name, 'kind': kind, 'section': sid, 'para': para, 'of': b.get('of'),
                         'index': pi['idx'][b['id']]}
@@ -207,7 +207,7 @@ def traversal(events, pi, pvisits, settle_ms, sitting_of):
         x = {'n': len(out) + 1, 'start': v['start'], 'end': v['end'], 'active_ms': round(v['active_ms']),
              'sitting': sitting_of.get(v['session']), 'page': page, 'block': v['block'], 'unit': u['name'],
              'kind': u['kind'], 'section': u['section'], 'move': 'start', 'dir': None, 'distance': None,
-             'section_change': False, 'page_change': False}
+             'section_change': False, 'page_change': False, 'mentioned': None}
         if prev is not None:
             pu = names[prev['block']]
             x['distance'] = u['index'] - pu['index']
@@ -226,6 +226,12 @@ def traversal(events, pi, pvisits, settle_ms, sitting_of):
             else:
                 step = u['text_n'] - pu['text_n']
                 x['move'] = 'next' if step == 1 else 'skip_ahead' if step > 1 else 'back'
+            # between text and a figure: does the passage mention that figure?
+            if x['move'] in ('to_figure', 'to_text'):
+                text_b, fig_u, fig_b = (prev['block'], u, v['block']) if x['move'] == 'to_figure' else (v['block'], pu, prev['block'])
+                fig = fig_u['of'] if fig_u['kind'] == 'caption' else fig_b
+                refs = pi['by_id'].get(text_b, {}).get('refs') or []
+                x['mentioned'] = any(r.get('target') == fig for r in refs)
         if u['kind'] == 'text':
             x['section_change'] = has_text and u['section'] != last_text_sec
             last_text_sec, has_text = u['section'], True
@@ -598,6 +604,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
             m['moves'] += 1
         if x['section_change']:
             m['section_changes'] += 1
+        if x['mentioned']:
+            m[MOVE_COUNTS[x['move']] + '_mentioned'] += 1
     caption_of = {b['of']: b['id'] for b in pi['blocks'] if b['type'] == 'caption' and b.get('of')}
     switches = Counter()
     for x in moves:
@@ -717,6 +725,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'moves': m['moves'], 'moves_next': m['moves_next'], 'moves_skip_ahead': m['moves_skip_ahead'], 'moves_back': m['moves_back'],
         'section_changes': m['section_changes'], 'moves_to_figure': m['moves_to_figure'], 'moves_to_text': m['moves_to_text'],
         'moves_figure_to_figure': m['moves_figure_to_figure'], 'figure_caption_switches': m['figure_caption_switches'],
+        'moves_to_figure_mentioned': m['moves_to_figure_mentioned'], 'moves_to_text_mentioned': m['moves_to_text_mentioned'],
         'traversal': traversal_text(moves),
     }
     episodes = sorted(crossrefs + lbs + rereads + brks + long_pauses, key=lambda e: e.get('start') or 0)
