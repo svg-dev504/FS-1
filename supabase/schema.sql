@@ -1040,3 +1040,9 @@ revoke all on function public.my_papers(), public.finish_reading(text), public.f
   public.start_session(text, jsonb) from public, anon;
 grant execute on function public.my_papers(), public.finish_reading(text), public.finish_marking(text),
   public.start_session(text, jsonb) to authenticated;
+
+-- ------------------------------------------------------------------ participant passwords kept for the researcher (4 Dec 2026)
+-- The researcher makes each participant's password and wants to look it up
+-- again. It is kept with the participant's invite: only admins can read the
+-- invites table (row-level security above); participants never can.
+alter table public.invites add column if not exists password text check (char_length(password) <= 100);

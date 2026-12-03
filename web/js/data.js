@@ -3,7 +3,7 @@
 import JSZip from 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.3/+esm';
 import { analyse, DEFAULTS } from './analytics.js';
-import { CONFIG, newPassword, q, rpc, sb } from './sb.js';
+import { CONFIG, q, rpc, sb } from './sb.js';
 import { loadPaper } from './paper.js';
 import { MEASURES, fmtMeasure, glance } from './measures.js';
 import { ARXIV_ID, fetchArxiv, slug } from './arxiv.js';
@@ -23,7 +23,7 @@ async function all(build, page = 1000) {
 
 // ------------------------------------------------------------------ base data
 export async function loadBase() {
-  const [participants, assignments, notes, papers, labels, overrides, settings] = await Promise.all([
+  const [participants, assignments, notes, papers, labels, overrides, settings, invites] = await Promise.all([
     q(sb.from('participants').select('*').order('code')),
     q(sb.from('assignments').select('*, papers(title)').order('position').order('id')),
     q(sb.from('participant_notes').select('*')),
@@ -31,6 +31,8 @@ export async function loadBase() {
     q(sb.from('labels').select('*').order('sort').order('id')),
     q(sb.from('section_categories').select('*')),
     q(sb.from('study_settings').select('*')),
+    // The passwords the researcher made (kept since 4 Dec 2026; none before the database update).
+    q(sb.from('invites').select('participant_code, password')).catch(() => []),
   ]);
   const counts = await Promise.all(participants.map(async (p) => {
     const [ev, an, vi, sh, rec] = await Promise.all([
@@ -45,6 +47,7 @@ export async function loadBase() {
   participants.forEach((p, i) => {
     p.assignments = assignments.filter((a) => a.participant_id === p.user_id).map((a) => ({ ...a, title: a.papers?.title }));
     p.notes = notes.find((n) => n.participant_id === p.user_id)?.notes || '';
+    p.password = invites.find((x) => x.participant_code === p.code)?.password || null;
     [p.n_events, p.n_annotations, p.last_visit, p.n_shots, p.n_recordings] = counts[i];
   });
   await Promise.all(papers.map(async (p) => {
@@ -78,6 +81,8 @@ export const deleteInvite = (code) => q(sb.from('invites').delete().eq('code', c
 export async function createLogin(note, password) {
   if (!password || password.length < 8) throw new Error('The password needs at least 8 characters.');
   const inv = await createInvite(note);
+  // Kept so the researcher can look it up again (only admins can read invites).
+  const kept = await q(sb.from('invites').update({ password }).eq('code', inv.code)).then(() => true, () => false);
   const temp = createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'make-login' } });
   const { data, error } = await temp.auth.signUp({
     email: `${crypto.randomUUID()}@${CONFIG.participantEmailDomain}`, password,
@@ -85,7 +90,7 @@ export async function createLogin(note, password) {
   });
   if (error) { await deleteInvite(inv.code).catch(() => {}); throw new Error(/Database error/i.test(error.message) ? 'The login could not be made (is the latest database update applied?).' : error.message); }
   if (data.session) await temp.auth.signOut().catch(() => {});
-  return { code: inv.participant_code, password };
+  return { code: inv.participant_code, password, kept };
 }
 export const inviteLink = (code) => new URL(`register.html?invite=${encodeURIComponent(code)}`, location.href).href;
 
@@ -94,11 +99,6 @@ export async function updateParticipant(pid, fields) {
   const { notes, ...rest } = fields;
   if (Object.keys(rest).length) await q(sb.from('participants').update(rest).eq('user_id', pid));
   if (notes !== undefined) await q(sb.from('participant_notes').upsert({ participant_id: pid, notes }));
-}
-export async function resetPassword(pid) {
-  const password = newPassword();
-  await rpc('admin_reset_password', { pid, new_password: password });
-  return password;
 }
 // Their screenshots are files in storage, which the database cannot remove
 // itself: delete those first, then the account and every row recorded for it.
@@ -499,6 +499,8 @@ async function bundle(params, { screenshots = false, onProgress = () => {}, only
   for (const t of ['participants', 'assignments', 'reading_sessions', 'visits', 'labels', 'section_categories', 'papers', 'agent_notes', 'participant_notes', 'study_settings', 'invites', 'screenshots', 'recordings']) {
     try { tables[t] = await all(() => sb.from(t).select('*')); } catch (x) { if (!['invites', 'screenshots', 'recordings'].includes(t)) throw x; tables[t] = []; }
   }
+  // Passwords stay on the dashboard; they never go into a download.
+  tables.invites = tables.invites.map(({ password, ...r }) => r);
   const codes = await all(() => sb.from('annotation_codes').select('*'));
   tables.annotations = (await all(() => sb.from('annotations').select('*'))).map((a) => {
     const c = codes.find((x) => x.annotation_id === a.id);

@@ -100,6 +100,12 @@ ok(await as('anon', null, () => rows(`select public.check_enroll_code($1) as o`,
 const u3 = await signup(answers({ enroll_code: invite2.code.toLowerCase(), name: 'Cy Example' }));
 ok(u3.raw_user_meta_data.code === 'P04', 'sign-up with an invite gets the reserved ID: ' + JSON.stringify(u3.raw_user_meta_data));
 ok((await rows(`select used_by from public.invites where code = $1`, [invite2.code]))[0].used_by === u3.id, 'invite marked as used');
+// the password the researcher made is kept with the invite, for admins only
+await as('authenticated', adminUser, () => rows(`update public.invites set password = 'kept-pass-1' where code = $1`, [invite2.code]));
+ok(await as('authenticated', adminUser, () => rows(`select password from public.invites where participant_code = 'P04'`)).then((r) => r[0]?.password === 'kept-pass-1'), 'admin can keep and read a participant password');
+ok(await as('authenticated', u3.id, () => rows(`select password from public.invites`)).then((r) => r.length === 0), 'a participant cannot read any password, not even their own');
+ok(await as('anon', null, () => fails(`select password from public.invites`, [], /permission denied/)), 'anon cannot read passwords');
+ok(await as('authenticated', u3.id, () => rows(`update public.invites set password = 'x' returning code`)).then((r) => r.length === 0), 'a participant cannot change a password');
 ok(await fails(`insert into auth.users (email, raw_user_meta_data) values ('y@p.test', $1)`, [answers({ enroll_code: invite2.code })], /wrong study code/), 'a used invite cannot be used again');
 ok(await as('anon', null, () => rows(`select public.check_enroll_code($1) as o`, [invite2.code])).then((r) => !r[0].o), 'a used invite fails the check');
 const u4 = await signup(answers({ name: 'Di Example' }));

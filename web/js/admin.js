@@ -229,9 +229,9 @@ async function renderPeople(alive) {
     el('div', { class: 'row' }, h2('Participants'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', onclick: () => addParticipant(box) }, '+ Add participant')),
     box,
     participants.length ? el('div', { class: 'card scroll-x' }, el('table', { class: 'data' },
-      el('thead', {}, el('tr', {}, ['ID', 'Name', 'Papers', 'Last seen'].map((h) => el('th', {}, h)))),
+      el('thead', {}, el('tr', {}, ['ID', 'Password', 'Name', 'Papers', 'Last seen'].map((h) => el('th', {}, h)))),
       el('tbody', {}, participants.map((p) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${p.code}`; } },
-        el('td', {}, el('b', {}, p.code)), el('td', {}, p.name || el('span', { class: 'muted' }, 'not signed in yet')),
+        el('td', {}, el('b', {}, p.code)), el('td', {}, passwordOf(p)), el('td', {}, p.name || el('span', { class: 'muted' }, 'not signed in yet')),
         el('td', {}, stepsSummary(p.assignments) || el('span', { class: 'muted' }, 'none yet')),
         el('td', { class: 'small' }, p.last_visit ? when(p.last_visit.at) : '—'))))))
       : card(note('No participants yet. Press “+ Add participant”.')));
@@ -253,13 +253,19 @@ async function addParticipant(box) {
         h3(`${r.code} is ready`),
         el('div', { class: 'row' }, el('div', {}, el('div', { class: 'small muted' }, 'Login ID'), el('div', { class: 'big-code' }, r.code)),
           el('div', { style: 'margin-left:30px' }, el('div', { class: 'small muted' }, 'Password'), el('div', { class: 'big-code' }, r.password))),
-        note(`They sign in at ${site}. The password is not shown again.`),
+        r.kept ? note(`They sign in at ${site}. You can look the password up again under Participants.`)
+          : el('p', { class: 'small error', style: 'margin:0' }, 'Write this password down now: it could not be kept (the latest database update is not applied yet).'),
         el('div', { class: 'row' },
           el('button', { class: 'btn', onclick: () => copy(`Website: ${site}\nLogin ID: ${r.code}\nPassword: ${r.password}`, 'Copied') }, 'Copy login details'),
           el('a', { class: 'btn primary', href: `#p/${r.code}` }, `Assign papers to ${r.code} →`))));
     } catch (x) { toast(x.message, 9000); make.disabled = false; make.textContent = 'Create'; }
   });
 }
+
+// The password the researcher made for them, to look up again (kept only for
+// participants made after the 4 Dec 2026 database update).
+const passwordOf = (p) => (p.password ? el('code', { class: 'pw', title: 'Click to copy', onclick: (e) => { e.stopPropagation(); copy(p.password, 'Password copied'); } }, p.password)
+  : el('span', { class: 'muted small', title: 'Made before passwords were kept' }, 'not kept'));
 
 async function removeParticipant(p) {
   const typed = prompt(`Delete ${p.code} and everything recorded for them? This cannot be undone.\n\nType ${p.code} to confirm.`);
@@ -283,7 +289,10 @@ async function renderParticipant(alive) {
   const body = el('div', { class: 'stack' });
   const node = el('div', { class: 'stack' },
     el('div', { class: 'crumbs' }, el('a', { href: '#people' }, '← Participants')),
-    el('div', { class: 'row' }, h2(`${p.code}${p.name ? ' · ' + p.name : ''}`), st ? statusChip(st.status) : null),
+    el('div', { class: 'row' }, h2(`${p.code}${p.name ? ' · ' + p.name : ''}`), st ? statusChip(st.status) : null,
+      el('span', { class: 'small muted' }, 'Password ', passwordOf(p)), el('span', { class: 'spacer' }),
+      el('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await D.exportParticipant(p.user_id, params); } catch (x) { toast(x.message); } e.target.disabled = false; } }, 'Download their data'),
+      el('button', { class: 'btn danger', onclick: () => removeParticipant(p) }, 'Delete participant')),
     el('nav', { class: 'subnav' }, SUBS.map(([k, t]) => el('a', { href: `#p/${p.code}/${k}`, class: route.sub === k ? 'on' : '' }, t))),
     body);
   await ({ papers: pPapers, sittings: pSessions, analysis: pAnalysis }[route.sub] || pPapers)(p, body, () => mount(alive, node), alive);
@@ -295,7 +304,7 @@ function paperChips(p, sub) {
     `${(a.title || a.paper_id).slice(0, 50)}${(a.title || '').length > 50 ? '…' : ''}`))) : null;
 }
 
-// Papers: what they read, assigning papers from the paper list, and their details.
+// Papers: what they read, and assigning papers from the paper list.
 // The step one paper is at, changeable by hand.
 function stepSelect(p, a) {
   const sel = el('select', { style: 'width:auto' }, STEPS.map(([v, t]) => el('option', { value: v, selected: a.status === v }, t)));
@@ -315,9 +324,6 @@ async function pPapers(p, body, show) {
     el('td', {}, el('div', { class: 'row' },
       el('a', { class: 'btn small', href: `read.html?paper=${encodeURIComponent(a.paper_id)}${a.status === 'marking' ? '&mode=marking' : ''}`, target: '_blank', title: 'Open the paper as they see it now (nothing is recorded)' }, 'Preview'),
       el('button', { class: 'btn small danger', title: 'Take this paper off their list (anything already recorded is kept)', onclick: async () => { if (confirm(`Take “${a.title}” off ${p.code}'s list?`)) { await D.deleteAssignment(a.id); go({ quiet: true }); } } }, 'Remove')))));
-  const notes = el('textarea', { placeholder: 'Your notes (only you see these)', rows: 3 }, p.notes || '');
-  notes.onchange = () => D.updateParticipant(p.user_id, { notes: notes.value }).then(() => toast('Notes saved'));
-  const fact = (k, v) => [el('dt', {}, k), el('dd', {}, v || '—')];
   body.append(
     card(h3('Papers'),
       p.assignments.length ? el('div', { class: 'scroll-x' }, el('table', { class: 'data' },
@@ -325,17 +331,7 @@ async function pPapers(p, body, show) {
         : note('No papers yet.'),
       el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: () => openPicker(p) }, '+ Assign papers'),
         note('Pick from the paper list, or type an arXiv ID.')),
-      note('Each paper has two steps. They read it; once they have reached the last page they choose “I have finished reading”, and the paper opens again for marking what was difficult. You can change the step by hand.')),
-    card(h3('Details'),
-      p.questionnaire_done === false ? note('They have not signed in yet, so the questionnaire is not answered.') :
-        el('dl', { class: 'facts' }, ...fact('Gender', p.gender === 'Other' ? p.gender_other : p.gender), ...fact('Role', p.role === 'Other' ? p.role_other : p.role),
-          ...fact('Reads papers', p.reading_freq), ...fact('Usually reads', (p.paper_kinds || []).map((k) => k.split(':')[0]).join(', '))),
-      notes,
-      el('div', { class: 'row' },
-        el('button', { class: 'btn', onclick: async () => { try { const pw = await D.resetPassword(p.user_id); prompt(`New password for ${p.code} (shown only now):`, pw); } catch (x) { toast(x.message); } } }, 'New password'),
-        el('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await D.exportParticipant(p.user_id, params); } catch (x) { toast(x.message); } e.target.disabled = false; } }, 'Download their data'),
-        el('span', { class: 'spacer' }),
-        el('button', { class: 'btn danger', onclick: () => removeParticipant(p) }, 'Delete participant'))));
+      note('Each paper has two steps. They read it; once they have reached the last page they choose “I have finished reading”, and the paper opens again for marking what was difficult. You can change the step by hand.')));
   show();
 }
 
