@@ -5,7 +5,7 @@ import { el, toast } from './ui.js';
 import { fmtDur, hbars, pageChart, sparkline } from './charts.js';
 import { newPassword, requireRole, signOut } from './sb.js';
 import { Live } from './live.js';
-import { GROUPS, MEASURES, fmtMeasure, glance } from './measures.js';
+import { GROUPS, MEASURES, fmtMeasure, glance, plural } from './measures.js';
 import { blockNames, clock, describe as describeEvent } from './timeline.js';
 import * as D from './data.js';
 import { loadPaper } from './paper.js';
@@ -384,7 +384,7 @@ async function pAnalysis(p, body, show, alive) {
   const nm = (id) => names.get(id)?.name || id;
   const pageOfIndex = (i) => r.pages.find((x) => x.range && x.range[0] <= i && i <= x.range[1])?.page;
   const tiles = (g) => el('div', { class: 'tiles' }, MEASURES.filter((m) => m.group === g).map((m) => el('div', { class: 'tile', title: m.explain(r.params) },
-    el('div', { class: 'v' }, fmtMeasure(m, S[m.key]), m.noun ? el('span', { class: 'noun' }, ` ${m.noun}`) : null), el('div', { class: 'n' }, m.name),
+    el('div', { class: 'v' }, fmtMeasure(m, S[m.key]), m.noun ? el('span', { class: 'noun' }, ` ${plural(m.noun, S[m.key] ?? 0)}`) : null), el('div', { class: 'n' }, m.name),
     el('div', { class: 'e' }, m.more ? m.more(S, r.params) : m.explain(r.params)))));
   const section = (g, ...kids) => card(h3(`${g}. ${GROUPS[g].question}`), tiles(g), ...kids);
   const pathBox = el('div'), pageBox = el('div'), secBox = el('div');

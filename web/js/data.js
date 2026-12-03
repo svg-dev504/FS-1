@@ -5,7 +5,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { analyse, DEFAULTS } from './analytics.js';
 import { CONFIG, q, rpc, sb } from './sb.js';
 import { loadPaper } from './paper.js';
-import { MEASURES, fmtMeasure, glance } from './measures.js';
+import { MEASURES, fmtMeasure, glance, plural } from './measures.js';
 import { ARXIV_ID, fetchArxiv, slug } from './arxiv.js';
 import { blockNames, sessionTimeline, timelineCsvRows } from './timeline.js';
 
@@ -576,7 +576,7 @@ async function perParticipant(zip, tables, events, params, onProgress) {
       zip.file(`${pdir}/measures.json`, JSON.stringify({ paper: a.paper, condition: a.condition, status: a.status, measures: plain, all_fields: S }, null, 2));
       summary.push(`${a.paper} (condition ${a.condition}, ${a.status})`);
       summary.push(`  ${glance(S)}`);
-      for (const m of MEASURES) summary.push(`  ${m.group} ${m.name}: ${fmtMeasure(m, S[m.key])}${m.noun ? ' ' + m.noun : ''}${m.more ? ` (${m.more(S, params || {})})` : ''}`);
+      for (const m of MEASURES) summary.push(`  ${m.group} ${m.name}: ${fmtMeasure(m, S[m.key])}${m.noun ? ' ' + plural(m.noun, S[m.key] ?? 0) : ''}${m.more ? ` (${m.more(S, params || {})})` : ''}`);
       summary.push(`  Pages in the order read: ${S.page_sequence || '–'}`);
       const topSecs = [...R.sections].filter((x) => x.active_ms > 0).sort((x, y) => y.active_ms - x.active_ms).slice(0, 5);
       if (topSecs.length) summary.push(`  Most reading time: ${topSecs.map((x) => `${x.title || x.section} (${Math.round(x.active_ms / 6000) / 10} min)`).join('; ')}`);
