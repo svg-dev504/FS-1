@@ -18,14 +18,15 @@
 // Marking (step 2, per paper): the same pages without blur, a toolbox to mark
 // text, regions of figures/tables (each with the kind of difficulty) and
 // sticky notes beside passages, and a short tutorial. Nothing the reader does
-// is logged while marking (only when the sitting opens and closes); the
-// screenshots and recordings are made then, and never while reading.
+// is logged while marking (only when the sitting opens and closes): only the
+// marks are saved. No screenshots or recordings are made, so nothing slows the
+// page down.
+// The researcher can open a participant's annotated copy, read only:
+// read.html?paper=…&of=P03.
 
 import { CONFIG, currentTheme, q, requireRole, rpc, sb } from './sb.js';
 import { el, toast } from './ui.js';
 import { Logger } from './logger.js';
-import { Screens } from './screens.js';
-import { Recorder } from './recorder.js';
 import { loadPaper, withAssets } from './paper.js';
 
 const paperId = new URLSearchParams(location.search).get('paper') || '';
@@ -57,12 +58,13 @@ const curBlock = () => (focusMode && focus >= 0 ? blocks[focus].id : firstOn[cur
 const me = await requireRole('any');
 const preview = me.role === 'admin';      // researchers can look at a paper without being logged
 const params = new URLSearchParams(location.search);
+const viewOf = preview ? params.get('of') : null;     // a participant's annotated copy, read only
 cfg = { page: { w: 720, h: 940, margin: 56 }, turn_ms: 520, reading_line: 0.4, blur_px: 4, ref_links: false, headings_visible: true,
   idle_seconds: 180, heartbeat_seconds: 15, max_scale: 1.15, min_scale: 0.85, ...(CONFIG.reader || {}) };
 try {
   P = await loadPaper(paperId, { assets: true });
   if (preview) {                          // read.html?paper=…&mode=marking previews step 2
-    phase = params.get('mode') === 'marking' ? 'annotation' : 'reading';
+    phase = params.get('mode') === 'marking' || viewOf ? 'annotation' : 'reading';
     const row = await q(sb.from('papers').select('title').eq('id', paperId));
     if (row.length) P.title = row[0].title;
   } else {
@@ -562,13 +564,8 @@ async function startSession() {
     touch: 'ontouchstart' in window, reader: cfg, n_pages: nPages } });
   sessionId = r.session_id;
   phase = r.phase;
-  // Marking: only the opening and closing of the sitting are saved; the
-  // screenshots and recordings are made here, never while reading.
+  // Marking: only the opening and closing of the sitting are saved.
   logger = new Logger(sessionId, { onStatus: connectionStatus, keep: annotating ? new Set(['session_start', 'session_end']) : null });
-  if (annotating) {
-    new Screens({ logger, sessionId, userId: me.id });
-    new Recorder({ sessionId, userId: me.id });
-  }
   logger.log('session_start', null, { phase, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, zoom, theme: currentTheme(),
     tz: -new Date().getTimezoneOffset(), n_pages: nPages, pages: ranges, reader: cfg });
   window.addEventListener('themechange', (e) => logger.log('help', curBlock(), { theme: e.detail }));
@@ -794,7 +791,13 @@ document.querySelectorAll('#toolbox .tool').forEach((b) => { b.onclick = () => s
 
 async function loadAnnotations() {
   labels = await q(sb.from('labels').select('*').eq('active', true).order('sort'));
-  annotations = preview ? [] : await q(sb.from('annotations').select('*').eq('paper_id', paperId).is('deleted_at', null).order('created_at'));
+  if (viewOf) {
+    const who = (await q(sb.from('participants').select('user_id').eq('code', viewOf)))[0];
+    if (!who) throw new Error(`No participant ${viewOf}`);
+    annotations = await q(sb.from('annotations').select('*').eq('participant_id', who.user_id).eq('paper_id', paperId).is('deleted_at', null).order('created_at'));
+  } else {
+    annotations = preview ? [] : await q(sb.from('annotations').select('*').eq('paper_id', paperId).is('deleted_at', null).order('created_at'));
+  }
   blocks.forEach((b) => {
     b.el.append(el('div', { class: 'mark-tools' },
       el('button', { class: 'btn small', title: 'Mark this whole passage', onclick: (e) => { e.stopPropagation(); annotateDialog({ block_id: b.id, kind: 'block' }); } }, '✎ Mark whole')));
@@ -845,11 +848,12 @@ async function saveMark(draft, body, existing) {
   }
   const a = await q(sb.from('annotations').insert({ ...draft, ...body, paper_id: paperId, session_id: sessionId }).select().single());
   annotations.push(a);
-  logger.log('annotation_create', a.block_id, { id: a.id, kind: a.kind });     // not saved while marking: it only prompts a screenshot
+  logger.log('annotation_create', a.block_id, { id: a.id, kind: a.kind });     // not saved while marking (the mark itself is)
   return a;
 }
 
 function annotateDialog(draft, existing = null) {
+  if (viewOf) { if (existing) toast(`${nameOf(existing)}${existing.note ? ': ' + existing.note : ''}`, 6000); return; }   // read only
   if (draft.kind === 'note') { noteEditor(byId[draft.block_id], existing); return; }
   const b = byId[draft.block_id];
   const isVisual = ['figure', 'table', 'algorithm'].includes(b.type);
@@ -987,6 +991,7 @@ function noteTop(b) {
   return f.top - (sheet.getBoundingClientRect().top - (doc.getBoundingClientRect().top - doc.scrollTop));
 }
 function noteEditor(b, existing) {
+  if (viewOf) return;   // read only
   $('note-edit')?.remove();
   const text = el('textarea', { rows: 4, placeholder: 'What was hard here?' }, existing?.note || '');
   const box = el('div', { class: 'sticky editing', id: 'note-edit' },
@@ -1045,7 +1050,7 @@ $('btn-marks').onclick = () => { $('marks').hidden = !$('marks').hidden; };
 
 // The tutorial: shown the first time someone marks, skippable, and again from the ? button.
 const TUTORIAL = [
-  { tool: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved. Short recordings of this page are made for the researcher while you mark.' },
+  { tool: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved.' },
   { tool: 'text', title: 'Highlight text', body: 'Select words with the mouse and press “Mark selection”, then choose what made them difficult (or write it in your own words). To mark a whole passage, hover over it and press ✎ Mark whole.' },
   { tool: 'region', title: 'Mark a region', body: 'For figures and tables: drag a box over the part that was hard to understand, or too dense and full of elements, then say what the problem was.' },
   { tool: 'note', title: 'Sticky note', body: 'Click a passage or heading to leave a note beside it, in your own words, about where and why you got stuck.' },
@@ -1112,8 +1117,8 @@ flow.querySelectorAll('img').forEach((i) => { if (!i.complete) i.addEventListene
 
 const firstTime = !preview && !annotating && P.assignment.status === 'not_started';
 if (preview) {
-  $('phase').textContent += ' · preview, nothing saved';
-  $('btn-close').textContent = 'Close preview';
+  $('phase').textContent = viewOf ? `Annotated copy · ${viewOf} · read only` : `${$('phase').textContent} · preview, nothing saved`;
+  $('btn-close').textContent = viewOf ? 'Close' : 'Close preview';
   logger = { log() {}, flush() {}, close() {}, listeners: [] };
 } else {
   // The welcome comes before the sitting starts; familiarity is asked once per paper, in reading mode only.
@@ -1121,6 +1126,11 @@ if (preview) {
   await startSession();
 }
 if (annotating) setTool('text');
+if (viewOf) {             // their marks only: no tools
+  document.querySelectorAll('#toolbox .tool').forEach((b) => { b.hidden = true; });
+  document.body.dataset.tool = 'view';
+  $('tool-hint').textContent = `${viewOf}'s marks, as they left them. Click a mark to read it.`;
+}
 // Continue where they left off: the page they were on, if that page still
 // holds the passage logged with it; otherwise the page where that passage starts.
 let start = 0, how = 'start';
@@ -1136,5 +1146,5 @@ goTo(start, how, { animate: false, force: true });
 doc.focus({ preventScroll: true });
 let seenTutorial = false;
 try { seenTutorial = !!localStorage.getItem(`tut-marking-${me.id}`); } catch (_) {}
-if (annotating && !seenTutorial) showTutorial(0);
+if (annotating && !seenTutorial && !viewOf) showTutorial(0);
 else showHelp(annotating ? 'Marking: pick a tool at the top. ? shows the tutorial again.' : how === 'restore' && !firstTime ? 'Welcome back — continuing where you left off.' : null);

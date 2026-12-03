@@ -3,7 +3,7 @@
 // confirmed is simply sent again; on leaving the page the rest goes out in a
 // keepalive request.
 // keep: if given, only these event types are saved; the others still reach the
-// listeners (so a mark can still trigger a screenshot) but are not stored.
+// listeners but are not stored.
 // Marking uses this: nothing the reader does there is logged.
 import { CONFIG, accessToken, friendly, sb } from './sb.js';
 
@@ -16,7 +16,7 @@ export class Logger {
     this.busy = false;
     this.failures = 0;
     this.onStatus = onStatus;
-    this.listeners = [];          // called with every event as it is logged (screenshots use this)
+    this.listeners = [];          // called with every event as it is logged
     this.timer = setInterval(() => this.flush(), 1500);
   }
 

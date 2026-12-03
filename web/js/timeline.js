@@ -1,7 +1,6 @@
 // A plain-language account of one sitting for the researcher: what the
 // participant did, in order, with the time into the sitting, the page numbers
-// and names a person can follow ("Figure 2"), and the screenshots placed where
-// they were taken. Flipping quickly through pages (shown for less than the
+// and names a person can follow ("Figure 2"). Flipping quickly through pages (shown for less than the
 // settle time) is folded into the next real stop, as the analysis does.
 // No page access here, so it also runs in tests and in the export.
 
@@ -80,12 +79,12 @@ const KIND = {
   annotation_create: 'mark', annotation_update: 'mark', annotation_delete: 'mark',
 };
 
-// events: one sitting's events. names: blockNames(paper). shots: screenshot rows.
-// Returns rows sorted by time: { t, dt, kind, text, page?, block_id, held_ms?, shot? }.
-// kind: read | back | jump | figure | break | mark | session | other | shot | rec.
-export function sessionTimeline(events, names, { settleMs = 1500, shots = [], recordings = [], labelOf = () => null } = {}) {
+// events: one sitting's events. names: blockNames(paper).
+// Returns rows sorted by time: { t, dt, kind, text, page?, block_id, held_ms? }.
+// kind: read | back | jump | figure | break | mark | session | other.
+export function sessionTimeline(events, names, { settleMs = 1500, labelOf = () => null } = {}) {
   events = [...events].sort((a, b) => a.t_client - b.t_client || (a.seq || 0) - (b.seq || 0));
-  const t0 = events[0]?.t_client ?? shots[0]?.t_client ?? 0;
+  const t0 = events[0]?.t_client ?? 0;
   const rows = [];
   const nameOf = (id) => names.get(id)?.name || id;
   const byIndex = new Map([...names].map(([id, n]) => [n.index, id]));
@@ -152,19 +151,14 @@ export function sessionTimeline(events, names, { settleMs = 1500, shots = [], re
     if (text) push(e.t_client, KIND[e.type] || 'other', text, { block_id: e.block_id || null, type: e.type, page: e.data?.page ?? null });
   }
   if (open) settlePage(events.length ? events[events.length - 1].t_client : open.t);
-  const TRIG = { random: 'at a random moment', start: 'at the start', ref_click: 'after a link click', figure_open: 'after opening a figure',
-    zoom: 'after a zoom', jump: 'after a jump', search: 'after a search', page: 'after a page turn',
-    annotation: 'after a mark', selection: 'after selecting text', look_back: 'after a look-back', resume: 'after coming back' };
-  for (const s of shots) push(s.t_client, 'shot', `Screenshot ${TRIG[s.trigger] || ''}`.trim(), { block_id: s.block_id, shot: s });
-  for (const r of recordings) push(r.t_start, 'rec', `Recording ${r.k} starts (${dur(r.t_end - r.t_start)})`, { block_id: r.block_id, rec: r });
-  return rows.sort((a, b) => a.t - b.t || (a.kind === 'shot') - (b.kind === 'shot'));
+  return rows.sort((a, b) => a.t - b.t);
 }
 
-export function timelineCsvRows(rows, names, shotFile = () => '') {
+export function timelineCsvRows(rows, names) {
   return rows.map((r) => ({
     time_in_sitting: clock(r.dt), seconds: Math.round(r.dt / 100) / 10, clock_time: new Date(r.t).toISOString(),
     kind: r.kind, what: r.text, page: r.page ?? '', held_s: r.held_ms != null ? Math.round(r.held_ms / 100) / 10 : '',
     figures_on_page: (r.figures || []).join('; '), passages_read: (r.passages || []).join('; '),
-    block_id: r.block_id || '', block: r.block_id ? names.get(r.block_id)?.name || '' : '', screenshot: r.shot ? shotFile(r.shot) : '',
+    block_id: r.block_id || '', block: r.block_id ? names.get(r.block_id)?.name || '' : '',
   }));
 }

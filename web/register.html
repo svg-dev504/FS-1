@@ -90,8 +90,8 @@ function build(Q) {
     el('section', { class: 'q stack', id: 'q-consent' },
       el('div', { class: 'title' }, 'What the study records ', el('span', { class: 'req' }, '*')),
       el('p', { class: 'small', style: 'margin:0' }, 'While you read in the study reader, it records how you move through the paper (which passage is in focus and for how long, '
-        + 'jumps, figure views, zooms, searches, breaks), and now and then a picture or a short recording (about a minute) of the study page as you see it, '
-        + 'including where your pointer is. Only the study page is captured, never the rest of your screen, other tabs or programs, and no sound or camera. Only the researchers can see this.'),
+        + 'jumps, figure views, zooms, searches, breaks), and the marks you make on the paper afterwards. '
+        + 'Nothing else: no pictures or recordings of your screen, no sound or camera. Only the researchers can see this.'),
       el('label', { class: 'opt' }, el('input', { type: 'checkbox', name: 'consent', value: 'yes' }), el('span', {}, 'I understand and agree'))),
     first ? null : el('section', { class: 'q stack', id: 'q-code' },
       el('div', { class: 'title' }, 'Invite code and password'),

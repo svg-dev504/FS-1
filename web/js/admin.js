@@ -1,6 +1,6 @@
-// Researcher dashboard: Live, Participants (each with Papers, Sittings,
+// Researcher dashboard: Participants (each with Live, Papers, Sittings,
 // Analysis), Paper list and Data. Each view has its own address, so Back works:
-//   #live   #people   #p/P03   #p/P03/sittings/<paper>/<session>   #p/P03/analysis/<paper>   #paperlist   #data
+//   #people   #p/P03   #p/P03/live   #p/P03/sittings/<paper>/<session>   #p/P03/analysis/<paper>   #paperlist   #data
 import { el, toast } from './ui.js';
 import { fmtDur, hbars, pageChart, sparkline } from './charts.js';
 import { newPassword, requireRole, signOut } from './sb.js';
@@ -8,6 +8,7 @@ import { Live } from './live.js';
 import { GROUPS, MEASURES, fmtMeasure, glance } from './measures.js';
 import { blockNames, clock, describe as describeEvent } from './timeline.js';
 import * as D from './data.js';
+import { loadPaper } from './paper.js';
 
 await requireRole('admin');
 
@@ -33,20 +34,13 @@ const params = { settle_ms: 1500, pause_s: 120, phase: 'reading' };
 let participants = [], papers = [], labels = [];
 let hub = null;
 const live = new Map();
-const feed = [];
+const feeds = new Map();     // participant -> live activity since this page opened, newest first
+const history = new Map();   // participant -> their recorded activity, as log lines
 
 // ------------------------------------------------------------------ header
 $('out').onclick = signOut;
 let soundOn = true;
 try { soundOn = localStorage.getItem('sound') !== 'off'; } catch (_) {}
-const setSound = () => { $('sound').textContent = soundOn ? '🔔' : '🔕'; $('sound').title = soundOn ? 'Alerts on (click to mute)' : 'Alerts muted (click to turn on)'; };
-setSound();
-$('sound').onclick = () => {
-  soundOn = !soundOn;
-  try { localStorage.setItem('sound', soundOn ? 'on' : 'off'); } catch (_) {}
-  if (soundOn && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-  setSound();
-};
 
 async function loadBase() { ({ participants, papers, labels } = await D.loadBase()); }
 const byCode = (code) => participants.find((p) => p.code === code);
@@ -66,14 +60,14 @@ let route = {}, renderId = 0;
 async function go({ quiet = false } = {}) {
   const parts = location.hash.slice(1).split('/').map(decodeURIComponent);
   const isP = parts[0] === 'p' && parts[1];
-  const tab = isP ? 'people' : ['live', 'people', 'paperlist', 'data'].includes(parts[0]) ? parts[0] : 'live';
-  route = isP ? { tab, code: parts[1], sub: parts[2] || 'papers', paper: parts[3] || null, session: parts[4] || null } : { tab };
+  const tab = isP ? 'people' : ['people', 'paperlist', 'data'].includes(parts[0]) ? parts[0] : 'people';
+  route = isP ? { tab, code: parts[1], sub: parts[2] || null, paper: parts[3] || null, session: parts[4] || null } : { tab };
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   const id = ++renderId;
   const alive = () => id === renderId;
   const y = scrollY;
   if (!quiet) view.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
-  try { await (isP ? renderParticipant : { live: renderLive, people: renderPeople, paperlist: renderPaperList, data: renderData }[tab])(alive); }
+  try { await (isP ? renderParticipant : { people: renderPeople, paperlist: renderPaperList, data: renderData }[tab])(alive); }
   catch (x) { if (alive()) view.replaceChildren(el('p', { class: 'error' }, x.message)); console.error(x); }
   if (quiet) scrollTo(0, y);
 }
@@ -90,26 +84,28 @@ function refreshSoon(pid) {
 
 // ------------------------------------------------------------------ realtime and alerts
 async function connect() {
+  const viewing = (pid) => route.tab === 'people' && route.sub === 'live' && codeOf(pid) === route.code;
+  const remember = (pid, item) => { const f = feeds.get(pid) || []; f.unshift(item); if (f.length > 300) f.length = 300; feeds.set(pid, f); };
   hub = new Live({
-    onState: (st) => { live.set(st.participant, st); if (route.tab === 'live') updateCard(st); },
+    onState: (st) => { live.set(st.participant, st); updateDot(st); if (viewing(st.participant)) renderNow(st); },
     onEvents: (st, events) => {
       const shown = events.filter((e) => feedText(e));
-      shown.forEach((e) => feed.unshift({ ...e, code: st.code, entry: 'event' }));
-      if (feed.length > 300) feed.length = 300;
-      if (route.tab === 'live' && shown.length) renderFeed();
+      shown.forEach((e) => remember(st.participant, { ...e, entry: 'event' }));
+      if (viewing(st.participant) && shown.length) renderLog(st.participant);
       refreshSoon(st.participant);
     },
-    onAlarm: (a) => { feed.unshift({ ...a, entry: 'alarm' }); if (route.tab === 'live') renderFeed(); ring(a); },
+    // Sounds and notifications only for the participant whose Live page is open.
+    onAlarm: (a) => { remember(a.participant, { ...a, entry: 'alarm' }); if (viewing(a.participant)) { renderLog(a.participant); ring(a); } },
   });
-  hub.onShot = (st) => { live.set(st.participant, st); if (route.tab === 'live') updateCard(st); };
   hub.onConnection = (status) => {
     const ok = status === 'SUBSCRIBED';
-    $('conn').textContent = ok ? '● live' : 'reconnecting…';
-    $('conn').style.color = ok ? 'var(--good)' : 'var(--critical)';
+    connText = ok ? '● live' : 'reconnecting…';
+    connColor = ok ? 'var(--good)' : 'var(--critical)';
+    showConn();
   };
   await hub.start(participants);
-  for (const [k, v] of hub.state) live.set(k, v);
-  if (route.tab === 'live') go({ quiet: true });
+  for (const [k, v] of hub.state) { live.set(k, v); updateDot(v); }
+  if (route.tab === 'people' && route.sub === 'live') go({ quiet: true });
 }
 
 let audioCtx;
@@ -128,72 +124,96 @@ function ring(a) {
   }
 }
 
-// ------------------------------------------------------------------ screenshot viewer
-async function setShot(img, path) {
-  if (!path) return;
-  try { const u = (await D.shotUrls([path]))[path]; if (u) img.src = u; } catch (_) {}
-}
-let lb = null;
-function openLightbox(shots, i) { lb = { shots, i }; $('lightbox').hidden = false; showLb(); }
-async function showLb() {
-  const s = lb.shots[lb.i];
-  $('lb-cap').textContent = `${lb.i + 1} of ${lb.shots.length} · ${s.caption || ''}`;
-  $('lb-prev').disabled = lb.i === 0; $('lb-next').disabled = lb.i === lb.shots.length - 1;
-  $('lb-img').removeAttribute('src');
-  await setShot($('lb-img'), s.path);
-}
-const closeLb = () => { $('lightbox').hidden = true; lb = null; };
-$('lb-close').onclick = closeLb;
-$('lb-prev').onclick = () => { if (lb && lb.i > 0) { lb.i -= 1; showLb(); } };
-$('lb-next').onclick = () => { if (lb && lb.i < lb.shots.length - 1) { lb.i += 1; showLb(); } };
-$('lightbox').addEventListener('click', (e) => { if (e.target.id === 'lightbox') closeLb(); });
-addEventListener('keydown', (e) => {
-  if (!lb) return;
-  if (e.key === 'Escape') closeLb();
-  if (e.key === 'ArrowLeft') $('lb-prev').click();
-  if (e.key === 'ArrowRight') $('lb-next').click();
-});
-
-// ------------------------------------------------------------------ Live
-async function renderLive(alive) {
-  const ids = [...new Set([...participants.map((p) => p.user_id), ...live.keys()])].sort((a, b) => (codeOf(a) > codeOf(b) ? 1 : -1));
-  const cards = el('div', { class: 'grid-cards' });
-  const node = el('div', { class: 'stack' }, h2('Live'),
-    el('div', { class: 'live-layout' }, cards, el('div', { class: 'card' }, h3('Activity'), el('div', { class: 'feed', id: 'feed' }))));
-  if (!mount(alive, node)) return;
-  if (!ids.length) cards.append(el('p', { class: 'muted' }, 'No participants yet.'));
-  ids.forEach((id) => {
-    cards.append(el('div', { class: 'pcard', id: `card-${id}` }));
-    updateCard(live.get(id) || { participant: id, code: codeOf(id), status: 'offline', trace: [], alarm: participants.find((p) => p.user_id === id)?.alarm });
-  });
-  renderFeed();
+// ------------------------------------------------------------------ Live (on each participant's page)
+// Clicking a participant who is online opens their Live page: what they are
+// doing right now and the log of what they did, newest first (their recorded
+// activity, then live while the page is open). Nothing live is on the main
+// dashboard; the participant list only shows who is online.
+async function pLive(p, body, show, alive) {
+  const st = live.get(p.user_id) || { participant: p.user_id, code: p.code, status: 'offline', trace: [], alarm: p.alarm };
+  body.append(
+    card(el('div', { class: 'row' }, h3('Right now'), el('span', { class: 'spacer' }), el('span', { id: 'conn', class: 'small muted' }), soundButton()),
+      el('div', { id: 'now', class: 'stack' })),
+    card(h3('What they did'), note('Newest first. What was recorded before you opened this page, and new activity as it happens.'),
+      el('div', { class: 'feed', id: 'log' }, note('Loading…'))));
+  show();
+  showConn();
+  renderNow(st);
+  const r = await D.activity(p.user_id, { limit: 120 }).catch(() => ({ rows: [] }));
+  const items = await storedItems(r.rows);
+  if (!alive()) return;
+  history.set(p.user_id, items);
+  renderLog(p.user_id);
 }
 
-function updateCard(st) {
-  const box = $(`card-${st.participant}`);
+// The recorded activity as log lines, in the same words as the live ones.
+async function storedItems(rows) {
+  const names = new Map();
+  for (const id of new Set(rows.map((x) => x.paper_id).filter(Boolean))) {
+    try { names.set(id, blockNames(await loadPaper(id))); } catch (_) { names.set(id, new Map()); }
+  }
+  return rows.map((x) => {
+    const t = Date.parse(x.at);
+    if (x.source === 'mark') return { t, text: `made a mark${x.data?.label ? `: ${x.data.label}` : x.data?.kind === 'note' ? ': sticky note' : ''}` };
+    const e = { type: x.source === 'visit' ? `visit_${x.type}` : x.type, data: x.data || {}, block_id: x.block_id,
+      block_name: names.get(x.paper_id)?.get(x.block_id)?.name || x.block_id };
+    const text = feedText(e);
+    return text ? { t, text } : null;
+  }).filter(Boolean);
+}
+
+function renderNow(st) {
+  const box = $('now');
   if (!box) return;
   const p = participants.find((x) => x.user_id === st.participant);
-  const bell = el('button', { class: `btn small bell${st.alarm ? '' : ' off'}`, title: st.alarm ? 'Alerts on for this person' : 'Alerts off for this person', onclick: async () => {
-    await D.updateParticipant(st.participant, { alarm: !st.alarm }); st.alarm = !st.alarm; updateCard(st);
+  const a = p?.assignments.find((x) => x.paper_id === st.paper_id);
+  const bell = el('button', { class: `btn small bell${st.alarm ? '' : ' off'}`, title: st.alarm ? 'Sound and notifications for this person are on' : 'Sound and notifications for this person are off', onclick: async () => {
+    await D.updateParticipant(st.participant, { alarm: !st.alarm }); st.alarm = !st.alarm; renderNow(st);
   } }, st.alarm ? '🔔' : '🔕');
-  let thumb = null;
-  if (st.shot) {
-    thumb = el('img', { class: 'thumb', alt: `Latest screenshot of ${st.code}`, title: 'Latest screenshot (click to enlarge)' });
-    thumb.onclick = () => openLightbox([{ path: st.shot.path, caption: `${st.code} · ${new Date(st.shot.t_client).toLocaleTimeString()}` }], 0);
-    setShot(thumb, st.shot.path);
-  }
   const spark = el('div', { title: 'Where they were in the paper over time' });
   box.replaceChildren(...[      // the DOM writes a missing part as the word "null": leave those out
-    el('div', { class: 'row' }, el('a', { class: 'code', href: `#p/${st.code}` }, st.code), el('span', { class: 'muted small' }, p?.name || ''), el('span', { class: 'spacer' }), bell),
-    el('div', {}, statusChip(st.status)),
-    st.paper_id ? el('div', { class: 'paper' }, paperTitle(st.paper_id)) : null,
-    st.block ? el('div', { class: 'small muted' }, 'At ', el('b', {}, st.name || st.block)) : null,
-    thumb, st.trace?.length ? spark : null,
-    el('div', { class: 'row small muted' }, el('span', { 'data-ago': st.last_event_at || '' }, `Last activity ${ago(st.last_event_at)}`))].filter(Boolean));
-  if (st.trace?.length) sparkline(spark, st.trace, { width: 270, height: 32 });
+    el('div', { class: 'row' }, statusChip(st.status), el('span', { class: 'small muted', 'data-ago': st.last_event_at || '' }, `Last activity ${ago(st.last_event_at)}`), el('span', { class: 'spacer' }), bell),
+    st.paper_id ? el('div', { class: 'paper' }, paperTitle(st.paper_id), a ? el('span', { class: 'small muted' }, ` · ${stepName(a.status)}`) : null) : note('Not in a paper.'),
+    st.block ? el('div', { class: 'small' }, 'At ', el('b', {}, st.name || st.block), st.page ? el('span', { class: 'muted' }, ` · page ${st.page}${st.n_pages ? ` of ${st.n_pages}` : ''}`) : null) : null,
+    st.trace?.length ? spark : null].filter(Boolean));
+  if (st.trace?.length) sparkline(spark, st.trace, { width: 420, height: 36 });
+}
+
+function renderLog(pid) {
+  const box = $('log');
+  if (!box) return;
+  const items = [...(feeds.get(pid) || []).map((x) => (x.entry === 'alarm' ? { t: x.at * 1000, text: x.text, alarm: true } : { t: x.t_client, text: feedText(x) })),
+    ...(history.get(pid) || [])].filter((x) => x.text);
+  if (!items.length) { box.replaceChildren(note('Nothing recorded yet.')); return; }
+  const today = new Date().toDateString();
+  box.replaceChildren(...items.slice(0, 300).map((x) => {
+    const d = new Date(x.t);
+    const t = d.toDateString() === today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return el('div', { class: 'item' }, el('span', { class: 't' }, t), x.alarm ? el('b', {}, x.text) : el('span', {}, x.text));
+  }));
+}
+
+// The participant list shows who is online now (nothing for those offline).
+function updateDot(st) {
+  const box = $(`now-${st.participant}`);
+  if (box) box.replaceChildren(...(st.status && st.status !== 'offline' ? [statusChip(st.status)] : []));
+}
+
+let connText = 'connecting…', connColor = '';
+function showConn() { const c = $('conn'); if (c) { c.textContent = connText; c.style.color = connColor; } }
+function soundButton() {
+  const b = el('button', { class: 'btn small', type: 'button' });
+  const set = () => { b.textContent = soundOn ? '🔔 Sound on' : '🔕 Sound off'; b.title = soundOn ? 'Sounds and notifications while this page is open (click to mute)' : 'Muted (click to turn on)'; };
+  b.onclick = () => {
+    soundOn = !soundOn;
+    try { localStorage.setItem('sound', soundOn ? 'on' : 'off'); } catch (_) {}
+    if (soundOn && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    set();
+  };
+  set();
+  return b;
 }
 setInterval(() => document.querySelectorAll('[data-ago]').forEach((n) => { n.textContent = `Last activity ${ago(+n.dataset.ago || null)}`; }), 5000);
-
 function feedText(e) {
   if (e.type?.startsWith('visit_')) return { visit_sign_in: 'signed in', visit_open_home: 'opened their paper list', visit_sign_out: 'signed out' }[e.type];
   if (e.type === 'page') {
@@ -212,15 +232,6 @@ function feedText(e) {
   const t = describeEvent(e, () => e.block_name, (id) => labels.find((l) => l.id === id)?.name);
   return t ? t.charAt(0).toLowerCase() + t.slice(1) : null;
 }
-function renderFeed() {
-  const f = $('feed'); if (!f) return;
-  if (!feed.length) { f.replaceChildren(el('p', { class: 'muted small' }, 'Nothing yet.')); return; }
-  f.replaceChildren(...feed.slice(0, 120).map((x) => {
-    const t = new Date(x.entry === 'alarm' ? x.at * 1000 : x.t_client).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return el('div', { class: 'item' }, el('span', { class: 't' }, t), x.entry === 'alarm' ? el('b', {}, x.text) : el('span', {}, el('b', {}, x.code), ' ', feedText(x)));
-  }));
-}
-
 // ------------------------------------------------------------------ Participants
 async function renderPeople(alive) {
   await loadBase();
@@ -229,10 +240,11 @@ async function renderPeople(alive) {
     el('div', { class: 'row' }, h2('Participants'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', onclick: () => addParticipant(box) }, '+ Add participant')),
     box,
     participants.length ? el('div', { class: 'card scroll-x' }, el('table', { class: 'data' },
-      el('thead', {}, el('tr', {}, ['ID', 'Password', 'Name', 'Papers', 'Last seen'].map((h) => el('th', {}, h)))),
+      el('thead', {}, el('tr', {}, ['ID', 'Password', 'Name', 'Papers', 'Now', 'Last seen'].map((h) => el('th', {}, h)))),
       el('tbody', {}, participants.map((p) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${p.code}`; } },
         el('td', {}, el('b', {}, p.code)), el('td', {}, passwordOf(p)), el('td', {}, p.name || el('span', { class: 'muted' }, 'not signed in yet')),
         el('td', {}, stepsSummary(p.assignments) || el('span', { class: 'muted' }, 'none yet')),
+        el('td', { id: `now-${p.user_id}` }, ...(live.get(p.user_id)?.status && live.get(p.user_id).status !== 'offline' ? [statusChip(live.get(p.user_id).status)] : [])),
         el('td', { class: 'small' }, p.last_visit ? when(p.last_visit.at) : '—'))))))
       : card(note('No participants yet. Press “+ Add participant”.')));
   mount(alive, node);
@@ -280,11 +292,12 @@ async function removeParticipant(p) {
 }
 
 // ------------------------------------------------------------------ one participant
-const SUBS = [['papers', 'Papers'], ['sittings', 'Sittings'], ['analysis', 'Analysis']];
+const SUBS = [['live', 'Live'], ['papers', 'Papers'], ['sittings', 'Sittings'], ['analysis', 'Analysis']];
 async function renderParticipant(alive) {
   await loadBase();
   const p = byCode(route.code);
   if (!p) { mount(alive, el('p', {}, `No participant ${route.code}. `, el('a', { href: '#people' }, 'Back'))); return; }
+  if (!route.sub) route.sub = (live.get(p.user_id)?.status || 'offline') !== 'offline' ? 'live' : 'papers';   // online: what they are doing now
   const st = live.get(p.user_id);
   const body = el('div', { class: 'stack' });
   const node = el('div', { class: 'stack' },
@@ -295,7 +308,7 @@ async function renderParticipant(alive) {
       el('button', { class: 'btn danger', onclick: () => removeParticipant(p) }, 'Delete participant')),
     el('nav', { class: 'subnav' }, SUBS.map(([k, t]) => el('a', { href: `#p/${p.code}/${k}`, class: route.sub === k ? 'on' : '' }, t))),
     body);
-  await ({ papers: pPapers, sittings: pSessions, analysis: pAnalysis }[route.sub] || pPapers)(p, body, () => mount(alive, node), alive);
+  await ({ live: pLive, papers: pPapers, sittings: pSessions, analysis: pAnalysis }[route.sub] || pPapers)(p, body, () => mount(alive, node), alive);
 }
 
 function paperChips(p, sub) {
@@ -305,6 +318,9 @@ function paperChips(p, sub) {
 }
 
 // Papers: what they read, and assigning papers from the paper list.
+// Their marks on the paper itself, read only.
+const annotatedUrl = (p, paperId) => `read.html?paper=${encodeURIComponent(paperId)}&of=${encodeURIComponent(p.code)}`;
+
 // The step one paper is at, changeable by hand.
 function stepSelect(p, a) {
   const sel = el('select', { style: 'width:auto' }, STEPS.map(([v, t]) => el('option', { value: v, selected: a.status === v }, t)));
@@ -323,6 +339,7 @@ async function pPapers(p, body, show) {
     el('td', {}, stepSelect(p, a)),
     el('td', {}, el('div', { class: 'row' },
       el('a', { class: 'btn small', href: `read.html?paper=${encodeURIComponent(a.paper_id)}${a.status === 'marking' ? '&mode=marking' : ''}`, target: '_blank', title: 'Open the paper as they see it now (nothing is recorded)' }, 'Preview'),
+      ['marking', 'finished'].includes(a.status) ? el('a', { class: 'btn small', href: annotatedUrl(p, a.paper_id), target: '_blank', title: 'The paper with the marks and notes they left (read only)' }, 'Annotated copy') : null,
       el('button', { class: 'btn small danger', title: 'Take this paper off their list (anything already recorded is kept)', onclick: async () => { if (confirm(`Take “${a.title}” off ${p.code}'s list?`)) { await D.deleteAssignment(a.id); go({ quiet: true }); } } }, 'Remove')))));
   body.append(
     card(h3('Papers'),
@@ -335,7 +352,7 @@ async function pPapers(p, body, show) {
   show();
 }
 
-// Sittings: each time they opened a paper, step by step, with recordings and screenshots.
+// Sittings: each time they opened a paper, step by step.
 async function pSessions(p, body, show, alive) {
   if (!p.assignments.length) { body.append(card(note('No papers yet. Assign one under Papers.'))); show(); return; }
   const chips = paperChips(p, 'sittings');
@@ -346,50 +363,14 @@ async function pSessions(p, body, show, alive) {
   const s = r.sessions.find((x) => x.id === route.session) || r.sessions[r.sessions.length - 1];
   const list = el('div', { class: 'sess-list' }, r.sessions.map((x) => el('a', { class: `sess${x === s ? ' on' : ''}`, href: `#p/${p.code}/sittings/${encodeURIComponent(route.paper)}/${x.id}` },
     el('b', {}, `Sitting ${x.n}`), el('span', { class: 'muted' }, `${when(x.start)} · ${clock(x.end - x.start)}`))));
-  const player = el('div');
-  const playRec = async (rec) => {
-    player.replaceChildren(note('Loading…'));
-    try {
-      const [events, Player] = await Promise.all([D.loadRecording(rec.path), loadPlayer()]);
-      const meta = events.find((e) => e.type === 4)?.data || { width: 1280, height: 800 };
-      const w = Math.min(player.clientWidth || 900, 1000);
-      const box = el('div'); player.replaceChildren(box);
-      new Player({ target: box, props: { events, width: w, height: Math.round(w * meta.height / meta.width), autoPlay: true, skipInactive: false } });
-      player.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } catch (x) { player.replaceChildren(el('p', { class: 'error' }, x.message)); }
-  };
-  const shots = s.timeline.filter((x) => x.kind === 'shot');
-  const gallery = shots.map((x) => ({ path: x.shot.path, caption: `${clock(x.dt)} into sitting ${s.n}` }));
-  const tl = el('ol', { class: 'tl' }, s.timeline.map((x) => {
-    const li = el('li', { class: x.kind }, el('span', { class: 'when' }, clock(x.dt)), el('span', { class: 'k', 'aria-hidden': 'true' }),
-      el('div', {}, x.text, x.figures?.length ? el('span', { class: 'figs' }, `· ${x.figures.join(', ')}`) : null,
-        x.held_ms != null && x.held_ms >= 1000 ? el('span', { class: 'held' }, fmtDur(x.held_ms)) : null));
-    if (x.kind === 'rec') li.lastChild.append(' ', el('button', { class: 'btn small', onclick: () => playRec(x.rec) }, '▶ Play'));
-    if (x.kind === 'shot') {
-      const img = el('img', { alt: 'Screenshot', loading: 'lazy', onclick: () => openLightbox(gallery, shots.indexOf(x)) });
-      setShot(img, x.shot.path);
-      li.lastChild.append(img);
-    }
-    return li;
-  }));
+  const tl = el('ol', { class: 'tl' }, s.timeline.map((x) => el('li', { class: x.kind }, el('span', { class: 'when' }, clock(x.dt)), el('span', { class: 'k', 'aria-hidden': 'true' }),
+    el('div', {}, x.text, x.figures?.length ? el('span', { class: 'figs' }, `· ${x.figures.join(', ')}`) : null,
+      x.held_ms != null && x.held_ms >= 1000 ? el('span', { class: 'held' }, fmtDur(x.held_ms)) : null))));
   body.append(el('div', { class: 'sess-layout' }, list,
     el('div', { class: 'stack' },
-      card(h3('Recordings'),
-        s.recordings.length ? el('div', { class: 'row' }, s.recordings.map((rec) => el('button', { class: 'btn', onclick: () => playRec(rec) }, `▶ ${clock(rec.t_start - s.start)} (${fmtDur(rec.t_end - rec.t_start)})`)))
-          : note('None in this sitting. Up to three one-minute recordings are made per sitting, the first about 30 s after the paper opens.'),
-        player),
-      card(h3('What they did'), note('Time from opening the paper. Grey: how long the page was shown. Orange: figures and tables on that page.'), tl))));
+      card(h3('What they did'), note('Time from opening the paper. Grey: how long the page was shown. Orange: figures on that page.'), tl))));
   show();
 }
-let playerLib = null;
-async function loadPlayer() {
-  if (!playerLib) {
-    document.head.append(el('link', { rel: 'stylesheet', href: 'https://cdn.jsdelivr.net/npm/rrweb-player@2.3.1/dist/style.css' }));
-    playerLib = (await import('https://cdn.jsdelivr.net/npm/rrweb-player@2.3.1/+esm')).default;
-  }
-  return playerLib;
-}
-
 // Analysis: the three study questions for one paper.
 async function pAnalysis(p, body, show, alive) {
   if (!p.assignments.length) { body.append(card(note('No papers yet. Assign one under Papers.'))); show(); return; }
@@ -457,7 +438,8 @@ async function pAnalysis(p, body, show, alive) {
       r.sittings.map((x) => el('tr', {}, el('td', {}, x.n), el('td', { class: 'num' }, when(x.start)), el('td', { class: 'num' }, fmtDur(x.active_ms)),
         el('td', { class: 'num' }, x.first_page != null ? `${x.first_page} → ${x.last_page}` : '–'), el('td', { class: 'num' }, x.turns),
         el('td', { class: 'num' }, x.break_before_ms != null ? fmtDur(x.break_before_ms) : '–'), el('td', { class: 'num' }, ENDED[x.end_reason] || x.end_reason || 'still open'))))),
-    card(h3(`Marked as difficult (${anns.length})`),
+    card(el('div', { class: 'row' }, h3(`Marked as difficult (${anns.length})`), el('span', { class: 'spacer' }),
+      anns.length ? el('a', { class: 'btn small', href: annotatedUrl(p, route.paper), target: '_blank' }, 'Open the annotated copy') : null),
       anns.length ? el('div', { class: 'stack' }, anns.map((a) => el('div', { class: 'ann-card', style: { '--c': a.label_color || '#777' } },
         el('div', {}, el('b', {}, a.kind === 'note' ? 'Sticky note' : a.label_name || 'In their own words'), a.custom_label ? ` “${a.custom_label}”` : '',
           el('span', { class: 'small muted' }, ` · ${nm(a.block_id)}${a.block_index != null && pageOfIndex(a.block_index) ? ` · page ${pageOfIndex(a.block_index)}` : ''}`)),
@@ -631,18 +613,16 @@ function openPicker(p) {
 async function renderData(alive) {
   await loadBase();
   const rows = await D.compare(params);
-  const media = el('input', { type: 'checkbox' });
   const status = el('span', { class: 'small muted' });
   const all = el('button', { class: 'btn primary', onclick: async () => {
     all.disabled = true;
-    try { await D.exportFile('bundle', params, { screenshots: media.checked, onProgress: (m) => { status.textContent = m; } }); status.textContent = 'Done.'; }
+    try { await D.exportFile('bundle', params, { onProgress: (m) => { status.textContent = m; } }); status.textContent = 'Done.'; }
     catch (x) { toast(x.message, 8000); status.textContent = ''; }
     all.disabled = false;
   } }, 'Download everything (.zip)');
   const node = el('div', { class: 'stack' }, h2('Data'),
     card(h3('Download'),
       note('One folder per participant: their answers, a summary, and for each paper and session a step-by-step timeline (CSV). The raw tables are included for your own analysis.'),
-      el('label', { class: 'small' }, media, ' Include screenshots and recordings (much bigger)'),
       el('div', { class: 'row' }, all, status)),
     card(el('div', { class: 'row' }, h3('Everyone, side by side'), el('span', { class: 'spacer' }),
       el('button', { class: 'btn small', onclick: () => D.exportFile('measures', params).catch((x) => toast(x.message)) }, 'Download as CSV')),

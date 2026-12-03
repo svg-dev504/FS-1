@@ -58,8 +58,8 @@ update public.study_settings set value = 'YOUR-LONG-RANDOM-TOPIC' where key = 'n
    turn pages back and forth, open a figure, **Close paper → Close for now**,
    open it again (it continues on the same page as a new sitting), go on to the
    last page, **Close paper → I have finished reading**, mark something in step 2
-   (marking), and check Live, Sittings,
-   Analysis and a **Data → Download everything**. Delete the test participant
+   (marking), and check the participant's Live, Sittings,
+   Analysis, the annotated copy and a **Data → Download everything**. Delete the test participant
    afterwards.
 
 ## Things to know
@@ -69,7 +69,7 @@ update public.study_settings set value = 'YOUR-LONG-RANDOM-TOPIC' where key = 'n
   during the study.
 * **Back up**: Data → Download everything after every session. Free projects have no
   point-in-time restore.
-* The dashboard's live view, sounds and desktop alerts work while the dashboard
+* A participant's Live page, sounds and desktop alerts work while the dashboard
   tab is open; phone alerts (optional) work always.
 * If registration fails with an e-mail error, Supabase rejected the made-up
   domain: change `participantEmailDomain` in `web/config.js` (e.g.

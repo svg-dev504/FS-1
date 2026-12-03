@@ -35,20 +35,18 @@ export async function loadBase() {
     q(sb.from('invites').select('participant_code, password')).catch(() => []),
   ]);
   const counts = await Promise.all(participants.map(async (p) => {
-    const [ev, an, vi, sh, rec] = await Promise.all([
+    const [ev, an, vi] = await Promise.all([
       sb.from('events').select('id', { count: 'exact', head: true }).eq('participant_id', p.user_id),
       sb.from('annotations').select('id', { count: 'exact', head: true }).eq('participant_id', p.user_id).is('deleted_at', null),
       sb.from('visits').select('kind, at').eq('participant_id', p.user_id).order('id', { ascending: false }).limit(1),
-      sb.from('screenshots').select('id', { count: 'exact', head: true }).eq('participant_id', p.user_id),
-      sb.from('recordings').select('id', { count: 'exact', head: true }).eq('participant_id', p.user_id),
     ]);
-    return [ev.count || 0, an.count || 0, vi.data?.[0] || null, sh.count || 0, rec.count || 0];
+    return [ev.count || 0, an.count || 0, vi.data?.[0] || null];
   }));
   participants.forEach((p, i) => {
     p.assignments = assignments.filter((a) => a.participant_id === p.user_id).map((a) => ({ ...a, title: a.papers?.title }));
     p.notes = notes.find((n) => n.participant_id === p.user_id)?.notes || '';
     p.password = invites.find((x) => x.participant_code === p.code)?.password || null;
-    [p.n_events, p.n_annotations, p.last_visit, p.n_shots, p.n_recordings] = counts[i];
+    [p.n_events, p.n_annotations, p.last_visit] = counts[i];
   });
   await Promise.all(papers.map(async (p) => {
     try {
@@ -100,8 +98,9 @@ export async function updateParticipant(pid, fields) {
   if (Object.keys(rest).length) await q(sb.from('participants').update(rest).eq('user_id', pid));
   if (notes !== undefined) await q(sb.from('participant_notes').upsert({ participant_id: pid, notes }));
 }
-// Their screenshots are files in storage, which the database cannot remove
-// itself: delete those first, then the account and every row recorded for it.
+// Screenshots and recordings from before 4 Dec 2026 (none are made now) are
+// files in storage, which the database cannot remove itself: delete those
+// first, then the account and every row recorded for it.
 export async function deleteParticipant(pid) {
   for (const [bucket, table] of [['screens', 'screenshots'], ['recordings', 'recordings']]) {
     const paths = new Set((await q(sb.from(table).select('path').eq('participant_id', pid)).catch(() => [])).map((r) => r.path));
@@ -160,57 +159,14 @@ export async function activity(pid, { before = null, limit = 200, quiet = true }
   return { rows: cut, more: rows.length >= limit || events.length === limit, oldest: cut.length ? cut[cut.length - 1].at : null };
 }
 
-// ------------------------------------------------------------------ sessions and screenshots
-export async function shotsFor(pid, paperId) {
-  let query = sb.from('screenshots').select('*').eq('participant_id', pid).order('t_client');
-  if (paperId) query = query.eq('paper_id', paperId);
-  return q(query).catch(() => []);   // before the screenshots table exists
-}
-
-// Short-lived links to private screenshots, kept for most of their hour.
-const urlCache = new Map();
-export async function shotUrls(paths) {
-  const now = Date.now();
-  const need = [...new Set(paths)].filter((p) => !(urlCache.get(p)?.until > now));
-  for (let i = 0; i < need.length; i += 100) {
-    const { data, error } = await sb.storage.from('screens').createSignedUrls(need.slice(i, i + 100), 3600);
-    if (error) throw new Error(error.message);
-    (data || []).forEach((d) => { if (d.signedUrl) urlCache.set(d.path, { url: d.signedUrl, until: now + 50 * 60000 }); });
-  }
-  return Object.fromEntries(paths.map((p) => [p, urlCache.get(p)?.url || null]));
-}
-
-export const recordingsFor = (pid, paperId) =>
-  q(sb.from('recordings').select('*').eq('participant_id', pid).eq('paper_id', paperId).order('t_start')).catch(() => []);
-
-// A recording's events, with the links to the paper's figures renewed (the
-// links the reader used expire after some hours).
-export async function loadRecording(path) {
-  const { data, error } = await sb.storage.from('recordings').download(path);
-  if (error) throw new Error(`Could not load the recording: ${error.message}`);
-  let text;
-  try { text = await new Response(data.stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
-  catch (_) { text = await data.text(); }
-  const re = /https?:\/\/[^"\\\s]+?\/storage\/v1\/object\/sign\/papers\/([^"?\\\s]+)\?token=[^"\\\s]+/g;
-  const paths = [...new Set([...text.matchAll(re)].map((m) => decodeURIComponent(m[1])))];
-  if (paths.length) {
-    const fresh = {};
-    for (let i = 0; i < paths.length; i += 100) {
-      const r = await sb.storage.from('papers').createSignedUrls(paths.slice(i, i + 100), 6 * 3600);
-      (r.data || []).forEach((d) => { if (d.signedUrl) fresh[d.path] = d.signedUrl; });
-    }
-    text = text.replace(re, (m, p) => fresh[decodeURIComponent(p)] || m);
-  }
-  return JSON.parse(text);
-}
-
-// Every sitting of one participant with one paper, each with its events,
-// screenshots and plain-language timeline.
+// ------------------------------------------------------------------ sittings
+// Every sitting of one participant with one paper, each with its events and
+// plain-language timeline.
 export async function sessionsFor(pid, paperId, { settleMs = 1500, labels = [] } = {}) {
-  const [paper, rows, events, shots, recs] = await Promise.all([
+  const [paper, rows, events] = await Promise.all([
     loadPaper(paperId),
     q(sb.from('reading_sessions').select('*').eq('participant_id', pid).eq('paper_id', paperId).order('started_at')),
-    eventsFor(pid, paperId), shotsFor(pid, paperId), recordingsFor(pid, paperId),
+    eventsFor(pid, paperId),
   ]);
   const names = blockNames(paper);
   const labelOf = (id) => labels.find((l) => l.id === id)?.name || null;
@@ -218,12 +174,10 @@ export async function sessionsFor(pid, paperId, { settleMs = 1500, labels = [] }
   const sessions = ids.map((id) => {
     const row = rows.find((r) => r.id === id) || {};
     const ev = events.filter((e) => e.session_id === id);
-    const sh = shots.filter((x) => x.session_id === id);
-    const rc = recs.filter((x) => x.session_id === id);
     const start = ev[0]?.t_client ?? Date.parse(row.started_at);
     const end = ev.length ? ev[ev.length - 1].t_client : Date.parse(row.ended_at || row.started_at);
-    return { id, ...row, events: ev, shots: sh, recordings: rc, start, end, timeline: sessionTimeline(ev, names, { settleMs, shots: sh, recordings: rc, labelOf }) };
-  }).filter((s) => s.events.length || s.shots.length).sort((a, b) => a.start - b.start);
+    return { id, ...row, events: ev, start, end, timeline: sessionTimeline(ev, names, { settleMs, labelOf }) };
+  }).filter((s) => s.events.length).sort((a, b) => a.start - b.start);
   sessions.forEach((s, i) => { s.n = i + 1; });
   return { paper, names, sessions };
 }
@@ -492,12 +446,12 @@ function measureRows(rows) {
 // tables/, csv/, analysis/ and papers/ keep their earlier layout, so
 // analysis/analyze.py reads the export unchanged. participants/ holds the same
 // data per person, ready to look through: profile, measures, marks, and for
-// each sitting a timeline (and, if asked for, its screenshots).
-async function bundle(params, { screenshots = false, onProgress = () => {}, only = null } = {}) {
+// each sitting a timeline.
+async function bundle(params, { onProgress = () => {}, only = null } = {}) {
   const zip = new JSZip();
   const tables = {};
-  for (const t of ['participants', 'assignments', 'reading_sessions', 'visits', 'labels', 'section_categories', 'papers', 'agent_notes', 'participant_notes', 'study_settings', 'invites', 'screenshots', 'recordings']) {
-    try { tables[t] = await all(() => sb.from(t).select('*')); } catch (x) { if (!['invites', 'screenshots', 'recordings'].includes(t)) throw x; tables[t] = []; }
+  for (const t of ['participants', 'assignments', 'reading_sessions', 'visits', 'labels', 'section_categories', 'papers', 'agent_notes', 'participant_notes', 'study_settings', 'invites']) {
+    try { tables[t] = await all(() => sb.from(t).select('*')); } catch (x) { if (t !== 'invites') throw x; tables[t] = []; }
   }
   // Passwords stay on the dashboard; they never go into a download.
   tables.invites = tables.invites.map(({ password, ...r }) => r);
@@ -533,7 +487,7 @@ async function bundle(params, { screenshots = false, onProgress = () => {}, only
   for (const p of tables.papers) {
     try { const paper = await loadPaper(p.id); delete paper.assets; paper.blocks.forEach((b) => delete b.index); zip.file(`papers/${p.id}/paper.json`, JSON.stringify(paper)); } catch (_) {}
   }
-  await perParticipant(zip, tables, events, params, screenshots, onProgress);
+  await perParticipant(zip, tables, events, params, onProgress);
   zip.file('README.txt', `FS-1 reading study export, ${new Date().toISOString()}.\n\n` +
     'START HERE: participants/<ID>/\n' +
     '  profile.json            questionnaire answers, phase, condition order, your notes\n' +
@@ -548,9 +502,7 @@ async function bundle(params, { screenshots = false, onProgress = () => {}, only
     '  <paper>/passage_order.csv   the passages in the order read\n' +
     '  <paper>/moves.csv       every move, like a game record: unit (§3.2 ¶4, Figure 2, Figure 2 caption), page, sitting, kind of move\n' +
     '  <paper>/figures.csv     each figure: page, visits, time on the figure and on its caption, switches between them, time enlarged, zooms\n' +
-    '  <paper>/sitting_N_<date>/timeline.csv   what they did, step by step, with times\n' +
-    '  <paper>/sitting_N_<date>/screenshots/   pictures of the reader (if included)\n' +
-    '  <paper>/sitting_N_<date>/recording_K.html   page recordings; open in a browser with internet (if included)\n\n' +
+    '  <paper>/sitting_N_<date>/timeline.csv   what they did, step by step, with times\n\n' +
     'measures.csv: one row per participant x paper, every measure, plain names.\n\n' +
     'For your own analysis:\n' +
     'tables/: every database table as JSON (events.jsonl: one event per line; t_client is the reader clock in ms).\n' +
@@ -560,7 +512,7 @@ async function bundle(params, { screenshots = false, onProgress = () => {}, only
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
 }
 
-async function perParticipant(zip, tables, events, params, withShots, onProgress) {
+async function perParticipant(zip, tables, events, params, onProgress) {
   const labels = tables.labels;
   const labelOf = (id) => labels.find((l) => l.id === id)?.name || null;
   const rowsForMeasures = [];
@@ -635,42 +587,15 @@ async function perParticipant(zip, tables, events, params, withShots, onProgress
       const sessionIds = [...new Set(all.map((e) => e.session_id))];
       const sitting = sessionIds.map((id) => ({ id, ev: all.filter((e) => e.session_id === id) })).sort((x, y) => x.ev[0].t_client - y.ev[0].t_client);
       for (const [k, s] of sitting.entries()) {
-        const shots = tables.screenshots.filter((x) => x.session_id === s.id).sort((x, y) => x.t_client - y.t_client);
         const sdir = `${pdir}/sitting_${k + 1}_${ymd(s.ev[0].t_client)}`;
-        const file = (x) => `screenshots/${String(x.seq ?? 0).padStart(5, '0')}-${x.trigger}.jpg`;
-        const rows = sessionTimeline(s.ev, names, { settleMs: params?.settle_ms ?? DEFAULTS.settle_ms, shots, labelOf });
-        zip.file(`${sdir}/timeline.csv`, csv(timelineCsvRows(rows, names, withShots ? file : (x) => x.path)));
-        if (withShots) {
-          for (const x of shots) {
-            const { data, error } = await sb.storage.from('screens').download(x.path);
-            if (!error && data) zip.file(`${sdir}/${file(x)}`, data);
-          }
-          for (const r of tables.recordings.filter((x) => x.session_id === s.id)) {
-            try { zip.file(`${sdir}/recording_${r.k}.html`, playerPage(await loadRecording(r.path), `${p.code} · ${a.paper} · sitting ${k + 1} · recording ${r.k}`)); } catch (_) {}
-          }
-        }
+        const rows = sessionTimeline(s.ev, names, { settleMs: params?.settle_ms ?? DEFAULTS.settle_ms, labelOf });
+        zip.file(`${sdir}/timeline.csv`, csv(timelineCsvRows(rows, names)));
       }
       rowsForMeasures.push({ code: p.code, paper_id: a.paper, condition: a.condition, status: a.status, ...S });
     }
     zip.file(`${dir}/summary.txt`, summary.join('\n') + '\n');
   }
   zip.file('measures.csv', csv(measureRows(rowsForMeasures)));
-}
-
-// A recording as a page that plays it (needs internet for the player and the
-// figure images; figure links stay valid for six hours after the export).
-function playerPage(events, title) {
-  const json = JSON.stringify(events).replace(/</g, '\\u003c');
-  return `<!doctype html><meta charset="utf-8"><title>${title.replace(/[<&]/g, '')}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/rrweb-player@2.3.1/dist/style.css">
-<body style="font-family:system-ui;margin:16px"><h3>${title.replace(/[<&]/g, '')}</h3><div id="p"></div>
-<script type="module">
-import Player from 'https://cdn.jsdelivr.net/npm/rrweb-player@2.3.1/+esm';
-const events = ${json};
-const meta = events.find((e) => e.type === 4)?.data || { width: 1280, height: 800 };
-const w = Math.min(innerWidth - 40, 1100);
-new Player({ target: document.getElementById('p'), props: { events, width: w, height: Math.round(w * meta.height / meta.width), autoPlay: false } });
-</script></body>`;
 }
 
 // One participant's folder, on its own (same layout as in the full export).

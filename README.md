@@ -6,7 +6,7 @@ like a printed paper, and on each page **one passage is in focus** while the
 rest is blurred. There is no section list and no clickable references, so
 every move — passage to passage, page to page, forward or back — is counted,
 and reading time is tied to each passage and its section. Researchers watch live on a
-dashboard, get alarms per participant, and export everything for analysis.
+participant's page, get alarms per participant, and export everything for analysis.
 
 **Hosting**: the pages are static files on **GitHub Pages** (`web/`); data,
 sign-in, files and live updates are on **Supabase** (`supabase/schema.sql`).
@@ -15,7 +15,7 @@ Set-up steps: **[SETUP.md](SETUP.md)**.
 ```
 researcher  ──► admin.html: + Add participant → login ID + password for that person
 participant ──► sign in ──► questionnaire (first time only) ──► home.html (papers in counterbalanced order) ──► read.html?paper=<id>
-researcher  ──► admin.html  Live · Participants · Data
+researcher  ──► admin.html  Participants (each: Live · Papers · Sittings · Analysis) · Paper list · Data
 your machine──► scripts/ (make paper bundles, pattern-agent notes, local dev server)
             ──► analysis/analyze.py (export → CSV tables)
 ```
@@ -42,14 +42,11 @@ phase are filled in by the database from the session, never by the browser.
 | Reading order | `page`, `focus` | the sequence of pages read, e.g. `1 2 3 2 5 …`, and of passages |
 | Annotations | `annotation_*` + the annotations table | counts per label and page |
 
-Besides events, the reader keeps **screenshots** of the study page (after
-notable actions and at random moments, at most one per 10 s) and up to three
-**page recordings** of about a minute per session (rrweb: the page's content,
-scrolling and pointer; first about 30 s in, then a few minutes apart). Both
-show only the study page, never the rest of the screen, and the browser asks
-nothing; the questionnaire tells participants about them. They are files in the
-private `screens` and `recordings` buckets, listed in the `screenshots` and
-`recordings` tables. Settings are in `web/config.js`.
+Besides events, the marks are kept, and the researcher sees them on an
+**annotated copy** of the paper. No screenshots or page recordings are made
+(until 4 Dec 2026 they were, in the marking step; taking them froze the page
+for seconds, so they were dropped). The `screenshots` and `recordings` tables
+and buckets stay in the schema, unused.
 
 Inactivity is **interaction continuity**, not attention. Closing the paper
 ends a sitting; opening it again starts the next one on the same page.
@@ -84,26 +81,31 @@ when wider), with their caption, and counted as passages of their section.
   a small toolbox at the top (highlight text and choose the kind of difficulty;
   draw a box on a figure or table — hard to understand, too dense, …; sticky
   notes beside a passage) and a short tutorial that can be skipped. Nothing is
-  logged while marking — only the marks are saved — and the screenshots and
-  page recordings are made only then. *I have finished marking* ends the paper.
+  logged while marking — only the marks are saved. *I have finished marking*
+  ends the paper. The researcher sees the marks on the **annotated copy**:
+  the paper as the participant left it, read only (`read.html?paper=…&of=P03`).
 * If saving fails the reader keeps everything and shows a warning; unsent events
   go out when the connection returns, or with a keepalive request on leaving.
 
 ## The dashboard
 Three tabs, each view with its own address (Back works). Light and night mode.
-* **Live**: a card per participant (reading / idle / in another tab / offline,
-  where they are, the latest screenshot, last activity) and a feed of what just
-  happened. Alerts by sound and desktop notification; a bell per participant.
 * **Participants**: *+ Add participant* makes the next login ID with a
-  password; the person answers the questionnaire at first sign-in. Click a
-  participant for three pages:
+  password (kept, and shown in the list and on their page, so you can look it
+  up again); the person answers the questionnaire at first sign-in. The list
+  shows who is reading now. Click a participant: at the top their password,
+  *Download their data* and *Delete participant*, then four pages:
+  * *Live* (opens first while they are online): what they are doing right
+    now, which paper and step, where they are, the pages so far, and a log of
+    each step as it happens. Alerts by sound and desktop notification; a bell
+    per participant. Each participant has their own, so several can read at
+    once.
   * *Papers*: their papers, and **Assign a paper** by arXiv ID (it is fetched
     from arxiv.org in the browser, converted, stored, and added to their list).
     Each paper shows its step (Not started / Reading / Marking / Done), which
-    you can change by hand; *Preview* opens it as they see it now. Details:
-    their answers, your notes, new password, download their data, delete.
+    you can change by hand; *Preview* opens it as they see it now;
+    *Annotated copy* (once they are marking) shows their marks on the paper.
   * *Sittings*: each time they opened a paper, told step by step (which
-    pages, which figures were on them), with the recordings and screenshots.
+    pages, which figures were on them).
   * *Analysis*: the three study questions — A how they moved through the pages,
     B how they used figures, C how continuous it was over sittings — each
     measure with a one-line meaning; the order the pages were read; every move,
@@ -111,10 +113,10 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     time went (per section, the passages with the most time, the passages read
     again); a table of sittings (when, same day or not, breaks); what they marked as
     difficult; moments worth asking about.
+* **Paper list**: every paper added so far, by arXiv ID, to assign from.
 * **Data**: download everything (one folder per participant, one per paper
   inside it: a summary, sittings, page order, time per page, figures, marks,
-  and a folder per sitting with its timeline, optionally screenshots and
-  recordings, plus the raw tables for `analysis/analyze.py`), and the
+  and a folder per sitting with its timeline, plus the raw tables for `analysis/analyze.py`), and the
   measures for everyone side by side.
 
 ## Security

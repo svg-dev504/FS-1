@@ -39,7 +39,7 @@ export class Live {
   base(p) {
     if (!this.state.has(p.user_id)) {
       this.state.set(p.user_id, { participant: p.user_id, code: p.code, phase: p.phase, alarm: p.alarm, status: 'offline',
-        paper_id: null, page: null, n_pages: null, block: null, block_index: null, block_type: null, section: null, label: null, name: null, last_event_at: null, trace: [], shot: null });
+        paper_id: null, page: null, n_pages: null, block: null, block_index: null, block_type: null, section: null, label: null, name: null, last_event_at: null, trace: [] });
     }
     const st = this.state.get(p.user_id);
     Object.assign(st, { code: p.code, phase: p.phase, alarm: p.alarm });
@@ -48,12 +48,8 @@ export class Live {
 
   // Rebuild every participant's last known position from the database.
   async start(participants) {
-    // the latest screenshot of each participant
-    const shots = await q(sb.from('screenshots').select('participant_id, session_id, paper_id, path, t_client, trigger, block_id')
-      .order('id', { ascending: false }).limit(300)).catch(() => []);
     await Promise.all(participants.map(async (p) => {
       const st = this.base(p);
-      st.shot = shots.find((x) => x.participant_id === p.user_id) || null;
       const [last, visit] = await Promise.all([
         q(sb.from('events').select('type, paper_id, t_server, data').eq('participant_id', p.user_id).order('id', { ascending: false }).limit(1)),
         q(sb.from('visits').select('kind, at').eq('participant_id', p.user_id).order('id', { ascending: false }).limit(1)),
@@ -84,10 +80,6 @@ export class Live {
       // handle rows strictly in arrival order (onEvent awaits paper lookups)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events' }, (msg) => { this.chain = this.chain.then(() => this.onEvent(msg.new)).catch(() => {}); })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'visits' }, (msg) => { this.chain = this.chain.then(() => this.onVisit(msg.new)).catch(() => {}); })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'screenshots' }, (msg) => {
-        const st = this.state.get(msg.new.participant_id);
-        if (st) { st.shot = msg.new; this.onShot?.(st); }
-      })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'participants' }, (msg) => {
         const st = this.state.get(msg.new.user_id);
         if (st) { Object.assign(st, { phase: msg.new.phase, alarm: msg.new.alarm }); this.onState(st); }
