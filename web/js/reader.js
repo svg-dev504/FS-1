@@ -1,31 +1,31 @@
 // The reader.
 //
 // The paper fills the window as on arXiv's web version: its sections listed on
-// the left, the paper beside them as one long page that scrolls. The
-// participant chose at the start of the study how the paper is laid out: one
-// column (like arXiv's web page) or two columns: the paper's own PDF, its
-// pages one under the other, with each passage found on them (web/js/pdfmap.js)
-// so the card moves over the PDF from passage to passage. Clicking a section in the list goes straight
-// to it, and every such jump is logged: which section they left, which they
-// picked, forwards or back.
-// Reading phase (step 1): the passage under the reading line (a little above
-// the middle of the window) is shown as a card, so it is clear which passage
-// the reader is on; nothing is blurred. In two columns the card is in the
-// column the mouse pointer is over (the left one until the pointer has been
-// over the right one). Every change of passage is logged, and in two columns
-// every change of page. Clicking a figure opens it large with zoom and pan.
-// There is no search and no clickable references. Closing asks for
-// confirmation; opening the paper again continues at the same passage, as a
-// new sitting. Once the end of the paper has been reached the reader may say
-// they have finished reading, and the paper moves on to marking.
-// Marking (step 2, per paper): one column, or for two columns the paper set on
-// printed-size pages in two columns from its web version (marks point at the
-// words of the web version, which the PDF does not have), a toolbox to mark text, regions
-// of figures/tables (each with the kind of difficulty) and sticky notes beside
-// passages, and a short tutorial. Nothing the reader does is logged while
-// marking (only when the sitting opens and closes): only the marks are saved.
-// The researcher can open a participant's annotated copy, read only, in the
-// layout that participant reads in: read.html?paper=…&of=P03.
+// the left, the paper beside them as one long page that scrolls. A paper
+// printed in two columns can be read as the paper's own PDF, its pages one
+// under the other (two columns, chosen once by the participant); other papers
+// are always in one column. Each passage of the web version is found on the
+// PDF's pages (web/js/pdfmap.js), so both layouts are measured in the same
+// passages. Clicking a section in the list goes straight to it, and every such
+// jump is logged: which section they left, which they picked, forwards or back.
+// Reading phase (step 1): in one column the passage under the reading line (a
+// little above the middle of the window) is shown as a card and every change
+// of passage is logged. Two columns have no card (which of two columns is
+// being read cannot be known); in both layouts, each time the screen stops
+// moving, what is on it is logged ('view'), and in two columns every change of
+// page. Clicking a figure or table opens it large with zoom and pan. There is
+// no search and no clickable references. Closing asks for confirmation;
+// opening the paper again continues at the same place, as a new sitting. Once
+// the end of the paper has been reached the reader may say they have finished
+// reading, and the paper moves on to marking.
+// Marking (step 2, per paper): the same paper in the same layout (in two
+// columns, the PDF's pages with their words selectable), a toolbox of six
+// tools in two groups (mark words, a whole passage, part of a figure, a whole
+// figure; a note on words or on a passage) and a short tutorial. Nothing the
+// reader does is logged while marking (only when the sitting opens and
+// closes): only the marks are saved. The researcher can open a participant's
+// annotated copy, read only, in the layout that participant reads in:
+// read.html?paper=…&of=P03.
 
 import { CONFIG, currentTheme, q, requireRole, rpc, sb } from './sb.js';
 import { el, toast } from './ui.js';
@@ -45,7 +45,8 @@ let byId = {};
 let labels = [];
 let annotations = [];
 let annotating = false;
-let focusMode = false;      // reading phase: the passage being read is shown as a card
+let focusMode = false;      // reading in one column: the passage being read is shown as a card (two columns have none)
+let viewTop = null;         // the passage at the top of the screen
 let focus = -1;             // index of the passage in focus
 let closing = false;
 let layout = 'one';         // 'one' column or 'two' columns on pages
@@ -57,10 +58,11 @@ let nPages = 0, cur = -1;   // cur: the page under the reading line (0-based)
 let ranges = [];            // page -> [first block index, last block index]
 let base = 1, zoom = 1, scale = 1;
 let startHow = 'start';     // how the sitting began: start, or restore (back where they were)
-let pdfView = null;         // two columns while reading: the PDF { doc, pages, painted, tasks }
+let pdfView = null;         // two columns: the PDF { doc, pages, painted, tasks }
+let pdfMap = null;          // and its words: { words, owner: word -> unit index, unitWords: unit index -> its words }
 let pdfInfo = null;         // logged with the sitting: shown as the PDF or not, and how much of it was matched
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const curBlock = () => (focus >= 0 ? blocks[focus].id : null);
+const curBlock = () => (focus >= 0 ? blocks[focus].id : viewTop);
 const ENLARGE = new Set(['figure', 'table']);   // what opens in the viewer
 const partsOf = (b) => b.parts || [b.el];
 const pageNo = () => (cur >= 0 ? cur + 1 : null);
@@ -150,7 +152,7 @@ function render() {
 }
 
 function onBlockClick(e, i) {
-  if (annotating && tool !== 'text' && !e.target.closest('.ann-region, .ann-chip, mark.ann')) { e.preventDefault(); e.stopPropagation(); return; }   // the region and note tools handle clicks; a click on a mark opens it
+  if (annotating) { if (e.target.closest('a')) e.preventDefault(); return; }   // while marking, clicks are the tools'
   const a = e.target.closest('a[data-target]');
   if (a) { e.preventDefault(); e.stopPropagation(); followRef(a, i); return; }
   if (e.target.tagName === 'IMG' && blocks[i].type === 'figure' && !document.body.classList.contains('drawing')) {
@@ -259,6 +261,7 @@ function applyScale() {
   else { flow.style.zoom = String(scale); sheet.style.width = `min(100%, ${Math.round(cfg.column_px * scale)}px)`; }
   $('zoom-reset').textContent = `${Math.round(zoom * 100)}%`;
   if (pdfView) paintSoon();
+  logViewSoon();
 }
 
 // Two columns: the passages are poured into pages, in order. A page takes
@@ -420,7 +423,7 @@ async function buildPdf() {
     const { pdf, pdfPages, sizes, pageW, toView } = await readPdf();
     const units = blocks.map((b) => ({ index: b.index, id: b.id, type: b.type, text: b.text, of: b.of }));
     const words = joinWords(pageW);
-    const { regions, stats } = placeUnits(units, words);
+    const { regions, owner, stats } = placeUnits(units, words);
     // figures: narrowed to the pictures and lines their pages draw
     const graphics = new Map();
     for (const k of new Set(units.filter((u) => u.type === 'figure').flatMap((u) => (regions.get(u.index) || []).filter((r) => !r.guessed).map((r) => r.page)))) {
@@ -430,17 +433,25 @@ async function buildPdf() {
     pdfInfo = { pdf: true, n_pages: pdf.numPages, ...stats, ms: Date.now() - t0 };
     if (stats.text_units_found < stats.text_units * 0.6) throw new Error(`only ${stats.text_units_found} of ${stats.text_units} passages were found in the PDF`);
     flow.replaceChildren();
+    // a page: the drawn page, the passages' boxes, the marks, and (while
+    // marking) its words as clear text over it, so they can be selected
+    const jOf = new Map();
+    words.forEach((w, j) => w.boxes.forEach((x) => jOf.set(x, j)));
     pages = sizes.map((z, k) => {
       const pg = el('div', { class: 'pg pdf', 'data-page': String(k + 1), style: { width: `${z.w}px`, height: `${z.h}px` } },
-        el('canvas', { 'aria-hidden': 'true' }), el('div', { class: 'pdf-boxes' }));
+        el('canvas', { 'aria-hidden': 'true' }), el('div', { class: 'pdf-boxes' }), el('div', { class: 'pdf-marks' }),
+        annotating ? textLayer(pageW[k], jOf) : null);
       flow.append(pg);
       return pg;
     });
+    const unitWords = new Map();
+    owner.forEach((u, j) => { if (u >= 0) { if (!unitWords.has(u)) unitWords.set(u, []); unitWords.get(u).push(j); } });
+    pdfMap = { words, owner, unitWords };
     for (const b of blocks) {
       b.parts = (regions.get(b.index) || []).map((r) => {
         const box = el('div', { class: `blk pdfbox${r.guessed ? ' guessed' : ''}`, 'data-id': b.id, 'data-type': b.type,
           style: { left: `${r.x0 - 7}px`, top: `${r.y0 - 4}px`, width: `${r.x1 - r.x0 + 14}px`, height: `${r.y1 - r.y0 + 8}px` } });
-        if (ENLARGE.has(b.type)) { box.title = 'Click to see it large'; box.addEventListener('click', () => openViewer(b.index, 'click')); }
+        if (ENLARGE.has(b.type) && !annotating) { box.title = 'Click to see it large'; box.addEventListener('click', () => openViewer(b.index, 'click')); }
         pages[r.page].querySelector('.pdf-boxes').append(box);
         return box;
       });
@@ -456,10 +467,29 @@ async function buildPdf() {
     console.warn('The PDF is not used:', x);
     pdfInfo = { ...(pdfInfo || {}), pdf: false, why: String(x.message || x).slice(0, 200) };
     for (const b of blocks) b.parts = null;
-    pages = []; pdfView = null;
+    pages = []; pdfView = null; pdfMap = null;
     render();
     return false;
   }
+}
+// A page's words as clear text laid over the drawn page, each at its place and
+// stretched to its width, so a selection covers what is seen. data-j: the
+// word's place among the paper's words (empty for a mark with no letters).
+let measureCtx = null;
+function textLayer(pageWordsK, jOf) {
+  measureCtx ||= document.createElement('canvas').getContext('2d');
+  const tl = el('div', { class: 'tl' });
+  for (const w of pageWordsK) {
+    const h = Math.max(4, w.y1 - w.y0);
+    measureCtx.font = `${h}px sans-serif`;
+    const natural = measureCtx.measureText(w.raw).width || 1;
+    const span = document.createElement('span');
+    span.textContent = `${w.raw} `;
+    span.dataset.j = jOf.has(w) ? String(jOf.get(w)) : '';
+    span.style.cssText = `left:${w.x0}px;top:${w.y0}px;font-size:${h}px;transform:scaleX(${((w.x1 - w.x0) / natural).toFixed(3)})`;
+    tl.append(span);
+  }
+  return tl;
 }
 // Draw the PDF pages near the one being read, sharp at the current size; let
 // go of those far away (a page drawn large takes a lot of memory).
@@ -545,15 +575,6 @@ function reveal(b, behavior = 'smooth') {
   else doc.scrollTo({ top: Math.max(0, doc.scrollTop + y), behavior });
 }
 
-// Two columns: the column a passage starts in ('left' / 'right'); null when it
-// runs across both columns or is not on a page.
-function columnOf(b) {
-  const part = partsOf(b)[0], page = part.closest('.pg');
-  if (!page) return null;
-  const r = part.getBoundingClientRect(), box = page.getBoundingClientRect();
-  if (r.width > colPx() * 1.5) return null;
-  return r.left + r.width / 2 < (box.left + box.right) / 2 ? 'left' : 'right';
-}
 // via 'list': the focus moved because a section was picked in the list.
 function setFocus(i, method, { via = null } = {}) {
   if (!focusMode || i < 0 || i >= blocks.length) return;
@@ -562,16 +583,13 @@ function setFocus(i, method, { via = null } = {}) {
   if (from >= 0) partsOf(blocks[from]).forEach((x) => x.classList.remove('focus'));
   focus = i;
   const b = blocks[i];
-  // Two columns: a passage reached without scrolling (a jump, the start, a
-  // resume) sets the column followed from now on, until the pointer moves.
-  if (layout === 'two' && ['list', 'start', 'restore', 'click'].includes(method)) { column = columnOf(b) || column; colPage = cur; }
   partsOf(b).forEach((x) => x.classList.add('focus'));
   markToc();
   showProgress();
   const distance = from < 0 ? 0 : i - from;
   logger.log('focus', b.id, { from: from >= 0 ? blocks[from].id : null, method, via, distance,
     dir: distance > 0 ? 'forward' : distance < 0 ? 'backward' : 'none', type: b.type, index: i,
-    page: layout === 'two' ? pageNo() : null, column: layout === 'two' ? column : null, section: b.section ?? null });
+    page: layout === 'two' ? pageNo() : null, section: b.section ?? null });
   document.body.dataset.block = b.id;
   if (i === blocks.length - 1) reachedEnd();
 }
@@ -595,54 +613,62 @@ function showProgress() {
   $('progress').setAttribute('aria-valuenow', String(Math.round(pct)));
 }
 
-// The card follows the scrolling: the passage in focus is the last one whose
-// top has passed the reading line (the first one, before that). In two
-// columns it goes down one column, then the next, as a printed page is read:
-// on the page under the reading line, in the column being read. Once the last
-// passage of the left column has been in focus, scrolling back up goes on to
-// the right column; a new page starts in its left column (going up to the page
-// before: in its right column). Clicking a column moves the card there.
+// The card follows the scrolling (one column): the passage in focus is the
+// last one whose top has passed the reading line (the first one, before that).
+// Two columns have no card: with two columns side by side, which one is being
+// read cannot be known, so only what is on screen is recorded (logView).
 let inputMethod = 'scroll';       // what moved the page last: wheel, key, touch, scroll (the scrollbar) or list
-let column = 'left', colPage = -1, scrollDir = 0;
-let toTop = false;    // just moved on to the right column: the card waits at its top while they scroll up to it
 const lineY = () => doc.getBoundingClientRect().top + doc.clientHeight * cfg.reading_line;
 function followLine() {
   followPage();
   if (!focusMode || !blocks.length || !logger) return;   // the card is placed when the sitting starts
   const line = lineY();
-  let pool = blocks, box = null;
-  if (layout === 'two') {
-    if (cur < 0 || !ranges[cur]) return;
-    pool = blocks.slice(ranges[cur][0], ranges[cur][1] + 1);
-    box = pages[cur].getBoundingClientRect();
-    if (colPage !== cur) { if (colPage >= 0) column = cur > colPage ? 'left' : 'right'; colPage = cur; toTop = false; }
-  }
-  const mid = box ? (box.left + box.right) / 2 : 0;
-  const across = (r) => r.width > colPx() * 1.5;
-  const isLeft = (r) => (r.left + r.right) / 2 < mid;     // by its middle (a card reaches a little past its words)
-  // the left column is done: its last passage is in focus and the line has gone back up above it
-  if (box && column === 'left' && scrollDir < 0 && focus >= 0) {
-    let lastLeft = -1, lastLeftTop = -Infinity;
-    for (const b of pool) for (const r of rectsOf(b)) {
-      if (r.bottom >= box.top && r.top <= box.bottom && !across(r) && isLeft(r) && r.top > lastLeftTop) { lastLeft = b.index; lastLeftTop = r.top; }
-    }
-    if (focus === lastLeft && line < lastLeftTop) { column = 'right'; toTop = true; }
-  }
-  if (scrollDir > 0 || column !== 'right' || !box) toTop = false;
   let pick = -1, pickTop = -Infinity, first = -1, firstTop = Infinity;
-  for (const b of pool) {
+  for (const b of blocks) {
     for (const r of rectsOf(b)) {
-      if (box) {
-        if (r.bottom < box.top || r.top > box.bottom) continue;
-        if (!across(r) && (column === 'left') !== isLeft(r)) continue;
-      }
       if (r.top <= line + 0.5 && r.top >= pickTop) { pick = b.index; pickTop = r.top; }
       if (r.top < firstTop) { first = b.index; firstTop = r.top; }
     }
   }
-  if (pick < 0 || toTop) pick = first;     // (first: the top passage of the column being read)
+  if (pick < 0) pick = first;
   if (pick >= 0 && pick !== focus) setFocus(pick, inputMethod);
 }
+
+// What is on screen, logged each time the screen stops moving (in both
+// layouts): every passage, figure, table or equation at least partly on
+// screen, as [id, share of it on screen, share of the screen's height it
+// takes]; y and h: where the screen is in the paper and how much of it shows
+// (fractions of the paper's length). Logged only when something changed. With
+// no card, the passage at the top of the screen is where reading continues.
+let lastView = '';
+function logView() {
+  if (!logger || annotating || preview || document.hidden || !blocks.length) return;
+  const top = doc.getBoundingClientRect().top, bottom = top + doc.clientHeight;
+  const units = [];
+  let topUnit = null;
+  for (const b of blocks) {
+    const rs = rectsOf(b);
+    let area = 0, seen = 0, seenH = 0, startsOn = false;
+    for (const r of rs) {
+      area += r.width * r.height;
+      const v = Math.min(r.bottom, bottom) - Math.max(r.top, top);
+      if (v > 0) { seen += r.width * v; seenH += v; if (r.top >= top - 2) startsOn = true; }
+    }
+    if (seen <= 0 || area <= 0) continue;
+    units.push([b.id, Math.round((seen / area) * 100) / 100, Math.round((seenH / doc.clientHeight) * 100) / 100]);
+    if (!topUnit && startsOn && (b.type !== 'paragraph' || b.words)) topUnit = b.id;   // not an empty passage
+  }
+  if (!units.length) return;
+  viewTop = topUnit || units[0][0];
+  if (!focusMode) markToc(byId[viewTop]?.section ?? null);
+  const y = Math.round((doc.scrollTop / doc.scrollHeight) * 10000) / 10000, h = Math.round((doc.clientHeight / doc.scrollHeight) * 10000) / 10000;
+  const key = `${units.map((u) => u[0]).join(',')}|${y}`;
+  if (key === lastView) return;
+  lastView = key;
+  logger.log('view', viewTop, { y, h, units, page: pageNo(), focus: focus >= 0 ? blocks[focus].id : null });
+}
+const logViewSoon = debounce(logView, 400);
+
 // Two columns: the page under the reading line (between pages, the one above). Every change is logged.
 function followPage() {
   if (layout !== 'two' || !pages.length) return;
@@ -667,25 +693,14 @@ const scrollAcc = { dy: 0, dist: 0, n: 0 };
 const wheelAcc = { dy: 0, n: 0 };
 doc.addEventListener('scroll', () => {
   const d = doc.scrollTop - lastTop; lastTop = doc.scrollTop;
-  if (d) scrollDir = Math.sign(d);
   if (d) { scrollAcc.dy += d; scrollAcc.dist += Math.abs(d); scrollAcc.n += 1; }
   // (scroll events come at most once per frame, so this runs at most once per frame)
   followLine();
+  logViewSoon();
   if (pdfView) paintSoon();
   if (!focusMode) { showProgress(); if (doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 4) reachedEnd(); }
 }, { passive: true });
-doc.addEventListener('pointerdown', (e) => {
-  inputMethod = 'scroll';
-  // two columns: a click in a column moves the card to that column
-  const pg = layout === 'two' && focusMode && e.target.closest?.('.pg');
-  if (!pg) return;
-  const k = pages.indexOf(pg), r = pg.getBoundingClientRect();
-  if (k < 0) return;
-  column = e.clientX < (r.left + r.right) / 2 ? 'left' : 'right'; colPage = k; toTop = false;
-  inputMethod = 'click';
-  followLine();
-  inputMethod = 'scroll';
-}, { passive: true });
+doc.addEventListener('pointerdown', () => { inputMethod = 'scroll'; }, { passive: true });
 setInterval(() => {
   if (scrollAcc.n || wheelAcc.n) {
     logger?.log('scroll', curBlock(), { dy: Math.round(scrollAcc.dy), dist: Math.round(scrollAcc.dist), n: scrollAcc.n,
@@ -782,10 +797,9 @@ window.addEventListener('pagehide', () => {
 document.addEventListener('selectionchange', debounce(() => {
   const s = getSelection();
   if (!s || s.isCollapsed) { $('mark-pop').hidden = true; return; }
+  if (annotating) { if (!viewOf) showMarkPop(s); return; }
   const blk = s.anchorNode && s.anchorNode.parentElement?.closest('.blk');
-  if (!blk) return;
-  logger?.log('selection', blk.dataset.id, { len: s.toString().length });
-  if (annotating) showMarkPop(s, blk);
+  if (blk) logger?.log('selection', blk.dataset.id, { len: s.toString().length });
 }, 350));
 document.addEventListener('copy', () => { const s = getSelection(); logger?.log('copy', curBlock(), { len: s ? s.toString().length : 0 }); });
 document.addEventListener('click', (e) => { const a = e.target.closest('a[href^="http"]'); if (a) logger?.log('link_out', curBlock(), { href: a.href.slice(0, 300) }); });
@@ -819,13 +833,13 @@ function connectionStatus(ok, message, pending) {
 // two (kept for the whole study). Later sittings: a short "welcome back". The
 // ? button shows the instructions again.
 const HOW_TO_READ = [
-  ['Scroll', 'Read as you normally would: scroll with the mouse wheel, the trackpad or the keys. The passage you are reading is shown as a card.'],
+  ['Scroll', 'Read as you normally would: scroll with the mouse wheel, the trackpad or the keys. In one column the passage you are reading is shown as a card.'],
   ['Sections', 'The sections of the paper are listed on the left. Click one to go straight to it.'],
   ['Figures and tables', 'Click a figure or a table to see it large and zoom in.'],
   ['Take breaks', 'Close paper → “Close for now” keeps your place; next time you continue from there.'],
   ['When you are done', 'Once you have reached the end of the paper, Close paper → “I have finished reading”. Step 2 follows: marking what was difficult.'],
 ];
-const HOW_TO_READ_TWO = 'In two columns the card goes down the left column, then the right one, as you read a printed page: when you finish the left column, scroll back up to the top of the right one. Clicking a column also moves the card there.';
+const HOW_TO_READ_TWO = 'In two columns the paper’s own pages are shown, as printed, with no card: read them as you would a printed paper.';
 function howToList(items) {
   return el('ol', { class: 'howto' }, items.map(([t, d]) => el('li', {}, el('b', {}, t), el('span', {}, d))));
 }
@@ -1016,23 +1030,38 @@ $('btn-close').onclick = () => {
 };
 
 // ------------------------------------------------------------------ marking (step 2)
-// The toolbox holds three tools, one active at a time:
-//   text:   select words, then say what made them difficult (or mark a whole passage);
-//   region: draw a box on a figure or table (hard to read, too dense, ...);
-//   note:   click a passage or heading to leave a sticky note beside it.
-// Previews by the researcher show the tools but save nothing.
+// The toolbox holds six tools in two groups, one active at a time:
+//   Mark what was hard:
+//     text:     select words, then mark them;
+//     passage:  click a passage, equation or table to mark all of it;
+//     region:   draw a box on part of a figure or table;
+//     figure:   click a figure or table to mark all of it.
+//   Leave a note:
+//     noteword: select words, then write a note about them;
+//     note:     click a passage or heading to leave a note beside it.
+// Clicking a figure with the words or box tool also offers to mark it whole.
+// Marks are drawn over the paper (boxes behind the words, one per line), never
+// inside its text, so equations and names keep their layout. The paper is the
+// web version (one column) or the PDF's own pages (two columns); a mark made on
+// the PDF keeps the PDF words it covers. Previews by the researcher show the
+// tools but save nothing.
 let tool = 'text';
 const TOOL_HINT = {
-  text: 'Select words, then press “Mark selection”. Click an equation or a table to mark all of it; ✎ (top right) marks a whole passage.',
-  region: 'Drag a box over the part of a figure or table that was hard to understand or too crowded.',
-  note: 'Click a passage or heading to leave a note beside it about what was hard there.',
+  text: 'Select words with the mouse, then press “Mark selection”.',
+  passage: 'Click a passage, an equation or a table to mark all of it.',
+  region: 'Drag a box over the part of a figure or table that was hard. Click without dragging to mark the whole figure.',
+  figure: 'Click a figure or a table to mark all of it.',
+  noteword: 'Select words with the mouse, then press “Add a note”.',
+  note: 'Click a passage or heading to leave a note beside it.',
 };
+const VISUAL_UNIT = new Set(['figure', 'table', 'algorithm']);
 function setTool(t) {
   if (adjusting) stopAdjust();
+  closeFigPop();
   tool = t;
   document.querySelectorAll('#toolbox .tool').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', String(b.dataset.tool === t)); });
   document.body.dataset.tool = t;
-  $('tool-hint').textContent = TOOL_HINT[t];
+  $('tool-hint').textContent = TOOL_HINT[t] || '';
   $('mark-pop').hidden = true;
   getSelection()?.removeAllRanges();
 }
@@ -1045,24 +1074,37 @@ async function loadAnnotations() {
   } else {
     annotations = preview ? [] : await q(sb.from('annotations').select('*').eq('paper_id', paperId).is('deleted_at', null).order('created_at'));
   }
-  if (!viewOf) blocks.forEach((b) => {
-    b.el.append(el('div', { class: 'mark-tools' },
-      el('button', { class: 'btn small', title: 'Mark this whole passage', onclick: (e) => { e.stopPropagation(); annotateDialog({ block_id: b.id, kind: 'block' }); } }, '✎ Mark whole')));
-  });
   paintAnnotations();
+  addEventListener('resize', debounce(() => { if (!pdfView) paintAnnotations(); }, 250));
 }
 function labelOf(a) { return labels.find((l) => l.id === a.label_id); }
 function colorOf(a) { return a.kind === 'note' ? 'var(--note)' : labelOf(a)?.color || '#555'; }
 function nameOf(a) { return a.kind === 'note' ? 'Sticky note' : a.custom_label ? (labelOf(a) ? `${labelOf(a).name} · ${a.custom_label}` : a.custom_label) : (labelOf(a)?.name || 'Mark'); }
 
+// The pictures and tables of a figure or table unit (on the PDF: its box on the page).
 function mediaOf(b) {
+  if (pdfView) return VISUAL_UNIT.has(b.type) ? partsOf(b) : [];
   return partsOf(b).flatMap((part) => [...part.querySelectorAll('img, svg, .ltx_tabular, table:not(.ltx_equation):not(.ltx_equationgroup)')])
     .filter((m) => !m.closest('.mark-tools') && !m.parentElement.closest('.ltx_tabular'));
 }
 
-// A passage's words, in order, over all its pieces (a passage can run over
-// pages in two columns); the marking tools and labels are not part of them.
-const NOT_TEXT = '.mark-tools, .ann-chips, .enlarge';
+// The unit under a click: the passage box it is in (on the PDF, the smallest
+// passage box around the point, since the words lie over the boxes).
+function blkAt(e) {
+  const hit = e.target.closest?.('.blk');
+  if (hit) return byId[hit.dataset.id] || null;
+  if (!pdfView) return null;
+  let best = null, area = Infinity;
+  for (const box of flow.querySelectorAll('.pdfbox')) {
+    const r = box.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) continue;
+    if (r.width * r.height < area) { area = r.width * r.height; best = box; }
+  }
+  return best ? byId[best.dataset.id] : null;
+}
+
+// ---- words of the web version: counted in characters from the start of the passage
+const NOT_TEXT = '.mark-tools, .ann-chips, .enlarge, .ann-hl';
 function textNodes(b) {
   const out = [];
   for (const part of partsOf(b)) {
@@ -1071,7 +1113,6 @@ function textNodes(b) {
   }
   return out;
 }
-// Where a point in the text (node, offset) is, counted in characters from the start of the passage.
 function offsetIn(b, node, off) {
   const at = document.createRange(); at.setStart(node, off); at.collapse(true);
   let pos = 0;
@@ -1082,26 +1123,176 @@ function offsetIn(b, node, off) {
   }
   return pos;
 }
-function textOffsets(b, range) {
-  const start = offsetIn(b, range.startContainer, range.startOffset);
-  return [start, start + range.toString().length];
+function rangeAt(b, s0, s1) {
+  const r = document.createRange(); let pos = 0, started = false, last = null;
+  for (const n of textNodes(b)) {
+    const len = n.nodeValue.length; last = n;
+    if (!started && s0 <= pos + len) { r.setStart(n, Math.max(0, s0 - pos)); started = true; }
+    if (started && s1 <= pos + len) { r.setEnd(n, Math.max(0, s1 - pos)); return r; }
+    pos += len;
+  }
+  if (last) r.setEnd(last, last.nodeValue.length);
+  return r;
+}
+const textLength = (b) => textNodes(b).reduce((s, n) => s + n.nodeValue.length, 0);
+
+// ---- words of the PDF: each word on the page is a clear span over the drawn page
+// (data-j: its place among the paper's words), so it can be selected.
+function pdfWordsOf(unitIndex) { return pdfMap?.unitWords.get(unitIndex) || []; }
+function wordText(j) { return pdfMap.words[j].boxes.map((x) => x.raw).join(' '); }
+function spanAt(node, off, atEnd) {
+  let n = node;
+  if (node.nodeType !== 3) n = atEnd ? node.childNodes[off - 1] || node : node.childNodes[off] || node;
+  else if (atEnd && off === 0) n = node.parentElement.previousElementSibling;
+  else n = node.parentElement;
+  return n?.closest?.('.tl span') || null;
+}
+function nearJ(span, step) {
+  for (let s = span; s; s = step > 0 ? s.nextElementSibling : s.previousElementSibling) if (s.dataset.j !== '') return +s.dataset.j;
+  return null;
 }
 
-function showMarkPop(sel, blk) {
-  if (tool !== 'text') return;
-  const r = sel.getRangeAt(0).getBoundingClientRect();
+// What a selection covers: one passage (the one it starts in), as characters
+// of the web version or as words of the PDF.
+function selectionDraft(range) {
+  if (pdfView) {
+    const a = spanAt(range.startContainer, range.startOffset, false), z = spanAt(range.endContainer, range.endOffset, true);
+    if (!a || !z) return null;
+    const j0 = nearJ(a, 1), j1 = nearJ(z, -1);
+    if (j0 == null || j1 == null || j1 < j0) return null;
+    let u = -1;
+    for (let j = j0; j <= j1 && u < 0; j++) u = pdfMap.owner[j];
+    const b = blocks[u]; if (!b) return null;
+    const mine = pdfWordsOf(u), keep = mine.filter((j) => j >= j0 && j <= j1);
+    if (!keep.length) return null;
+    const before = mine.filter((j) => j < keep[0]).map(wordText).join(' ');
+    const quote = keep.map(wordText).join(' ');
+    const s0 = before ? before.length + 1 : 0;
+    return { block_id: b.id, start_offset: s0, end_offset: s0 + quote.length, quote: quote.slice(0, 4000), region: { pdf: [keep[0], keep[keep.length - 1]] } };
+  }
+  const startNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.childNodes[range.startOffset] || range.startContainer;
+  const blk = startNode.parentElement?.closest('.blk') || startNode.closest?.('.blk');
+  const b = blk && byId[blk.dataset.id]; if (!b) return null;
+  const s0 = offsetIn(b, range.startContainer, range.startOffset);
+  const s1 = partsOf(b).some((x) => x.contains(range.endContainer)) ? offsetIn(b, range.endContainer, range.endOffset) : textLength(b);
+  if (s1 <= s0) return null;
+  const quote = rangeAt(b, s0, s1).toString().replace(/\s+/g, ' ').trim();
+  return quote ? { block_id: b.id, start_offset: s0, end_offset: s1, quote: quote.slice(0, 4000) } : null;
+}
+
+// ---- drawing words as boxes, one per line, in the coordinates of where they are drawn
+// Web version: the pieces of text, each with its box; a piece of a formula is
+// put on the line of its whole formula (raised and lowered parts stay with it).
+function htmlLines(b, s0, s1) {
+  const pieces = []; let pos = 0;
+  for (const n of textNodes(b)) {
+    const len = n.nodeValue.length, a0 = Math.max(s0, pos), a1 = Math.min(s1, pos + len);
+    if (a0 < a1 && n.nodeValue.slice(a0 - pos, a1 - pos).trim()) {
+      const r = document.createRange(); r.setStart(n, a0 - pos); r.setEnd(n, a1 - pos);
+      const math = n.parentElement.closest('math, .ltx_Math, .katex');
+      const anchor = math ? math.getBoundingClientRect() : null;
+      const host = n.parentElement.closest('.blk');
+      for (const q of r.getClientRects()) if (q.width > 0.5 && q.height > 0.5) pieces.push({ host, q, a: anchor || q, plain: !math });
+    }
+    pos += len; if (pos >= s1) break;
+  }
+  const out = [];
+  for (const host of new Set(pieces.map((p) => p.host))) {
+    const mine = pieces.filter((p) => p.host === host);
+    // the lines: from plain words (or, with none, from the formulas)
+    const bands = [];
+    const src = mine.some((p) => p.plain) ? mine.filter((p) => p.plain) : mine;
+    for (const p of [...src].sort((x, y) => x.a.top - y.a.top)) {
+      const band = bands.find((l) => Math.min(l.bottom, p.a.bottom) - Math.max(l.top, p.a.top) > 0.5 * Math.min(l.bottom - l.top, p.a.height));
+      if (band) { band.top = Math.min(band.top, p.a.top); band.bottom = Math.max(band.bottom, p.a.bottom); } else bands.push({ top: p.a.top, bottom: p.a.bottom });
+    }
+    bands.sort((x, y) => x.top - y.top);
+    const lines = bands.map((l) => ({ ...l, left: Infinity, right: -Infinity }));
+    for (const p of mine) {
+      const mid = (p.a.top + p.a.bottom) / 2;
+      const l = lines.reduce((best, x) => (Math.abs((x.top + x.bottom) / 2 - mid) < Math.abs((best.top + best.bottom) / 2 - mid) ? x : best), lines[0]);
+      l.left = Math.min(l.left, p.q.left); l.right = Math.max(l.right, p.q.right);
+      l.top = Math.min(l.top, p.a.top); l.bottom = Math.max(l.bottom, p.a.bottom);
+    }
+    // lines that would overlap meet half way
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].top < lines[i - 1].bottom) { const m = (lines[i].top + lines[i - 1].bottom) / 2; lines[i - 1].bottom = m; lines[i].top = m; }
+    }
+    const h = host.getBoundingClientRect();
+    for (const l of lines) {
+      if (!(l.right > l.left)) continue;
+      out.push({ host, x: (l.left - h.left) / scale - host.clientLeft - 1, y: (l.top - h.top) / scale - host.clientTop - 1, w: (l.right - l.left) / scale + 2, h: (l.bottom - l.top) / scale + 2 });
+    }
+  }
+  return out;
+}
+// PDF: the boxes of the words, joined line by line, in the page's own pixels.
+function pdfLines(u, j0, j1) {
+  const boxes = pdfWordsOf(u).filter((j) => j >= j0 && j <= j1).flatMap((j) => pdfMap.words[j].boxes);
+  const lines = [];
+  for (const w of boxes) {
+    const l = lines[lines.length - 1];
+    if (l && l.page === w.page && w.x0 >= l.x1 - 2 && Math.abs(w.y0 - l.y0) < (l.y1 - l.y0) * 0.6) { l.x1 = Math.max(l.x1, w.x1); l.y0 = Math.min(l.y0, w.y0); l.y1 = Math.max(l.y1, w.y1); }
+    else lines.push({ page: w.page, x0: w.x0, x1: w.x1, y0: w.y0, y1: w.y1 });
+  }
+  return lines.map((l) => ({ host: pages[l.page].querySelector('.pdf-marks'), x: l.x0 - 1.5, y: l.y0 - 1.5, w: l.x1 - l.x0 + 3, h: l.y1 - l.y0 + 3 }));
+}
+// The line boxes of a mark on words (a highlight, or a note on words); none
+// when it was made on the other version of the paper.
+function wordBoxes(a, b) {
+  if (pdfView) return a.region?.pdf ? pdfLines(b.index, a.region.pdf[0], a.region.pdf[1]) : [];
+  if (a.region?.pdf || a.start_offset == null) return [];
+  return htmlLines(b, a.start_offset, a.end_offset);
+}
+function drawBoxes(list, a, cls = '') {
+  for (const x of list) {
+    if (!x.host) continue;
+    x.host.append(el('div', { class: `ann-hl${cls}`, 'data-id': String(a.id ?? ''), style: { '--c': colorOf(a), left: `${x.x}px`, top: `${x.y}px`, width: `${x.w}px`, height: `${x.h}px` } }));
+  }
+}
+// A click on a highlight (they let clicks through, so words under them can be selected).
+function markAtPoint(x, y) {
+  for (const n of document.querySelectorAll('.ann-hl[data-id]')) {
+    const r = n.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return annotations.find((a) => String(a.id) === n.dataset.id) || null;
+  }
+  return null;
+}
+
+// ---- the pop-up after selecting words
+function showMarkPop(sel) {
   const pop = $('mark-pop');
+  if (tool !== 'text' && tool !== 'noteword') { pop.hidden = true; return; }
+  const range = sel.getRangeAt(0);
+  const draft = selectionDraft(range);
+  if (!draft) { pop.hidden = true; return; }
+  const r = range.getBoundingClientRect();
+  $('mark-sel').textContent = tool === 'text' ? '✎ Mark selection' : '🗒 Add a note';
   pop.style.left = `${Math.min(innerWidth - 160, Math.max(8, r.left + r.width / 2 - 70))}px`;
-  pop.style.top = `${Math.max(116, r.top - 44)}px`;
+  pop.style.top = `${Math.max(146, r.top - 44)}px`;
   pop.hidden = false;
   $('mark-sel').onclick = () => {
-    const range = sel.getRangeAt(0);
-    const [s0, s1] = textOffsets(byId[blk.dataset.id], range);
-    const quote = range.toString().trim().slice(0, 4000);
     pop.hidden = true;
     sel.removeAllRanges();
-    if (s1 > s0) annotateDialog({ block_id: blk.dataset.id, kind: 'text', start_offset: s0, end_offset: s1, quote });
+    if (tool === 'text') annotateDialog({ ...draft, kind: 'text' });
+    else noteEditor(byId[draft.block_id], null, draft);
   };
+}
+
+// ---- clicking a figure with the words or box tool: offer to mark it whole
+function closeFigPop() { $('fig-pop')?.remove(); removeEventListener('pointerdown', outsideFigPop, true); }
+function outsideFigPop(e) { if (!e.target.closest('#fig-pop')) closeFigPop(); }
+function figurePop(b, e) {
+  closeFigPop();
+  const what = b.label || `this ${b.type}`;
+  const pop = el('div', { class: 'mark-menu', id: 'fig-pop', role: 'menu' },
+    el('div', { class: 'mm-head small' }, what),
+    el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeFigPop(); annotateDialog({ block_id: b.id, kind: 'block' }); } }, `▣ Mark the whole ${b.type === 'paragraph' ? 'passage' : b.type}`),
+    tool !== 'region' ? el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeFigPop(); setTool('region'); } }, '⬚ Draw a box on part of it') : null);
+  document.body.append(pop);
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, e.clientX - pop.offsetWidth / 2))}px`;
+  pop.style.top = `${e.clientY + 12 + pop.offsetHeight < innerHeight ? e.clientY + 12 : Math.max(8, e.clientY - pop.offsetHeight - 12)}px`;
+  setTimeout(() => addEventListener('pointerdown', outsideFigPop, true));
 }
 
 // Saving a mark (or a note); a preview saves nothing.
@@ -1123,7 +1314,7 @@ function annotateDialog(draft, existing = null) {
   if (viewOf) { if (existing) toast(`${nameOf(existing)}${existing.note ? ': ' + existing.note : ''}`, 6000); return; }   // read only
   if (draft.kind === 'note') { noteEditor(byId[draft.block_id], existing); return; }
   const b = byId[draft.block_id];
-  const isVisual = ['figure', 'table', 'algorithm'].includes(b.type);
+  const isVisual = VISUAL_UNIT.has(b.type);
   const scope = draft.kind === 'region' || (draft.kind === 'block' && isVisual) ? 'figure' : 'text';
   const opts = labels.filter((l) => l.scope === 'any' || l.scope === scope || (existing && existing.label_id === l.id));
   const current = existing ? existing.label_id : null;
@@ -1135,7 +1326,8 @@ function annotateDialog(draft, existing = null) {
   const note = el('textarea', { name: 'note', placeholder: 'Anything you want to add (optional)' }, existing?.note || '');
   const err = el('p', { class: 'error small', hidden: true });
   const what = draft.kind === 'text' ? el('div', { class: 'quote' }, draft.quote || existing?.quote || '')
-    : el('p', { class: 'muted small', style: 'margin:0' }, draft.kind === 'region' ? `A part of ${b.label || 'this ' + b.type}` : `The whole ${b.label || b.type}`);
+    : el('p', { class: 'muted small', style: 'margin:0' }, draft.kind === 'region' ? `A part of ${b.label || 'this ' + b.type}`
+      : `The whole ${b.label || (b.type === 'paragraph' ? 'passage' : b.type)}`);
   const form = el('form', { class: 'stack' }, el('h2', { style: 'margin:0' }, existing ? 'Edit mark' : 'What made it difficult?'), what,
     el('div', { class: 'small muted' }, 'Pick the closest, or write your own.'), list, own, note, err,
     el('div', { class: 'row' },
@@ -1162,36 +1354,21 @@ async function removeAnnotation(a) {
 }
 
 function paintAnnotations() {
-  document.querySelectorAll('mark.ann').forEach((m) => m.replaceWith(...m.childNodes));
-  document.querySelectorAll('.ann-chips, .ann-region').forEach((n) => n.remove());
-  blocks.forEach((b) => partsOf(b).forEach((x) => { x.classList.remove('ann-block'); x.style.removeProperty('--c'); x.normalize(); }));
+  document.querySelectorAll('.ann-chips, .ann-region, .ann-hl').forEach((n) => n.remove());
+  blocks.forEach((b) => partsOf(b).forEach((x) => { x.classList.remove('ann-block'); x.style.removeProperty('--c'); }));
   for (const a of annotations) {
-    const b = byId[a.block_id]; if (!b || a.kind === 'note' || a === adjusting) continue;
-    if (a.kind === 'text') wrapRange(b, a.start_offset, a.end_offset, a);
+    const b = byId[a.block_id]; if (!b || a === adjusting) continue;
+    if (a.kind === 'text') drawBoxes(wordBoxes(a, b), a);
+    if (a.kind === 'note') { if (a.quote) drawBoxes(wordBoxes(a, b), a, ' note'); continue; }     // a note sits in the margin
     if (a.kind === 'block') partsOf(b).forEach((x) => { x.classList.add('ann-block'); x.style.setProperty('--c', colorOf(a)); });
-    let chips = b.el.querySelector(':scope > .ann-chips');
-    if (!chips) { chips = el('div', { class: 'ann-chips' }); b.el.append(chips); }
+    const host = partsOf(b)[0];
+    let chips = host.querySelector(':scope > .ann-chips');
+    if (!chips) { chips = el('div', { class: 'ann-chips' }); host.append(chips); }
     chips.append(el('span', { class: 'ann-chip', style: { '--c': colorOf(a) }, title: a.note || '', onclick: (e) => { e.stopPropagation(); markMenu(a, e); } }, nameOf(a)));
   }
   drawRegions();
   layoutNotes();
   renderMarksList();
-}
-
-function wrapRange(b, s0, s1, a) {
-  let pos = 0; const parts = [];
-  for (const n of textNodes(b)) {
-    const len = n.nodeValue.length;
-    const a0 = Math.max(s0, pos), a1 = Math.min(s1, pos + len);
-    if (a0 < a1) parts.push([n, a0 - pos, a1 - pos]);
-    pos += len; if (pos >= s1) break;
-  }
-  for (const [n, x0, x1] of parts) {
-    const r = document.createRange(); r.setStart(n, x0); r.setEnd(n, x1);
-    const m = el('mark', { class: 'ann', style: { '--c': colorOf(a) }, title: nameOf(a) });
-    m.addEventListener('click', (e) => { if (annotating && getSelection()?.isCollapsed !== false) { e.stopPropagation(); markMenu(a, e); } });
-    try { r.surroundContents(m); } catch (_) {}
-  }
 }
 
 function drawRegions() {
@@ -1210,15 +1387,26 @@ function boxIn(node, container) {
   return { x: (a.left - c.left) / scale, y: (a.top - c.top) / scale, w: a.width / scale, h: a.height / scale };
 }
 
-// Highlight tool: an equation or a table is marked as a whole, with one click
-// (selecting its symbols or cells by hand is fiddly).
-const WHOLE = new Set(['equation', 'table']);
+// Clicks while marking: on a mark, its menu; with the whole-passage, whole-figure
+// and note tools, the unit clicked; with the words or box tool, a figure
+// clicked offers to mark it whole.
 doc.addEventListener('click', (e) => {
-  if (!annotating || viewOf || tool !== 'text' || e.target.closest('.ann-chip, .ann-region, .mark-tools, mark.ann, .sticky, .enlarge, #note-edit')) return;
-  const blk = e.target.closest('.blk'); const b = blk && byId[blk.dataset.id];
-  if (!b || !WHOLE.has(b.type)) return;
+  if (!annotating || adjusting || e.target.closest('.ann-chip, .ann-region, .sticky, #note-edit, .enlarge, #mark-pop, #fig-pop, button, a[href]')) return;
+  if (getSelection() && !getSelection().isCollapsed) return;
+  const hit = markAtPoint(e.clientX, e.clientY);
+  if (hit) { e.preventDefault(); e.stopPropagation(); markMenu(hit, e); return; }
+  if (viewOf) return;
+  let b = blkAt(e);
+  if (tool === 'note' && !b) { const head = e.target.closest('.sec-h'); b = head ? blocks[heads.find((h) => h.el === head)?.next] : null; }
+  if (!b) return;
+  if (tool === 'passage') annotateDialog({ block_id: b.id, kind: 'block' });
+  else if (tool === 'figure') {
+    if (!VISUAL_UNIT.has(b.type)) { showHelp('This tool marks figures and tables. Click a figure or a table.', 4000); return; }
+    annotateDialog({ block_id: b.id, kind: 'block' });
+  } else if (tool === 'note') noteEditor(b, null);
+  else if (tool === 'text' && VISUAL_UNIT.has(b.type)) figurePop(b, e);
+  else return;
   e.preventDefault(); e.stopPropagation();
-  annotateDialog({ block_id: b.id, kind: 'block' });
 }, true);
 
 // Clicking a mark: adjust it, change what it says, or delete it.
@@ -1244,7 +1432,7 @@ function markMenu(a, e) {
 function outsideMenu(e) { if (!e.target.closest('#mark-menu')) closeMarkMenu(); }
 function closeMarkMenu() { $('mark-menu')?.remove(); removeEventListener('pointerdown', outsideMenu, true); }
 
-// Adjust: drag the ends of a highlight; move or resize the box on a figure or
+// Adjust: drag the ends of a highlight; move or resize a box on a figure or
 // table (a whole figure or table starts as a box around all of it); move a
 // whole-passage mark to another passage. The mark is saved again where it now
 // is, and the old one is kept as deleted.
@@ -1286,54 +1474,51 @@ async function replaceMark(a, changes) {
 }
 function adjustMark(a) {
   const b = byId[a.block_id]; if (!b) return;
-  if (a.kind === 'text') return adjustText(a, b);
+  if (a.kind === 'text') return pdfView ? adjustPdfText(a, b) : adjustText(a, b);
   if (a.kind === 'region') return adjustBox(a, b, a.region);
   if (mediaOf(b).length) return adjustBox(a, b, { media: 0, x: 0, y: 0, w: 1, h: 1 });
   adjustBlock(a);
 }
 
 // A highlight: two handles at its ends, dragged to other words of the passage.
-function rangeAt(b, s0, s1) {
-  const r = document.createRange(); let pos = 0, started = false, last = null;
-  for (const n of textNodes(b)) {
-    const len = n.nodeValue.length; last = n;
-    if (!started && s0 <= pos + len) { r.setStart(n, Math.max(0, s0 - pos)); started = true; }
-    if (started && s1 <= pos + len) { r.setEnd(n, Math.max(0, s1 - pos)); return r; }
-    pos += len;
-  }
-  if (last) r.setEnd(last, last.nodeValue.length);
-  return r;
-}
 function caretAt(x, y) {
   if (document.caretPositionFromPoint) { const c = document.caretPositionFromPoint(x, y); return c && { node: c.offsetNode, off: c.offset }; }
   const r = document.caretRangeFromPoint?.(x, y); return r && { node: r.startContainer, off: r.startOffset };
 }
+function handles() {
+  return [el('div', { class: 'adj-handle start', title: 'Drag to change where the mark starts' }), el('div', { class: 'adj-handle end', title: 'Drag to change where the mark ends' })];
+}
+function placeHandles(hs, rects) {
+  if (!rects.length) return;
+  const f = rects[0], l = rects[rects.length - 1];
+  Object.assign(hs[0].style, { left: `${f.left - 7}px`, top: `${f.top}px`, height: `${f.height}px` });
+  Object.assign(hs[1].style, { left: `${l.right - 1}px`, top: `${l.top}px`, height: `${l.height}px` });
+}
+function dragHandles(hs, onMove) {
+  hs.forEach((h, k) => h.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    hs.forEach((x) => { x.style.pointerEvents = 'none'; });
+    const move = (ev) => onMove(k, ev);
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); hs.forEach((x) => { x.style.pointerEvents = ''; }); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  }));
+}
 function adjustText(a, b) {
   let s0 = a.start_offset, s1 = a.end_offset;
-  const hs = [el('div', { class: 'adj-handle start', title: 'Drag to change where the mark starts' }), el('div', { class: 'adj-handle end', title: 'Drag to change where the mark ends' })];
+  const hs = handles();
   const hl = window.Highlight && CSS.highlights ? new Highlight() : null;
   const place = () => {
     const r = rangeAt(b, s0, s1);
     if (hl) { hl.clear(); hl.add(r); }
-    const rects = [...r.getClientRects()].filter((x) => x.width > 0);
-    if (!rects.length) return;
-    const f = rects[0], l = rects[rects.length - 1];
-    Object.assign(hs[0].style, { left: `${f.left - 7}px`, top: `${f.top}px`, height: `${f.height}px` });
-    Object.assign(hs[1].style, { left: `${l.right - 1}px`, top: `${l.top}px`, height: `${l.height}px` });
+    placeHandles(hs, [...r.getClientRects()].filter((x) => x.width > 0));
   };
-  hs.forEach((h, k) => h.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    hs.forEach((x) => { x.style.pointerEvents = 'none'; });
-    const move = (ev) => {
-      const c = caretAt(ev.clientX, ev.clientY);
-      if (!c || !partsOf(b).some((x) => x.contains(c.node)) || c.node.parentElement?.closest(NOT_TEXT)) return;
-      const at = offsetIn(b, c.node, c.off);
-      if (k === 0) s0 = Math.min(at, s1 - 1); else s1 = Math.max(at, s0 + 1);
-      place();
-    };
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); hs.forEach((x) => { x.style.pointerEvents = ''; }); };
-    addEventListener('pointermove', move); addEventListener('pointerup', up);
-  }));
+  dragHandles(hs, (k, ev) => {
+    const c = caretAt(ev.clientX, ev.clientY);
+    if (!c || !partsOf(b).some((x) => x.contains(c.node)) || c.node.parentElement?.closest(NOT_TEXT)) return;
+    const at = offsetIn(b, c.node, c.off);
+    if (k === 0) s0 = Math.min(at, s1 - 1); else s1 = Math.max(at, s0 + 1);
+    place();
+  });
   startAdjust(a, () => { hs.forEach((h) => h.remove()); if (hl) CSS.highlights.delete('adjust'); doc.removeEventListener('scroll', place); removeEventListener('resize', place); });
   if (hl) CSS.highlights.set('adjust', hl);
   document.body.append(...hs);
@@ -1341,7 +1526,39 @@ function adjustText(a, b) {
   place();
   adjustBar('Drag the handles at either end to change the words this mark covers.', async () => {
     if (s0 === a.start_offset && s1 === a.end_offset) return;
-    await replaceMark(a, { start_offset: s0, end_offset: s1, quote: rangeAt(b, s0, s1).toString().trim().slice(0, 4000) });
+    await replaceMark(a, { start_offset: s0, end_offset: s1, quote: rangeAt(b, s0, s1).toString().replace(/\s+/g, ' ').trim().slice(0, 4000) });
+  });
+}
+// On the PDF: the handles move from word to word of the same passage.
+function adjustPdfText(a, b) {
+  const mine = pdfWordsOf(b.index);
+  if (!a.region?.pdf || !mine.length) { adjustBlock(a); return; }
+  let [j0, j1] = a.region.pdf;
+  const hs = handles();
+  const draw = () => {
+    document.querySelectorAll('.ann-hl.adjusting').forEach((n) => n.remove());
+    const lines = pdfLines(b.index, j0, j1);
+    drawBoxes(lines, { ...a, id: '' }, ' adjusting');
+    placeHandles(hs, [...document.querySelectorAll('.ann-hl.adjusting')].map((n) => n.getBoundingClientRect()));
+  };
+  dragHandles(hs, (k, ev) => {
+    const span = document.elementsFromPoint(ev.clientX, ev.clientY).find((n) => n.matches?.('.tl span') && n.dataset.j !== '');
+    const j = span ? +span.dataset.j : null;
+    if (j == null || pdfMap.owner[j] !== b.index) return;
+    if (k === 0) j0 = Math.min(j, j1); else j1 = Math.max(j, j0);
+    draw();
+  });
+  startAdjust(a, () => { hs.forEach((h) => h.remove()); document.querySelectorAll('.ann-hl.adjusting').forEach((n) => n.remove()); doc.removeEventListener('scroll', draw); });
+  document.body.append(...hs);
+  doc.addEventListener('scroll', draw, { passive: true });
+  draw();
+  adjustBar('Drag the handles at either end to change the words this mark covers.', async () => {
+    if (j0 === a.region.pdf[0] && j1 === a.region.pdf[1]) return;
+    const keep = mine.filter((j) => j >= j0 && j <= j1);
+    const before = mine.filter((j) => j < keep[0]).map(wordText).join(' ');
+    const quote = keep.map(wordText).join(' ');
+    const s0 = before ? before.length + 1 : 0;
+    await replaceMark(a, { start_offset: s0, end_offset: s0 + quote.length, quote: quote.slice(0, 4000), region: { pdf: [keep[0], keep[keep.length - 1]] } });
   });
 }
 
@@ -1386,31 +1603,32 @@ function adjustBlock(a) {
   let target = byId[a.block_id];
   const pick = (e) => {
     if (e.target.closest('#adjust-bar')) return;
-    const blk = e.target.closest('.blk'); if (!blk) return;
+    const b = blkAt(e); if (!b) return;
     e.preventDefault(); e.stopPropagation();
     partsOf(target).forEach((x) => x.classList.remove('adj-target'));
-    target = byId[blk.dataset.id]; partsOf(target).forEach((x) => x.classList.add('adj-target'));
+    target = b; partsOf(target).forEach((x) => x.classList.add('adj-target'));
   };
   startAdjust(a, () => { doc.removeEventListener('click', pick, true); partsOf(target).forEach((x) => x.classList.remove('adj-target')); });
   partsOf(target).forEach((x) => x.classList.add('adj-target'));
   doc.addEventListener('click', pick, true);
   adjustBar('Click the passage, equation or table this mark belongs on.', async () => {
     if (target.id === a.block_id) return;
-    await replaceMark(a, { block_id: target.id });
+    await replaceMark(a, { block_id: target.id, kind: 'block', start_offset: null, end_offset: null, quote: null, region: null });
   });
 }
 
-// Region tool: press on a figure or table and drag a box over the part you mean.
-function mediaAt(target) {
-  const blk = target.closest?.('.blk'); if (!blk) return null;
-  const b = byId[blk.dataset.id]; const media = mediaOf(b);
-  const m = media.find((x) => x === target || x.contains(target));
+// Box tool: press on a figure or table and drag a box over the part you mean;
+// a click without dragging offers to mark the whole figure.
+function mediaAt(e) {
+  const b = blkAt(e); if (!b) return null;
+  const media = mediaOf(b);
+  const m = media.find((x) => x === e.target || x.contains(e.target)) || (pdfView ? media.find((x) => { const r = x.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; }) : null);
   return m ? { b, m, mIndex: media.indexOf(m) } : null;
 }
 doc.addEventListener('pointerdown', (e) => {
-  if (!annotating || tool !== 'region' || e.button !== 0 || e.target.closest('.ann-region, .ann-chip, mark.ann, #mark-menu')) return;
-  const hit = mediaAt(e.target);
-  if (!hit) { if (e.target.closest('.blk')) showHelp('Regions are drawn on figures and tables. Use “Highlight text” or a sticky note for text.', 4000); return; }
+  if (!annotating || viewOf || tool !== 'region' || e.button !== 0 || e.target.closest('.ann-region, .ann-chip, #mark-menu, #fig-pop')) return;
+  const hit = mediaAt(e);
+  if (!hit) { if (blkAt(e)) showHelp('Boxes are drawn on figures and tables. For text, use “Words” or a note.', 4000); return; }
   e.preventDefault(); e.stopPropagation();
   const { b, m, mIndex } = hit;
   const host = m.closest('.blk');
@@ -1423,48 +1641,45 @@ doc.addEventListener('pointerdown', (e) => {
     const x = Math.min(Math.max((ev.clientX - c.left) / scale, mBox.x), mBox.x + mBox.w), y = Math.min(Math.max((ev.clientY - c.top) / scale, mBox.y), mBox.y + mBox.h);
     Object.assign(box.style, { left: `${Math.min(x, startPt.x)}px`, top: `${Math.min(y, startPt.y)}px`, width: `${Math.abs(x - startPt.x)}px`, height: `${Math.abs(y - startPt.y)}px` });
   };
-  const up = () => {
+  const up = (ev) => {
     removeEventListener('pointermove', move); removeEventListener('pointerup', up);
     const L = parseFloat(box.style.left), T = parseFloat(box.style.top), W = parseFloat(box.style.width) || 0, H = parseFloat(box.style.height) || 0;
     box.remove();
-    if (W < 6 || H < 6) { showHelp('Drag to draw a box (press, move, let go).', 3000); return; }
+    if (W < 6 || H < 6) { figurePop(b, ev); return; }
     annotateDialog({ block_id: b.id, kind: 'region', region: { media: mIndex, x: (L - mBox.x) / mBox.w, y: (T - mBox.y) / mBox.h, w: W / mBox.w, h: H / mBox.h } });
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 }, true);
 
-// Sticky notes: click a passage or heading with the note tool; the note sits
-// in the margin to the right of the page, level with its passage.
-doc.addEventListener('click', (e) => {
-  if (!annotating || tool !== 'note' || e.target.closest('.ann-chip, .ann-region, mark.ann, .sticky, #note-edit, .mark-tools')) return;
-  const blk = e.target.closest('.blk');
-  const head = !blk && e.target.closest('.sec-h');
-  const b = blk ? byId[blk.dataset.id] : head ? blocks[heads.find((h) => h.el === head)?.next] : null;
-  if (!b) return;
-  e.preventDefault(); e.stopPropagation();
-  noteEditor(b, null);
-}, true);
-function noteTop(b) {
-  const f = fragment(b); if (!f) return null;
-  return f.top - (sheet.getBoundingClientRect().top - (doc.getBoundingClientRect().top - doc.scrollTop));
+// Sticky notes sit in the margin to the right of the page, level with the
+// passage (or the words) they are about.
+function noteTop(b, a = null) {
+  const hl = a?.id != null && document.querySelector(`.ann-hl[data-id="${a.id}"]`);
+  const top = hl ? hl.getBoundingClientRect().top : fragment(b)?.top;
+  if (top == null) return null;
+  const sheetTop = sheet.getBoundingClientRect().top;
+  return hl ? top - sheetTop : top - (sheetTop - (doc.getBoundingClientRect().top - doc.scrollTop));
 }
-function noteEditor(b, existing) {
-  if (viewOf) return;   // read only
+// words: a note about selected words ({start_offset, end_offset, quote, region}).
+function noteEditor(b, existing, words = null) {
+  if (viewOf) { if (existing) toast(`Note: ${existing.note}`, 6000); return; }   // read only
   $('note-edit')?.remove();
+  const quote = words?.quote || existing?.quote || '';
   const text = el('textarea', { rows: 4, placeholder: 'What was hard here?' }, existing?.note || '');
   const box = el('div', { class: 'sticky editing', id: 'note-edit' },
-    el('div', { class: 'small muted' }, `Note beside ${b.label || (b.type === 'paragraph' ? 'this passage' : 'this ' + b.type)}`), text,
+    el('div', { class: 'small muted' }, quote ? `Note on “${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}”` : `Note beside ${b.label || (b.type === 'paragraph' ? 'this passage' : 'this ' + b.type)}`), text,
     el('div', { class: 'row' },
       el('button', { class: 'btn small primary', onclick: async () => {
-        const words = text.value.trim();
-        if (!words) { text.focus(); return; }
-        try { await saveMark({ block_id: b.id, kind: 'note' }, { note: words }, existing); box.remove(); paintAnnotations(); toast('Note saved'); }
+        const said = text.value.trim();
+        if (!said) { text.focus(); return; }
+        const draft = { block_id: b.id, kind: 'note', ...(words ? { start_offset: words.start_offset, end_offset: words.end_offset, quote: words.quote, region: words.region || null } : {}) };
+        try { await saveMark(draft, { note: said }, existing); box.remove(); paintAnnotations(); toast('Note saved'); }
         catch (x) { toast(x.message, 8000); }
       } }, 'Save'),
       el('button', { class: 'btn small', onclick: () => { box.remove(); layoutNotes(); } }, 'Cancel'),
       el('span', { class: 'spacer' }),
       existing ? el('button', { class: 'btn small danger', onclick: () => removeAnnotation(existing) }, 'Delete') : null));
-  box.style.top = `${Math.max(0, noteTop(b) ?? 0)}px`;
+  box.style.top = `${Math.max(0, noteTop(b, existing) ?? 0)}px`;
   box.dataset.block = b.id;
   $('notes').append(box);
   layoutNotes();
@@ -1475,13 +1690,14 @@ function layoutNotes() {
   layer.querySelectorAll('.sticky:not(.editing)').forEach((n) => n.remove());
   const room = doc.clientWidth - sheet.getBoundingClientRect().right;
   layer.classList.toggle('narrow', room < 220);
-  const items = annotations.filter((a) => a.kind === 'note' && byId[a.block_id]).map((a) => ({ a, top: noteTop(byId[a.block_id]) })).filter((x) => x.top != null);
+  const items = annotations.filter((a) => a.kind === 'note' && byId[a.block_id]).map((a) => ({ a, top: noteTop(byId[a.block_id], a) })).filter((x) => x.top != null);
   const edit = $('note-edit');
   if (edit) items.push({ edit, top: noteTop(byId[edit.dataset.block]) ?? 0 });
   items.sort((x, y) => x.top - y.top);
   let bottom = -Infinity;
   for (const it of items) {
-    const n = it.edit || el('div', { class: 'sticky', title: 'Click to edit', onclick: () => noteEditor(byId[it.a.block_id], it.a) }, it.a.note);
+    const n = it.edit || el('div', { class: `sticky${it.a.quote ? ' on-words' : ''}`, title: 'Click to edit', onclick: () => noteEditor(byId[it.a.block_id], it.a) },
+      it.a.quote ? el('div', { class: 'small muted' }, `“${it.a.quote.slice(0, 50)}${it.a.quote.length > 50 ? '…' : ''}”`) : null, it.a.note);
     if (!it.edit) layer.append(n);
     const top = Math.max(it.top, bottom + 8);
     n.style.top = `${top}px`;
@@ -1492,7 +1708,7 @@ function layoutNotes() {
 function renderMarksList() {
   const list = $('marks-list'); list.replaceChildren();
   $('marks-n').textContent = String(annotations.length);
-  if (!annotations.length) { list.append(el('p', { class: 'muted small' }, 'Nothing marked yet. Use the tools at the top: highlight text, mark a region of a figure, or leave a sticky note.')); return; }
+  if (!annotations.length) { list.append(el('p', { class: 'muted small' }, 'Nothing marked yet. Use the tools at the top: mark words, a whole passage, part of a figure or a whole figure, or leave a note.')); return; }
   const sorted = [...annotations].sort((a, b) => (byId[a.block_id]?.index ?? 0) - (byId[b.block_id]?.index ?? 0));
   sorted.forEach((a) => {
     const b = byId[a.block_id]; if (!b) return;
@@ -1508,11 +1724,14 @@ $('btn-marks').onclick = () => { $('marks').hidden = !$('marks').hidden; };
 
 // The tutorial: shown the first time someone marks, skippable, and again from the ? button.
 const TUTORIAL = [
-  { tool: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved.' },
-  { tool: 'text', title: 'Highlight text', body: 'Select words with the mouse and press “Mark selection”, then choose what made them difficult (or write it in your own words). Click an equation or a table to mark all of it. To mark a whole passage, hover over it and press ✎ Mark whole. Click a mark to adjust it or delete it.' },
-  { tool: 'region', title: 'Mark a region', body: 'For figures and tables: drag a box over the part that was hard to understand, or too dense and full of elements, then say what the problem was.' },
-  { tool: 'note', title: 'Sticky note', body: 'Click a passage or heading to leave a note beside it, in your own words, about where and why you got stuck.' },
-  { tool: null, title: 'When you are done', body: 'Everything you mark is listed under “My marks” (click one to go to it). The sections on the left take you to any part of the paper. When you have finished, press Close paper → “I have finished marking”.' },
+  { tool: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved. The toolbox at the top has two groups: four ways to mark what was hard, and two ways to leave a note.' },
+  { tool: 'text', title: 'Mark: Words', body: 'Select words with the mouse (a phrase, a line, a name or a formula) and press “Mark selection”. Then choose what made them difficult, or write it in your own words.' },
+  { tool: 'passage', title: 'Mark: Whole passage', body: 'Click a passage, an equation or a table to mark all of it at once.' },
+  { tool: 'region', title: 'Mark: Part of a figure', body: 'Drag a box over the part of a figure or table that was hard to understand, or too dense and full of elements. Click a figure without dragging to mark the whole figure instead.' },
+  { tool: 'figure', title: 'Mark: Whole figure', body: 'Click a figure or a table to mark all of it, for example a figure you kept coming back to. (Clicking a figure with “Words” or “Part of a figure” offers this too.)' },
+  { tool: 'noteword', title: 'Note: On words', body: 'Select words and press “Add a note” to write, in your own words, what was hard about them. The note appears in the margin, and the words are underlined.' },
+  { tool: 'note', title: 'Note: On a passage', body: 'Click a passage or a heading to leave a note beside it about where and why you got stuck.' },
+  { tool: null, title: 'Changing a mark, and finishing', body: 'Click any mark to adjust it (drag its ends, or move and resize its box), change what it says, or delete it. Everything you mark is listed under “My marks”. When you have finished, press Close paper → “I have finished marking”.' },
 ];
 function showTutorial(k = 0) {
   const t = TUTORIAL[k];
@@ -1579,9 +1798,11 @@ const askLayout = !preview && !annotating && !me.profile?.layout && printed === 
 if (!preview && !annotating && (firstTime || askLayout || P.assignment.familiarity_paper == null)) {
   await welcomeReading({ ask: P.assignment.familiarity_paper == null, askLayout });
 }
+focusMode = !annotating && layout !== 'two';
+document.body.classList.toggle('focus-mode', focusMode);
 render();
-// Two columns while reading: the paper's own PDF (else its web version set on pages).
-if (layout === 'two' && !annotating && cfg.pdf !== false && await buildPdf()) fit();
+// Two columns: the paper's own PDF (else its web version set on pages).
+if (layout === 'two' && cfg.pdf !== false && await buildPdf()) fit();
 else {
   if (layout === 'two') setGeometry();
   fit();
@@ -1623,6 +1844,7 @@ if (focusMode) {
   setFocus(i, startHow);
 } else { showProgress(); markToc(null); }
 inputMethod = 'scroll';
+logView();
 doc.focus({ preventScroll: true });
 let seenTutorial = false;
 try { seenTutorial = !!localStorage.getItem(`tut-marking-${me.id}`); } catch (_) {}

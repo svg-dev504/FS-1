@@ -151,6 +151,7 @@ export function fitFigures(regions, units, words, graphics) {
 const GRAM = 4;
 
 // For each unit, the boxes it covers: Map(unit index -> [{page, x0, y0, x1, y1}]),
+// which unit each word belongs to (owner: word -> unit index, -1 for none),
 // and how much was found. units: the paper's blocks in order ({index, type,
 // text, of}); words: joinWords(...).
 export function placeUnits(units, words) {
@@ -223,7 +224,7 @@ export function placeUnits(units, words) {
   const wordsIn = textUnits.reduce((s, u) => s + textWords(u.text).length, 0);
   const wordsFound = [...found].reduce((s, [i, pos]) => s + pos.filter((p) => owner[p] === i).length, 0);
   return {
-    regions,
+    regions, owner,
     stats: { units: units.length, text_units: textUnits.length, text_units_found: textUnits.filter((u) => found.has(u.index)).length,
       figures: units.filter((u) => u.type === 'figure').length, figures_found: units.filter((u) => u.type === 'figure' && regions.get(u.index)?.some((x) => !x.guessed)).length,
       words: wordsIn, words_found: wordsFound },

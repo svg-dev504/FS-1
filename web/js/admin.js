@@ -5,7 +5,7 @@ import { el, toast } from './ui.js';
 import { fmtDur, hbars, sparkline } from './charts.js';
 import { newPassword, requireRole, signOut } from './sb.js';
 import { Live } from './live.js';
-import { GROUPS, MEASURES, fmtCell, fmtMeasure, glance, nameWithUnit, plural } from './measures.js';
+import { GROUPS, MEASURES, fmtCell, fmtMeasure, forLayout, glance, nameWithUnit, plural } from './measures.js';
 import { activityText, blockNames, clock } from './timeline.js';
 import * as D from './data.js';
 import { loadPaper } from './paper.js';
@@ -387,18 +387,19 @@ async function pAnalysis(p, body, show, alive) {
   const r = await D.analysis(p.user_id, route.paper, params);
   if (!alive()) return;
   if (chips) body.append(chips);
-  if (!r.visits.length && !r.passage_visits.length) { body.append(card(note('Nothing to analyse yet: they have not read this paper.'))); show(); return; }
+  if (!r.visits.length && !r.passage_visits.length && !(r.screens || []).length) { body.append(card(note('Nothing to analyse yet: they have not read this paper.'))); show(); return; }
   const S = r.summary;
+  const two = S.layout === 'two';      // no card: what was on screen stands in for the passage in focus
   const names = blockNames(r.paper);
   const nm = (id) => names.get(id)?.name || id;
   const secTitle = new Map((r.paper.sections || []).map((x) => [x.id, x.title]));
   const preview = new Map((r.paper.blocks || []).map((x) => [x.id, x.preview || '']));
-  const t0 = Math.min(...[r.visits[0], r.passage_visits[0]].filter(Boolean).map((v) => v.start));
+  const t0 = Math.min(...[r.visits[0], r.passage_visits[0], (r.screens || [])[0]].filter(Boolean).map((v) => v.start));
   const sub = (t) => el('div', { class: 'sub-h' }, t);
   // the measures of one group: what it is, the number, how it is counted
   const measures = (g) => el('div', { class: 'scroll-x' }, el('table', { class: 'data measures' },
     el('thead', {}, el('tr', {}, el('th', {}, 'Measure'), el('th', { class: 'num' }, 'Value'), el('th', {}, 'How it is counted'))),
-    el('tbody', {}, MEASURES.filter((m) => m.group === g).map((m) => {
+    el('tbody', {}, MEASURES.filter((m) => m.group === g && forLayout(m, S.layout)).map((m) => {
       const v = S[m.key], more = m.more ? m.more(S, r.params) : '';
       return el('tr', {}, el('td', {}, el('b', {}, m.name)),
         el('td', { class: 'num' }, fmtMeasure(m, v), m.noun && v != null ? ` ${plural(m.noun, v)}` : ''),
@@ -409,25 +410,37 @@ async function pAnalysis(p, body, show, alive) {
   // A: where the time went, the jumps, the passages read again
   const secBox = el('div');
   const again = r.passages.filter((x) => x.rereads > 0).sort((a, b) => b.rereads - a.rereads || b.active_ms - a.active_ms).slice(0, 10);
+  const gbs = r.go_backs || [];
+  const secName = (sid) => (sid != null ? secTitle.get(sid) || sid : '–');
   const A = group('A',
-    sub('Reading time in each section'), r.passages.length ? secBox : note('No passage-level data for this reading.'),
+    sub(two ? 'Time on screen in each section (each screen’s time shared by the height each section takes on it)' : 'Reading time in each section'),
+    (two ? (r.screens || []).length : r.passages.length) ? secBox : note('No passage-level data for this reading.'),
     sub(`Jumps with the list of sections (${r.jumps.length})`),
     r.jumps.length ? table(['When (into the reading)', 'From', 'To', 'Direction', 'Headings apart (no.)'], r.jumps.map((j) => el('tr', {},
       el('td', { class: 'num' }, clock(j.t - t0)), el('td', {}, j.from_section ? secTitle.get(j.from_section) || j.from_section : '–'),
       el('td', {}, j.to_title || secTitle.get(j.to_section) || j.to_section || '–'),
       el('td', {}, j.dir === 'backward' ? 'back' : j.dir === 'forward' ? 'ahead' : 'same section'), el('td', { class: 'num' }, j.distance != null ? Math.abs(j.distance) : '–'))))
       : note('None.'),
-    again.length ? sub('Passages read again (most return visits first)') : null,
-    again.length ? table(['Passage (hover for its first words)', 'Return visits (×)', 'Time in focus, all visits'], again.map((x) => el('tr', {},
-      el('td', { title: preview.get(x.block) || '' }, nm(x.block)), el('td', { class: 'num' }, x.rereads), el('td', { class: 'num' }, fmtDur(x.active_ms))))) : null);
+    !two && again.length ? sub('Passages read again (most return visits first)') : null,
+    !two && again.length ? table(['Passage (hover for its first words)', 'Return visits (×)', 'Time in focus, all visits'], again.map((x) => el('tr', {},
+      el('td', { title: preview.get(x.block) || '' }, nm(x.block)), el('td', { class: 'num' }, x.rereads), el('td', { class: 'num' }, fmtDur(x.active_ms))))) : null,
+    gbs.length ? sub(`Going back (${gbs.length})`) : null,
+    gbs.length ? table(['When (into the reading)', 'From (the furthest place read)', 'Back to', 'Screens back (no.)', 'Time there', 'Figures it brought on screen', 'Came back'],
+      gbs.map((g) => el('tr', {}, el('td', { class: 'num' }, clock(g.start - t0)), el('td', {}, secName(g.from_section)), el('td', {}, secName(g.to_section)),
+        el('td', { class: 'num' }, g.screens_back), el('td', { class: 'num' }, fmtDur(g.ms)), el('td', {}, g.figures.map(nm).join(', ') || '–'),
+        el('td', {}, g.returned ? 'yes' : 'no')))) : null);
 
   // B: each figure, each table they opened, the passage-figure pairs they went back and forth between
-  const figs = r.figures.filter((f) => f.focus_ms || f.viewer_opens || f.focus_returns);
-  const tabs = (r.tables || []).filter((t) => t.viewer_opens || t.focus_ms);
+  const figs = r.figures.filter((f) => (two ? f.view_ms : f.focus_ms || f.focus_returns) || f.viewer_opens);
+  const tabs = (r.tables || []).filter((t) => t.viewer_opens || (two ? t.view_ms : t.focus_ms));
+  const ms = (v) => (v ? fmtDur(v) : '–');
   const pairs = r.cross_references || [];
   const B = group('B',
     sub('Figures'),
-    figs.length ? table(['Figure', 'In focus (time)', 'Caption in focus (time)', 'Return visits (×)', 'Moves with a passage that mentions it (×)', 'Enlarged (×)', 'In the viewer (time)', 'Zoom steps (×)'],
+    figs.length && two ? table(['Figure', 'On screen (time)', 'Back on screen (×)', 'Gone back to (×)', 'Enlarged (×)', 'In the viewer (time)', 'Zoom steps (×)'],
+      figs.map((f) => el('tr', {}, el('td', {}, nm(f.block)), el('td', { class: 'num' }, ms(f.view_ms)), el('td', { class: 'num' }, f.view_returns || '–'),
+        el('td', { class: 'num' }, f.go_backs || '–'), el('td', { class: 'num' }, f.viewer_opens || '–'), el('td', { class: 'num' }, ms(f.viewer_ms)), el('td', { class: 'num' }, f.zoom_ops || '–'))))
+    : figs.length ? table(['Figure', 'In focus (time)', 'Caption in focus (time)', 'Return visits (×)', 'Moves with a passage that mentions it (×)', 'Enlarged (×)', 'In the viewer (time)', 'Zoom steps (×)'],
       figs.map((f) => el('tr', {}, el('td', {}, nm(f.block)), el('td', { class: 'num' }, f.focus_ms ? fmtDur(f.focus_ms) : '–'),
         el('td', { class: 'num' }, f.caption ? (f.caption_ms ? fmtDur(f.caption_ms) : '–') : 'no caption'), el('td', { class: 'num' }, f.focus_returns || '–'),
         el('td', { class: 'num' }, f.mentioned_moves || '–'), el('td', { class: 'num' }, f.viewer_opens || '–'),
@@ -438,8 +451,8 @@ async function pAnalysis(p, body, show, alive) {
       el('td', { title: preview.get(x.text) || '' }, nm(x.text)), el('td', {}, nm(x.figure)), el('td', { class: 'num' }, x.moves),
       el('td', {}, x.mentioned ? 'yes' : 'no'), el('td', { class: 'num' }, clock(x.start - t0))))) : null,
     tabs.length ? sub('Tables') : null,
-    tabs.length ? table(['Table', 'In focus (time)', 'Return visits (×)', 'Enlarged (×)', 'In the viewer (time)', 'Zoom steps (×)'], tabs.map((t) => el('tr', {},
-      el('td', {}, nm(t.block)), el('td', { class: 'num' }, t.focus_ms ? fmtDur(t.focus_ms) : '–'), el('td', { class: 'num' }, t.focus_returns || '–'),
+    tabs.length ? table(['Table', two ? 'On screen (time)' : 'In focus (time)', two ? 'Back on screen (×)' : 'Return visits (×)', 'Enlarged (×)', 'In the viewer (time)', 'Zoom steps (×)'], tabs.map((t) => el('tr', {},
+      el('td', {}, nm(t.block)), el('td', { class: 'num' }, ms(two ? t.view_ms : t.focus_ms)), el('td', { class: 'num' }, (two ? t.view_returns : t.focus_returns) || '–'),
       el('td', { class: 'num' }, t.viewer_opens || '–'), el('td', { class: 'num' }, t.viewer_ms ? fmtDur(t.viewer_ms) : '–'), el('td', { class: 'num' }, t.zoom_ops || '–')))) : null);
 
   // C: the sittings
@@ -469,23 +482,31 @@ async function pAnalysis(p, body, show, alive) {
   const moment = (ep) => {
     if (ep.kind === 'cross_reference_passage') return `Went back and forth between ${nm(ep.text)} and ${nm(ep.figure)} ${ep.moves} times${ep.mentioned ? ' (the passage mentions it)' : ''}.`;
     if (ep.kind === 're_reading_passage') return `Read ${nm(ep.block)}${ep.section && secTitle.get(ep.section) ? ` (${secTitle.get(ep.section)})` : ''} ${ep.visits} times, ${fmtDur(ep.dwell_ms)} in all.`;
+    if (ep.kind === 'go_back') return `Went back from ${secName(ep.from_section)} to ${secName(ep.to_section)}, ${ep.screens_back} ${plural('screen', ep.screens_back)} up, for ${fmtDur(ep.ms)}${ep.figures.length ? `; it brought ${ep.figures.map(nm).join(', ')} on screen` : ''}${ep.returned ? ', then came back' : ', and did not come back in that sitting'}.`;
     if (ep.kind === 'pause') return `No input for ${fmtDur(ep.ms)}.`;
     if (ep.kind === 'break') return `Closed the paper for ${fmtDur(ep.ms)}${ep.same_day ? '' : ' (until another day)'}${ep.resume_latency_ms != null ? `; first action ${fmtDur(ep.resume_latency_ms)} after opening it again` : ''}.`;
     return null;
   };
   const moments = r.episodes.map((ep) => [ep, moment(ep)]).filter(([, t]) => t);
   const interview = card(h3('To ask about in the interview'),
-    note('Revisits, back-and-forth between a passage and a figure, pauses and breaks, in reading order.'),
+    note('Revisits, going back, back-and-forth between a passage and a figure, pauses and breaks, in reading order.'),
     moments.length ? el('div', { class: 'stack' }, moments.slice(0, 25).map(([ep, t]) => el('div', { class: 'moment' },
       el('span', { class: 'when' }, ep.start != null ? clock(ep.start - t0) : ''), el('span', {}, t)))) : note('None.'));
 
-  const everyMove = el('details', { class: 'card' }, el('summary', {}, el('b', {}, `Every move, in order (${r.moves.length})`)),
-    note(`Each passage, figure, caption or table held in focus at least ${r.params.settle_ms / 1000} s, in reading order: time into the reading, the passage (§3.2 ¶4 is the 4th passage of section 3.2), the kind of move from the one before, and how long it stayed in focus. A line marks each new sitting.`),
-    movesList(r.moves, t0));
+  const screens = r.screens || [];
+  const everyMove = two ? el('details', { class: 'card' }, el('summary', {}, el('b', {}, `Every screen, in order (${screens.length})`)),
+    note(`Each place the screen stayed at least ${r.params.settle_ms / 1000} s, in reading order: time into the reading, the passage at the top of the screen (§3.2 ¶4 is the 4th passage of section 3.2), its section, the figures and tables on screen, and how long it stayed.`),
+    screens.length ? table(['When (into the reading)', 'Sitting (no.)', 'At the top of the screen', 'Section', 'Figures and tables on screen', 'Held (time)'],
+      screens.map((x) => el('tr', {}, el('td', { class: 'num' }, clock(x.start - t0)), el('td', { class: 'num' }, x.sitting ?? '–'), el('td', { title: preview.get(x.top) || '' }, nm(x.top)),
+        el('td', {}, secName(x.section)), el('td', {}, [...x.figures, ...x.tables].map(nm).join(', ') || '–'), el('td', { class: 'num' }, fmtDur(x.active_ms))))) : note('No screen was held long enough.'))
+    : el('details', { class: 'card' }, el('summary', {}, el('b', {}, `Every move, in order (${r.moves.length})`)),
+      note(`Each passage, figure, caption or table held in focus at least ${r.params.settle_ms / 1000} s, in reading order: time into the reading, the passage (§3.2 ¶4 is the 4th passage of section 3.2), the kind of move from the one before, and how long it stayed in focus. A line marks each new sitting.`),
+      movesList(r.moves, t0));
 
   body.append(el('div', { class: 'glance' }, glance(S)), A, B, C, D_, interview, everyMove);
   show();
-  if (r.passages.length) hbars(secBox, r.sections.filter((x) => x.active_ms > 0).map((x) => ({ label: `${x.title || x.section} · ${x.passages_read} of ${x.passages} passages read${x.rereads ? ` · ${x.rereads} read again` : ''}`, value: x.active_ms, cls: 'bar' })), { format: fmtDur });
+  if (two) hbars(secBox, r.sections.filter((x) => x.screen_ms >= 500).map((x) => ({ label: `${x.title || x.section} · ${x.passages} ${plural('passage', x.passages)}`, value: x.screen_ms, cls: 'bar' })), { format: fmtDur });
+  else if (r.passages.length) hbars(secBox, r.sections.filter((x) => x.active_ms > 0).map((x) => ({ label: `${x.title || x.section} · ${x.passages_read} of ${x.passages} passages read${x.rereads ? ` · ${x.rereads} read again` : ''}`, value: x.active_ms, cls: 'bar' })), { format: fmtDur });
 }
 // A table; each header is aligned like the cells under it (numbers right, words left).
 function table(head, rows) {
@@ -683,7 +704,7 @@ async function renderData(alive) {
         el('tbody', {}, rows.map((x) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${x.code}/analysis/${encodeURIComponent(x.paper_id)}`; } },
           el('td', {}, el('b', {}, x.code)), el('td', { title: paperTitle(x.paper_id) }, paperTitle(x.paper_id).slice(0, 28)), el('td', {}, x.condition === 'A' ? 'them' : 'me'), el('td', {}, LAYOUT_SHORT[x.layout] || '–'),
           MEASURES.map((m) => el('td', { class: m.unit === 'text' ? '' : 'num' }, fmtCell(m, x)))))))) : note('No papers assigned yet.'),
-      note('Hover a column name for what it means. Click a row to open that analysis.')));
+      note('Hover a column name for what it means. A dash: that measure does not apply to the layout (the card’s measures in one column, what was on screen in two). Click a row to open that analysis.')));
   mount(alive, node);
 }
 

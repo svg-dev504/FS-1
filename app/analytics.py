@@ -54,7 +54,7 @@ from collections import Counter
 # 'caption', right after the figure), so going between a figure and its caption
 # is a move like any other. Tables and algorithms are read as text.
 VISUAL = {'figure'}
-NON_INTERACTION = {'heartbeat', 'session_end', 'visibility', 'idle_start', 'window', 'resize'}
+NON_INTERACTION = {'heartbeat', 'session_end', 'visibility', 'idle_start', 'window', 'resize', 'view'}
 NOT_A_START = {'session_start', 'figure_close', 'familiarity', 'resize', 'window', 'help'}
 AUTO = {'start', 'restore', 'layout'}
 DEFAULTS = {'settle_ms': 1500, 'pause_s': 120, 'lookback_min_pages': 2}
@@ -392,6 +392,117 @@ def settle(visits, settle_ms, field='page'):
     return out
 
 
+# What was on screen ('view' events, logged each time the screen stops
+# moving; in two columns the only record of where they read, since there is no
+# card). A screen is a view held at least settle_ms of active time. A unit is
+# *on* a screen when at least half of it is visible or it fills at least 40% of
+# the screen's height. y, h: where the screen is in the paper and how much of
+# it it shows (fractions of the paper's length).
+ON_SCREEN = {'unit_share': 0.5, 'screen_share': 0.4}
+
+
+def build_view_visits(events):
+    """Cut the events into views (what was on screen), each with its active time."""
+    k = [0]
+
+    def key_of(e, d):
+        if e['type'] != 'view':
+            return None
+        k[0] += 1
+        return k[0]
+    return _visits(events, key_of, 'n')
+
+
+def screens_of(events, pi, settle_ms, sitting_of):
+    views = [e for e in events if e['type'] == 'view']
+    vvisits = build_view_visits(events)
+    type_of = {b['id']: b['type'] for b in pi['blocks']}
+    sec_of = {b['id']: b.get('section') for b in pi['blocks']}
+    screens = []
+    for v in vvisits:
+        if v['active_ms'] < settle_ms:
+            continue
+        e = views[v['n'] - 1]
+        d = e.get('data') or {}
+        if not _is_num(d.get('y')) or not _is_num(d.get('h')) or d['h'] <= 0:
+            continue
+        units = [u for u in (d.get('units') if isinstance(d.get('units'), list) else [])
+                 if isinstance(u, list) and len(u) >= 3 and u[0] in type_of and _is_num(u[1]) and _is_num(u[2])]
+        if not units:
+            continue
+        on = [u[0] for u in units if u[1] >= ON_SCREEN['unit_share'] or u[2] >= ON_SCREEN['screen_share']]
+        top = e.get('block_id') if e.get('block_id') in type_of else units[0][0]
+        screens.append({'start': v['start'], 'end': v['end'], 'active_ms': v['active_ms'], 'session': v['session'],
+                        'sitting': sitting_of.get(v['session']), 'y': d['y'], 'h': d['h'], 'top': top, 'section': sec_of.get(top),
+                        'units': on, 'figures': [i for i in on if type_of[i] in VISUAL], 'tables': [i for i in on if type_of[i] == 'table'],
+                        'weights': [(u[0], u[2]) for u in units]})
+    # moves of the screen, and moves back up the paper (by more than a quarter of a screen)
+    moves = back = 0
+    for i in range(1, len(screens)):
+        a, b = screens[i - 1], screens[i]
+        if a['session'] != b['session']:
+            continue
+        moves += 1
+        if a['y'] - b['y'] > 0.25 * b['h']:
+            back += 1
+    # going back: to a part of the paper entirely above the furthest screen read
+    # so far, until they come back to it (or the sitting ends). What it brings on
+    # screen that was not on the furthest screen is what they went back to.
+    go_backs = []
+    frontier = front = ep = None
+    for s in screens:
+        if ep is not None and (s['session'] != ep['session'] or s['y'] + s['h'] >= ep['frontier']):
+            ep['returned'] = s['session'] == ep['session']
+            go_backs.append(ep)
+            ep = None
+        if ep is None and frontier is not None and s['y'] + s['h'] < frontier:
+            ep = {'kind': 'go_back', 'session': s['session'], 'frontier': frontier, 'from_block': front['top'], 'from_section': front['section'],
+                  'to_block': s['top'], 'to_section': s['section'], 'start': s['start'], 'end': s['end'], 'ms': 0, 'screens': 0,
+                  'screens_back': 0, 'figures': [], 'tables': [], 'returned': False}
+        if ep is not None:
+            ep['end'] = s['end']
+            ep['ms'] += s['active_ms']
+            ep['screens'] += 1
+            ep['screens_back'] = max(ep['screens_back'], (ep['frontier'] - s['y']) / s['h'])
+            for f in s['figures']:
+                if f not in front['figures'] and f not in ep['figures']:
+                    ep['figures'].append(f)
+            for t in s['tables']:
+                if t not in front['tables'] and t not in ep['tables']:
+                    ep['tables'].append(t)
+        if frontier is None or s['y'] > frontier:
+            frontier, front = s['y'], s
+    if ep is not None:
+        go_backs.append(ep)
+    for g in go_backs:
+        g['screens_back'] = round(g['screens_back'], 1)
+        del g['frontier'], g['session']
+
+    def on_screen(uid, field):
+        ms = appear = 0
+        was = False
+        for s in screens:
+            is_on = uid in s[field]
+            if is_on:
+                ms += s['active_ms']
+            if is_on and not was:
+                appear += 1
+            was = is_on
+        return {'view_ms': ms, 'view_returns': max(0, appear - 1), 'go_backs': sum(1 for g in go_backs if uid in g[field])}
+
+    # time per section: each screen's time shared among the sections on it, by the height they take
+    sec_ms = Counter()
+    for s in screens:
+        total = sum(w for _, w in s['weights'])
+        if total <= 0:
+            continue
+        for uid, w in s['weights']:
+            sec_ms[sec_of.get(uid)] += (s['active_ms'] * w) / total
+    seen = {u for s in screens for u in s['units']}
+    return {'vvisits': vvisits, 'screens': screens, 'moves': moves, 'back': back, 'go_backs': go_backs,
+            'on_screen': on_screen, 'sec_ms': sec_ms, 'seen': seen}
+
+
 def _is_interaction(e):
     return (e['type'] not in NON_INTERACTION and e['type'] != 'session_start'
             and not (e['type'] == 'page' and (e.get('data') or {}).get('method') in AUTO))
@@ -591,7 +702,9 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         dwell_page[v['page']] += v['active_ms']
     # Reading time: while a passage is in focus (and the paper is in view and in use).
     pvisits = build_passage_visits(events)
-    active_ms = sum(v['active_ms'] for v in pvisits)
+    # (two columns have no card: reading time is then the time a screen was held)
+    time_visits = pvisits if pvisits else build_view_visits(events)
+    active_ms = sum(v['active_ms'] for v in time_visits)
     # Only the two-column layout (and the earlier page reader) has pages.
     paged = len(visits) > 0
 
@@ -645,7 +758,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
             for i in range(max(0, rg[0]), min(rg[1], len(pi['blocks']) - 1) + 1):
                 page_of.setdefault(pi['blocks'][i]['id'], pg)
     sec_of = {b['id']: b.get('section') for b in pi['blocks']}
-    sitting_list = _sittings(events, pvisits)
+    sitting_list = _sittings(events, time_visits)
+    S = screens_of(events, pi, p['settle_ms'], {s['session']: s['n'] for s in sitting_list})
     moves = traversal(events, pi, pvisits, p['settle_ms'], {s['session']: s['n'] for s in sitting_list})
     names = unit_names(pi)
     for x in moves:
@@ -674,7 +788,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         if read_count[b['id']]:
             sec_read[b.get('section')] += 1
     sections = [{'section': sid, 'title': s.get('title'), 'level': s.get('level'), 'active_ms': round(sec_dwell[sid]),
-                 'passages': sec_total[sid], 'passages_read': sec_read[sid], 'visits': sec_visits[sid], 'rereads': sec_rereads[sid]}
+                 'passages': sec_total[sid], 'passages_read': sec_read[sid], 'visits': sec_visits[sid], 'rereads': sec_rereads[sid],
+                 'screen_ms': round(S['sec_ms'][sid])}
                 for sid, s in pi['sections'].items() if sec_total[sid]]
     top = None
     for x in sections:
@@ -699,12 +814,12 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
                         'caption_switches': switches[b['id']],
                         'focus_returns': reread_count[b['id']], 'mentioned_moves': mention_moves[b['id']],
                         'first_seen_before_citing_text': (vs[0]['start'] < first_cite['start'])
-                        if vs and first_cite else None})
+                        if vs and first_cite else None, **S['on_screen'](b['id'], 'figures')})
 
     # B. tables: in focus, enlarged in the viewer, zoomed there
     tables = [{'block': b['id'], 'label': b.get('label'), 'focus_ms': round(dwell_block[b['id']]),
                'focus_returns': reread_count[b['id']], 'viewer_opens': opens[b['id']], 'viewer_ms': viewer[b['id']],
-               'zoom_ops': fig_zooms[b['id']]} for b in pi['blocks'] if b['type'] == 'table']
+               'zoom_ops': fig_zooms[b['id']], **S['on_screen'](b['id'], 'tables')} for b in pi['blocks'] if b['type'] == 'table']
 
     # B. repeated cross-referencing: the same passage and figure, moved between
     # (either way, one straight after the other) at least twice
@@ -785,7 +900,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'zoom_ops_page': m['zoom_ops_page'], 'zoom_magnitude_page': round(m['zoom_magnitude_page'], 2),
         'nav_button': m['via_button'], 'nav_key': m['via_key'], 'nav_wheel': m['via_wheel'], 'nav_swipe': m['via_swipe'],
         'nav_search': m['via_search'], 'nav_marks': m['via_marks'], 'searches': m['searches'], 'ref_clicks': m['ref_clicks'],
-        'figures_total': n_visual, 'figures_seen': sum(1 for f in figures if f['visits'] or f['viewer_opens'] or f['focus_ms']),
+        'figures_total': n_visual, 'figures_seen': sum(1 for f in figures if f['visits'] or f['viewer_opens'] or f['focus_ms'] or f['view_ms']),
         'figure_revisits': if_paged(sum(f['revisits'] for f in figures)),
         **_top_figure(figures, names, 'viewer_opens', 'most_enlarged'),
         **_top_figure(figures, names, 'focus_returns', 'most_returned'),
@@ -819,8 +934,15 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'moves_figure_to_figure': m['moves_figure_to_figure'], 'figure_caption_switches': m['figure_caption_switches'],
         'moves_to_figure_mentioned': m['moves_to_figure_mentioned'], 'moves_to_text_mentioned': m['moves_to_text_mentioned'],
         'traversal': traversal_text(moves),
+        'screens': len(S['screens']), 'screen_moves': S['moves'], 'screen_moves_back': S['back'],
+        'screen_moves_per_min': round(S['moves'] / (active_ms / 60000), 1) if active_ms else None, 'passages_seen': len(S['seen']),
+        'go_backs': len(S['go_backs']), 'go_back_s': round(sum(g['ms'] for g in S['go_backs']) / 1000, 1),
+        'go_backs_returned': sum(1 for g in S['go_backs'] if g['returned']),
+        'go_backs_to_figure': sum(1 for g in S['go_backs'] if g['figures']),
+        'figures_gone_back_to': sum(1 for f in figures if f['go_backs']), 'repeated_figure_go_backs': sum(1 for f in figures if f['go_backs'] >= 2),
+        'figure_view_s': round(sum(f['view_ms'] for f in figures) / 1000, 1), 'figure_view_returns': sum(f['view_returns'] for f in figures),
     }
-    episodes = sorted(crossrefs + [dict(c) for c in cross_passage] + lbs + rereads + brks + long_pauses, key=lambda e: e.get('start') or 0)
+    episodes = sorted(crossrefs + [dict(c) for c in cross_passage] + [dict(g) for g in S['go_backs']] + lbs + rereads + brks + long_pauses, key=lambda e: e.get('start') or 0)
     for i, e in enumerate(episodes):
         e['id'] = f'E{i + 1}'
 
@@ -842,4 +964,6 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'visits': [pick(v, ['page', 'start', 'end', 'active_ms', 'method', 'session']) for v in visits],
         'settled': [pick(v, ['page', 'start', 'end', 'active_ms', 'method']) for v in settled],
         'pauses': pauses, 'resumptions': resumptions, 'zooms': zooms, 'episodes': episodes, 'moves': moves, 'jumps': jumps,
+        'screens': [pick(s, ['start', 'end', 'active_ms', 'sitting', 'y', 'h', 'top', 'section', 'units', 'figures', 'tables']) for s in S['screens']],
+        'go_backs': [dict(g) for g in S['go_backs']],
     }

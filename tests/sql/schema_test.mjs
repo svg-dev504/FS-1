@@ -67,6 +67,9 @@ try {
   process.exit(1);
 }
 ok(true, 'schema runs twice');
+// the newest update, as run on its own in Supabase, applies cleanly to the full schema
+await db.exec(readFileSync(new URL('../../supabase/update_screen_view.sql', import.meta.url), 'utf8'));
+ok(true, 'update_screen_view.sql runs on the full schema');
 
 // ---------- registration
 await db.query(`update public.study_settings set value = 'garden-42' where key = 'enroll_code'`);
@@ -181,6 +184,11 @@ await as('authenticated', u1.id, async () => {
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 7, 1800, 'page', 'b0009', '{"page": 4, "n_pages": 12, "from": 3, "method": "key"}')`, [sid]);
   const pg = await rows(`select last_block, last_page, n_pages from public.my_papers() where paper_id = 'alpha'`);
   ok(pg[0].last_block === 'b0009' && pg[0].last_page === 4 && pg[0].n_pages === 12, 'page event records the page to resume on');
+  // what is on screen: with no card (two columns) the passage at the top of the screen is where reading resumes; with a card it is not
+  await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 90, 1850, 'view', 'b0011', '{"y": 0.2, "h": 0.05, "units": [["b0011", 1, 0.3]], "focus": null}')`, [sid]);
+  ok((await rows(`select last_block from public.my_papers() where paper_id = 'alpha'`))[0].last_block === 'b0011', 'a view event with no card records where reading resumes');
+  await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 91, 1860, 'view', 'b0012', '{"y": 0.3, "h": 0.05, "units": [], "focus": "b0011"}')`, [sid]);
+  ok((await rows(`select last_block from public.my_papers() where paper_id = 'alpha'`))[0].last_block === 'b0011', 'a view event while a card is shown leaves the resume position to the card');
   ok(await fails(`select public.finish_reading('alpha')`, [], /last page first/), 'reading cannot be finished before the last page');
   ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('alpha', 'b1', 'block', 'x')`, [], /after finishing reading/), 'no marks while reading');
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 8, 1900, 'page', 'b0099', '{"page": 12, "n_pages": 12, "from": 11, "method": "key"}')`, [sid]);
@@ -279,7 +287,7 @@ await as('authenticated', adminUser, async () => {
 
 // ---------- admin powers
 await as('authenticated', adminUser, async () => {
-  ok((await rows(`select * from public.events`)).length === 7, 'admin reads all events');
+  ok((await rows(`select * from public.events`)).length === 9, 'admin reads all events');
   ok((await rows(`select value from public.study_settings`))[0].value === 'garden-42', 'admin reads the study code');
   await db.query(`insert into public.annotation_codes values ($1, '["terminology"]', 'ask about it')`, [globalThis.markId]);
   await db.query(`update public.participants set phase = 'annotation' where code = 'P01'`);

@@ -6,8 +6,10 @@ on the web: **one long scrolling page** with the paper's **sections listed
 beside it**, on a white page. Papers printed in two columns can also be read
 as the paper's own **PDF**, page after page (**two columns**); the participant
 chooses once, the first time they open such a paper. Papers printed in one
-column are always shown in one column. A light **card marks the passage they are on**; nothing
-is blurred. Picking a section in the list jumps there and is recorded as a
+column are always shown in one column. In one column a light **card marks the
+passage they are on**; two columns have no card (with two columns side by side,
+which one is being read cannot be known), and what is on screen is recorded
+instead. Nothing is blurred. Picking a section in the list jumps there and is recorded as a
 jump; there are no clickable references, so every other move is scrolling.
 Reading time is tied to each passage and its section. Researchers watch live on
 a participant's page, get alarms per participant, and export everything for
@@ -34,7 +36,8 @@ phase are filled in by the database from the session, never by the browser.
 | Plan measure | Event(s) | Computed (`web/js/analytics.js` = `app/analytics.py`) as |
 |---|---|---|
 | Section list | `section_jump` (`to_section`, `to_title`, `level`, `from_section`, `from_block`, `distance` in sections, `dir`), `toc_open` (narrow screens) | jumps; back / ahead; different sections picked; the section picked most. Dashboard: *Jumps with the list of sections*; export: `jumps.csv` |
-| Scrolling, passage dwell, re-reading | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar), list; `via: list` after a jump; `section`; `column` in two columns), `scroll` (`wheel_dy`) | passage changes by scrolling, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
+| Scrolling, passage dwell, re-reading (one column) | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar), list; `via: list` after a jump; `section`), `scroll` (`wheel_dy`) | passage changes by scrolling, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
+| What is on screen (both layouts; the only record of where they read in two columns) | `view` each time the screen stops moving (`y`, `h`: where the screen is in the paper and how much it shows, as fractions of its length; `units`: `[id, share of the unit on screen, share of the screen's height it takes]`; `page`; `focus`: the card's passage or null; `block_id`: the first non-empty passage starting on screen) | screens (a view held at least the settle time); moves of the screen and moves back up (more than a quarter of a screen); **going back**: a screen entirely above the furthest place read so far, until they return there (from and to which section, how many screens back, figures and tables it brought on screen, whether they came back); per figure and table: time on screen, back on screen, gone back to (a unit is on screen when at least half of it shows or it fills 40% of the screen's height); time on screen per section. Dashboard: *Going back*, *Every screen*; export: `screens.csv`, `going_back.csv` |
 | Reaching the end | `reached_end` | needed before *I have finished reading* |
 | Layout | `session_start` (`layout`: one / two; `n_units`), `page` (two columns only: the page under the reading line) | one or two columns. Pages only say where something sits; nothing is measured by page |
 | Zoom (page vs figure vs table) | `zoom` (`target` page / figure / table, `from`, `to`, `method`), `pan` | count and magnitude (Σ\|log2 ratio\|), separately for the page, figures and tables |
@@ -81,25 +84,28 @@ first part keeps the block's id.
   the other, scaled to the window. Every passage, caption, table, equation and
   figure of the web version is found on the PDF's pages by its words
   (`web/js/pdfmap.js`; a figure is the picture above or below its caption), so
-  the card moves over the PDF from passage to passage and all measures stay
-  the same in both layouts. The PDF is kept with the paper when it is added
+  marks can be made on it and a click on a figure opens the viewer. The PDF is kept with the paper when it is added
   (`paper.pdf`; papers added before this are given theirs the next time they
   are added to someone, and until then the reader takes it from arXiv). If the
   PDF cannot be loaded or fewer than 60% of the passages are found on it, the
   reader sets the web version on two-column pages instead; `session_start`
   records which (`pdf`: found passages, figures, words). Marking (step 2) and
-  the annotated copy in two columns use pages set from the web version, since
-  marks point at its words.
+  the annotated copy in two columns are on the PDF's pages too: while marking,
+  each page gets a layer of the PDF's words (transparent, selectable), and a
+  mark on words is kept as the words it covers (`region.pdf`: first and last
+  word of the PDF) as well as character offsets and the quote, so it is drawn
+  on the printed lines. Marks made in one layout are not drawn on the other
+  (their chips still show which passage they are on).
 * **Reading phase**: the paper is one page that scrolls freely (wheel,
   trackpad, touch, keys), centred in the window, with the list of sections in
-  the left margin (a drawer on narrow screens) showing where they are. The
-  passage under the reading line (a little above the middle of the window) is
-  the one in focus and has a light card around it (the same card in both
-  layouts). In two columns the card goes down the left column, then the right
-  one, as a printed page is read: once the last passage of the left column has
-  been in focus, scrolling back up goes on to the top of the right column; a new
-  page starts in its left column; clicking a column moves the card there.
-  Picking a section in the list goes straight to
+  the left margin (a drawer on narrow screens) showing where they are. In one
+  column the passage under the reading line (a little above the middle of the
+  window) is the one in focus and has a light card around it. Two columns have
+  no card: when someone scrolls back from page 3 to page 2, whether they want
+  its left or its right column cannot be known, so a card there would be a
+  guess. What is on screen is logged instead (`view`), in both layouts, and the
+  two-column measures are built from it (*going back* rather than *moves back*,
+  figures *on screen* rather than *in focus*). Picking a section in the list goes straight to
   it. A bar along the top shows how far through the paper they are. There is
   no search (Ctrl+F is blocked; the attempt is logged) and no clickable
   references. Click a figure or a table (or its ⤢ button) for the zoom/pan
@@ -110,10 +116,15 @@ first part keeps the block's id.
   now* (keeps their place; opening it again continues there as a new sitting)
   and, once they have reached the end of the paper, *I have finished reading*. That
   opens step 2, marking: the same paper in the same layout, with an orange frame,
-  a small toolbox at the top (highlight text and choose the kind of difficulty;
-  click an equation or a table to mark all of it; draw a box on a figure or
-  table — hard to understand, too dense, …; sticky notes beside a passage) and a
-  short tutorial that can be skipped. The progress bar stays at the top. Clicking
+  a toolbox at the top in two groups — **Mark**: *Words* (select words or lines),
+  *Whole passage* (click a paragraph, an equation or a table), *Part of a figure*
+  (draw a box), *Whole figure* (click it; clicking a figure with *Words* or
+  *Part of a figure* also offers *Mark the whole figure*); **Note**: *On words*
+  (select words, then write) and *On a passage* (click it) — and a tutorial with
+  a step for every tool, which can be skipped. Each mark gets a kind of
+  difficulty (hard to understand, too dense, …). A highlight is drawn as boxes
+  behind the lines it covers, between the lines of text, never inside the
+  words, so equations and names keep their layout. The progress bar stays at the top. Clicking
   a mark offers **Adjust** (drag the ends of a highlight; move or resize a box —
   a whole figure or table becomes a box that can be shrunk; move a whole-passage
   mark to another passage), **Change what it says** and **Delete**. An adjusted
@@ -157,7 +168,14 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     pauses, time to resume; the sittings), D what they marked as difficult (by
     kind, by section, every mark); then the moments to ask about in the
     interview and, folded, every move in order. Each measure has its value
-    with its unit and how it is counted.
+    with its unit and how it is counted. For a two-column reading (no card)
+    the measures of the card are replaced by those of what was on screen:
+    moves of the screen, going back (a table: when, from and to which section,
+    screens back, time, figures it brought on screen, whether they came back),
+    going back to a figure, repeated going back to a figure, figures back on
+    screen, time with figures on screen; time on screen per section; and,
+    folded, every screen in order. In the side-by-side table and the CSV a
+    measure that does not apply to the layout is a dash (blank in the CSV).
 * **Paper list**: every paper added so far, by arXiv ID, to assign from.
 * **Data**: download everything (one folder per participant, one per paper
   inside it: a summary, sittings, jumps, passages, sections, moves, figures, marks,
@@ -173,7 +191,7 @@ participants they are assigned to. The site holds only the public anon key.
 ## Tests
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -t .      # measures, importer, agent checks
-.venv\Scripts\python.exe tests\js\make_fixtures.py; node tests\js\parity.mjs   # browser = Python, 262 streams
+.venv\Scripts\python.exe tests\js\make_fixtures.py; node tests\js\parity.mjs   # browser = Python, 322 streams
 cd tests\sql; npm install; node schema_test.mjs                   # schema + permissions in real Postgres (PGlite)
 cd tests\js; npm install; node pdfmap_check.mjs                    # passages found on the PDF pages
 ```
@@ -197,7 +215,8 @@ The dashboard can be tried the same way: record a reading with the test reader
 ```
 web/                 the website (GitHub Pages): pages, css/, js/ (sb, reader, logger, live, data, analytics, charts)
 web/config.js        Supabase URL + anon key, reader options
-supabase/            schema.sql (tables, RLS, functions, storage, realtime), phone_alerts.sql (optional)
+supabase/            schema.sql (tables, RLS, functions, storage, realtime), phone_alerts.sql (optional),
+                     update_*.sql (each change to a running database, to run once in Supabase; also in schema.sql)
 scripts/             import_arxiv.py, import_pdf.py (docling), agent_note.py, dev_server.py
 app/                 Python library for the scripts: analytics, ingest, agent (+ prompts/)
 analysis/analyze.py  export zip → CSV tables

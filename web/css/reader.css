@@ -168,11 +168,24 @@ math { font-size: 1.05em; }
 .help { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; background: var(--toast-bg); color: var(--toast-ink); padding: 8px 14px; border-radius: 999px; z-index: 50; opacity: .92; max-width: calc(100vw - 32px); text-align: center; }
 
 /* Annotation */
-mark.ann { background: color-mix(in srgb, var(--c) 28%, transparent); border-bottom: 2px solid var(--c); color: inherit; padding: 0 1px; cursor: pointer; }
+/* Marks on words: one box per line, behind the words (the paper's own text is never wrapped) */
+body.annotating .blk { isolation: isolate; }
+.ann-hl { position: absolute; pointer-events: none; z-index: -1; border-radius: 3px; background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: inset 0 -2px 0 var(--c); }
+.ann-hl.note { background: color-mix(in srgb, var(--note) 45%, transparent); box-shadow: inset 0 -2px 0 #b38a00; }
+.ann-hl.adjusting { background: color-mix(in srgb, var(--mark) 35%, transparent); box-shadow: none; }
+/* the PDF while marking: its words as clear text over the page, the marks under them */
+.pg.pdf .pdf-marks { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
+.pg.pdf .pdf-marks .ann-hl { z-index: auto; }
+.pg.pdf .tl { position: absolute; inset: 0; z-index: 2; line-height: 1; }
+.pg.pdf .tl span { position: absolute; white-space: pre; color: transparent; transform-origin: 0 0; font-family: sans-serif; cursor: text; }
+.pg.pdf .tl span::selection { background: rgba(47, 93, 138, .32); color: transparent; }
+body.annotating:not([data-tool=text]):not([data-tool=noteword]):not([data-tool=adjust]) .pg.pdf .tl { pointer-events: none; }
+.pg.pdf .blk.pdfbox.ann-block { background: color-mix(in srgb, var(--c) 22%, transparent); box-shadow: inset 3px 0 0 var(--c); mix-blend-mode: multiply; }
+.pg.pdf .blk.pdfbox .ann-chips { font-size: 1rem; line-height: 1.2; }
 .ann-region { position: absolute; border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); border-radius: 3px; cursor: pointer; z-index: 2; }
 .ann-chips { position: absolute; top: -12px; right: 10px; display: flex; gap: 4px; z-index: 3; }
 .ann-chip { font-family: var(--sans); font-size: .72rem; background: var(--c); color: #fff; border-radius: 999px; padding: 1px 8px; cursor: pointer; white-space: nowrap; }
-.blk.ann-block { border-left-color: var(--c) !important; }
+.blk.ann-block { background: color-mix(in srgb, var(--c) 12%, transparent); border-left-color: var(--c) !important; }
 .blk .mark-tools { position: absolute; top: 8px; right: 8px; display: none; gap: 4px; font-family: var(--sans); z-index: 4; }
 body.annotating[data-tool=text] .blk:hover .mark-tools { display: inline-flex; }
 body.annotating .blk .enlarge { right: auto; left: 4px; }
@@ -181,7 +194,7 @@ body.annotating .blk .enlarge { right: auto; left: 4px; }
 .mark-menu { position: fixed; z-index: 46; display: flex; flex-direction: column; gap: 4px; padding: 8px; min-width: 200px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-family: var(--sans); }
 .mark-menu .btn { justify-content: flex-start; }
 .mark-menu .mm-head { border-left: 4px solid var(--c); padding: 2px 8px; margin-bottom: 2px; font-weight: 600; }
-.adjust-bar { position: fixed; top: 116px; left: 50%; transform: translateX(-50%); z-index: 44; display: flex; gap: 10px; align-items: center; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--toast-bg); color: var(--toast-ink); font-family: var(--sans); font-size: .9rem; box-shadow: var(--shadow); max-width: calc(100vw - 24px); }
+.adjust-bar { position: fixed; top: 150px; left: 50%; transform: translateX(-50%); z-index: 44; display: flex; gap: 10px; align-items: center; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--toast-bg); color: var(--toast-ink); font-family: var(--sans); font-size: .9rem; box-shadow: var(--shadow); max-width: calc(100vw - 24px); }
 ::highlight(adjust) { background-color: color-mix(in srgb, var(--mark) 35%, transparent); }
 .adj-handle { position: fixed; width: 8px; z-index: 43; cursor: ew-resize; background: var(--mark); border-radius: 3px; touch-action: none; }
 .adj-handle::after { content: ''; position: absolute; left: -4px; width: 16px; height: 16px; border-radius: 50%; background: var(--mark); }
@@ -196,11 +209,17 @@ body[data-tool=adjust] .blk { cursor: pointer; }
 .region-draw { position: absolute; border: 2px dashed var(--accent); background: rgba(47,93,138,.12); pointer-events: none; z-index: 5; }
 body.annotating[data-tool=region] .blk :is(img, svg, .ltx_tabular, table) { cursor: crosshair; }
 body.annotating[data-tool=region] .blk :is(img, svg, .ltx_tabular, table):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
-body.annotating[data-tool=text] .blk:is([data-type=equation], [data-type=table]) { cursor: pointer; user-select: none; }
-body.annotating[data-tool=text] .blk:is([data-type=equation], [data-type=table]):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
-body.annotating .blk:is([data-type=equation], [data-type=table]) .mark-tools { display: none !important; }
+/* what each tool works on, when the pointer is over it */
+body.annotating[data-tool=passage] .blk { cursor: pointer; }
+body.annotating[data-tool=passage] .blk:hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
+body.annotating[data-tool=figure] .blk:is([data-type=figure], [data-type=table], [data-type=algorithm]) { cursor: pointer; }
+body.annotating[data-tool=figure] .blk:is([data-type=figure], [data-type=table], [data-type=algorithm]):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
+body.annotating[data-tool=region] .pdfbox:is([data-type=figure], [data-type=table], [data-type=algorithm]) { cursor: crosshair; }
+body.annotating[data-tool=region] .pdfbox:is([data-type=figure], [data-type=table], [data-type=algorithm]):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
+body.annotating[data-tool=text] .blk[data-type=figure] img { cursor: pointer; }
 body.annotating[data-tool=note] .blk, body.annotating[data-tool=note] .sec-h { cursor: copy; }
 body.annotating[data-tool=note] :is(.blk, .sec-h):hover { background: color-mix(in srgb, var(--note) 22%, transparent); }
+body.annotating[data-tool=note] .pdfbox:hover { mix-blend-mode: multiply; }
 .labels { display: flex; flex-direction: column; gap: 6px; }
 .labels label { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
 .labels label:has(input:checked) { border-color: var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); }
@@ -236,22 +255,25 @@ body { --mark: #c77700; --mark-soft: color-mix(in srgb, #c77700 13%, var(--surfa
 body.mode-marking .bar { border-bottom: 3px solid var(--mark); }
 body.mode-marking .bar .progress { bottom: -3px; height: 5px; background: color-mix(in srgb, var(--mark) 30%, var(--surface)); }
 body.mode-marking .bar .progress i { background: var(--mark); }
-body.mode-marking .stage { top: 108px; background: color-mix(in srgb, var(--mark) 5%, var(--bg)); }
-body.mode-marking .drawer, body.mode-marking .toc { top: 108px; }
+body.mode-marking .stage { top: 141px; background: color-mix(in srgb, var(--mark) 5%, var(--bg)); }
+body.mode-marking .drawer, body.mode-marking .toc { top: 141px; }
 
-.toolbox { position: fixed; top: 55px; left: 0; right: 0; height: 53px; z-index: 19; display: flex; align-items: center; gap: 18px; padding: 0 18px;
+.toolbox { position: fixed; top: 55px; left: 0; right: 0; height: 86px; box-sizing: border-box; z-index: 19; display: flex; flex-wrap: wrap; align-items: center; align-content: center; column-gap: 18px; row-gap: 4px; padding: 6px 18px;
   background: var(--mark-soft); border-bottom: 1px solid color-mix(in srgb, var(--mark) 30%, var(--line)); }
-.toolbox .tb-tools { display: flex; gap: 8px; }
-.toolbox .tool { appearance: none; font: inherit; font-size: .9rem; display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px; border-radius: 999px;
+.toolbox .tb-tools { display: flex; gap: 14px; flex: 1; min-width: 0; }
+.toolbox .tb-group { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 12px; border-radius: 999px;
+  background: color-mix(in srgb, var(--mark) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--mark) 22%, var(--line)); }
+.toolbox .tb-label { font-family: var(--sans); font-size: .7rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--mark); margin-right: 2px; }
+.toolbox .tool { appearance: none; font: inherit; font-size: .86rem; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; white-space: nowrap;
   border: 1px solid color-mix(in srgb, var(--mark) 35%, var(--line)); background: var(--surface); color: var(--ink); cursor: pointer; }
 .toolbox .tool:hover { border-color: var(--mark); }
 .toolbox .tool.on { background: var(--mark); border-color: var(--mark); color: #fff; font-weight: 600; }
 .toolbox .tool .ic { font-size: 1.05em; line-height: 1; }
-.toolbox .tb-hint { flex: 1; min-width: 0; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toolbox .tb-hint { order: 3; flex-basis: 100%; min-width: 0; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 4px; }
 .toolbox .tool.pulse { box-shadow: 0 0 0 4px color-mix(in srgb, var(--mark) 45%, transparent); animation: tool-pulse 1.2s ease-in-out infinite; }
 @keyframes tool-pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--mark) 20%, transparent); } }
-@media (max-width: 900px) { .toolbox .tb-hint { display: none; } .toolbox { gap: 8px; padding: 0 8px; } .toolbox .tool { padding: 6px 10px; } }
-@media (max-width: 600px) { .toolbox .tool { font-size: 0; gap: 0; } .toolbox .tool .ic { font-size: 1.1rem; } }
+@media (max-width: 1060px) { .toolbox .tool { font-size: 0; gap: 0; padding: 6px 10px; } .toolbox .tool .ic { font-size: 1.05rem; } }
+@media (max-width: 600px) { .toolbox { column-gap: 8px; padding: 6px 8px; } .toolbox .tb-label { display: none; } }
 
 /* sticky notes, in the margin to the right of the page */
 .notes { position: absolute; top: 0; left: calc(100% + 20px); width: 220px; z-index: 6; }
@@ -261,7 +283,8 @@ body.mode-marking .drawer, body.mode-marking .toc { top: 108px; }
 .sticky:hover { transform: none; }
 .sticky.editing { cursor: default; transform: none; display: flex; flex-direction: column; gap: 6px; z-index: 2; }
 .sticky.editing textarea { width: 100%; box-sizing: border-box; min-height: 80px; background: #fffbe6; color: #2b2410; border: 1px solid rgba(0,0,0,.15); border-radius: 4px; font: inherit; }
-.sticky.editing .muted { color: #5c5030; }
+.sticky.editing .muted, .sticky .muted { color: #5c5030; }
+.sticky.on-words { border-left: 4px solid #b38a00; }
 
 /* welcome, instructions and tutorial */
 .modal .card.wide { width: min(640px, 100%); }

@@ -8,7 +8,7 @@
 // 'caption', right after the figure), so going between a figure and its caption
 // is a move like any other. Tables and algorithms are read as text.
 export const VISUAL = new Set(['figure']);
-const NON_INTERACTION = new Set(['heartbeat', 'session_end', 'visibility', 'idle_start', 'window', 'resize']);
+const NON_INTERACTION = new Set(['heartbeat', 'session_end', 'visibility', 'idle_start', 'window', 'resize', 'view']);
 const NOT_A_START = new Set(['session_start', 'figure_close', 'familiarity', 'resize', 'window', 'help']);
 export const AUTO = new Set(['start', 'restore', 'layout']);
 export const DEFAULTS = { settle_ms: 1500, pause_s: 120, lookback_min_pages: 2 };
@@ -314,6 +314,85 @@ export function settle(visits, settleMs, field = 'page') {
   return out;
 }
 
+// What was on screen ('view' events, logged each time the screen stops
+// moving; in two columns the only record of where they read, since there is no
+// card). A screen is a view held at least settle_ms of active time. A unit is
+// *on* a screen when at least half of it is visible or it fills at least 40% of
+// the screen's height. y, h: where the screen is in the paper and how much of
+// it it shows (fractions of the paper's length).
+export const ON_SCREEN = { unit_share: 0.5, screen_share: 0.4 };
+const viewNo = () => { let k = 0; return (e) => (e.type === 'view' ? ++k : null); };
+export function buildViewVisits(events) { return visitsBy(events, viewNo(), 'n'); }
+
+export function screensOf(events, pi, settleMs, sittingOf) {
+  const views = events.filter((e) => e.type === 'view');
+  const vvisits = buildViewVisits(events);
+  const typeOf = new Map(pi.blocks.map((b) => [b.id, b.type]));
+  const secOf = new Map(pi.blocks.map((b) => [b.id, b.section ?? null]));
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const screens = [];
+  for (const v of vvisits) {
+    if (v.active_ms < settleMs) continue;
+    const e = views[v.n - 1], d = e.data || {};
+    if (!num(d.y) || !num(d.h) || d.h <= 0) continue;
+    const units = (Array.isArray(d.units) ? d.units : []).filter((u) => Array.isArray(u) && u.length >= 3 && typeOf.has(u[0]) && num(u[1]) && num(u[2]));
+    if (!units.length) continue;
+    const on = units.filter((u) => u[1] >= ON_SCREEN.unit_share || u[2] >= ON_SCREEN.screen_share).map((u) => u[0]);
+    const top = typeOf.has(e.block_id) ? e.block_id : units[0][0];
+    screens.push({ start: v.start, end: v.end, active_ms: v.active_ms, session: v.session, sitting: sittingOf.get(v.session) ?? null,
+      y: d.y, h: d.h, top, section: secOf.get(top) ?? null, units: on,
+      figures: on.filter((id) => VISUAL.has(typeOf.get(id))), tables: on.filter((id) => typeOf.get(id) === 'table'),
+      weights: units.map((u) => [u[0], u[2]]) });
+  }
+  // moves of the screen, and moves back up the paper (by more than a quarter of a screen)
+  let moves = 0, back = 0;
+  for (let i = 1; i < screens.length; i++) {
+    const a = screens[i - 1], b = screens[i];
+    if (a.session !== b.session) continue;
+    moves += 1;
+    if (a.y - b.y > 0.25 * b.h) back += 1;
+  }
+  // going back: to a part of the paper entirely above the furthest screen read
+  // so far, until they come back to it (or the sitting ends). What it brings on
+  // screen that was not on the furthest screen is what they went back to.
+  const goBacks = [];
+  let frontier = null, front = null, ep = null;
+  for (const s of screens) {
+    if (ep && (s.session !== ep.session || s.y + s.h >= ep.frontier)) {
+      ep.returned = s.session === ep.session;
+      goBacks.push(ep); ep = null;
+    }
+    if (!ep && frontier !== null && s.y + s.h < frontier) {
+      ep = { kind: 'go_back', session: s.session, frontier, from_block: front.top, from_section: front.section, to_block: s.top, to_section: s.section,
+        start: s.start, end: s.end, ms: 0, screens: 0, screens_back: 0, figures: [], tables: [], returned: false };
+    }
+    if (ep) {
+      ep.end = s.end; ep.ms += s.active_ms; ep.screens += 1;
+      ep.screens_back = Math.max(ep.screens_back, (ep.frontier - s.y) / s.h);
+      for (const f of s.figures) if (!front.figures.includes(f) && !ep.figures.includes(f)) ep.figures.push(f);
+      for (const t of s.tables) if (!front.tables.includes(t) && !ep.tables.includes(t)) ep.tables.push(t);
+    }
+    if (frontier === null || s.y > frontier) { frontier = s.y; front = s; }
+  }
+  if (ep) goBacks.push(ep);
+  for (const g of goBacks) { g.screens_back = r1(g.screens_back); delete g.frontier; delete g.session; }
+  // each figure and table: time on screen, coming back on screen, gone back to
+  const onScreen = (id, field) => {
+    let ms = 0, appear = 0, was = false;
+    for (const s of screens) { const is = s[field].includes(id); if (is) ms += s.active_ms; if (is && !was) appear += 1; was = is; }
+    return { view_ms: ms, view_returns: Math.max(0, appear - 1), go_backs: goBacks.filter((g) => g[field].includes(id)).length };
+  };
+  // time per section: each screen's time shared among the sections on it, by the height they take
+  const secMs = new Counter();
+  for (const s of screens) {
+    const total = s.weights.reduce((t, w) => t + w[1], 0);
+    if (total <= 0) continue;
+    for (const [id, w] of s.weights) secMs.add(secOf.get(id) ?? null, (s.active_ms * w) / total);
+  }
+  const seen = new Set(screens.flatMap((s) => s.units));
+  return { vvisits, screens, moves, back, goBacks, onScreen, secMs, seen };
+}
+
 const isInteraction = (e) => !NON_INTERACTION.has(e.type) && e.type !== 'session_start'
   && !(e.type === 'page' && AUTO.has((e.data || {}).method));
 
@@ -480,7 +559,9 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   for (const v of visits) dwellPage.add(v.page, v.active_ms);
   // Reading time: while a passage is in focus (and the paper is in view and in use).
   const pvisits = buildPassageVisits(events);
-  const activeMs = pvisits.reduce((a, v) => a + v.active_ms, 0);
+  // (two columns have no card: reading time is then the time a screen was held)
+  const timeVisits = pvisits.length ? pvisits : buildViewVisits(events);
+  const activeMs = timeVisits.reduce((a, v) => a + v.active_ms, 0);
   // Only the two-column layout (and the earlier page reader) has pages.
   const paged = visits.length > 0;
   const ifPaged = (v) => (paged ? v : null);
@@ -524,7 +605,8 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     for (let i = Math.max(0, rg[0]); i <= Math.min(rg[1], pi.blocks.length - 1); i++) if (!pageOf.has(pi.blocks[i].id)) pageOf.set(pi.blocks[i].id, pg);
   }
   const secOf = new Map(pi.blocks.map((b) => [b.id, b.section ?? null]));
-  const sittingList = sittingsOf(events, pvisits);
+  const sittingList = sittingsOf(events, timeVisits);
+  const S = screensOf(events, pi, P.settle_ms, new Map(sittingList.map((s) => [s.session, s.n])));
   const moves = traversal(events, pi, pvisits, P.settle_ms, new Map(sittingList.map((s) => [s.session, s.n])));
   const names = unitNames(pi);
   for (const x of moves) {
@@ -547,7 +629,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   }
   const sections = [...pi.sections.entries()].filter(([sid]) => secTotal.get(sid)).map(([sid, sec]) => ({
     section: sid, title: sec.title ?? null, level: sec.level ?? null, active_ms: pyRound(secDwell.get(sid)),
-    passages: secTotal.get(sid), passages_read: secRead.get(sid), visits: secVisits.get(sid), rereads: secRereads.get(sid) }));
+    passages: secTotal.get(sid), passages_read: secRead.get(sid), visits: secVisits.get(sid), rereads: secRereads.get(sid), screen_ms: pyRound(S.secMs.get(sid)) }));
   let top = null;
   for (const x of sections) if (x.active_ms > 0 && (top === null || x.active_ms > top.active_ms)) top = x;
 
@@ -566,13 +648,13 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
       focus_ms: pyRound(dwellBlock.get(b.id)), caption: captionOf.get(b.id) ?? null,
       caption_ms: captionOf.has(b.id) ? pyRound(dwellBlock.get(captionOf.get(b.id))) : null, caption_switches: switches.get(b.id),
       focus_returns: rereadCount.get(b.id), mentioned_moves: mentionMoves.get(b.id),
-      first_seen_before_citing_text: vs.length && firstCite ? vs[0].start < firstCite.start : null });
+      first_seen_before_citing_text: vs.length && firstCite ? vs[0].start < firstCite.start : null, ...S.onScreen(b.id, 'figures') });
   }
 
   // B. tables: in focus, enlarged in the viewer, zoomed there
   const tables = pi.blocks.filter((b) => b.type === 'table').map((b) => ({ block: b.id, label: b.label ?? null,
     focus_ms: pyRound(dwellBlock.get(b.id)), focus_returns: rereadCount.get(b.id),
-    viewer_opens: opens.get(b.id), viewer_ms: viewer.get(b.id), zoom_ops: figZooms.get(b.id) }));
+    viewer_opens: opens.get(b.id), viewer_ms: viewer.get(b.id), zoom_ops: figZooms.get(b.id), ...S.onScreen(b.id, 'tables') }));
 
   // B. repeated cross-referencing: the same passage and figure, moved between
   // (either way, one straight after the other) at least twice
@@ -646,7 +728,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     zoom_ops_page: m.get('zoom_ops_page'), zoom_magnitude_page: r2(m.get('zoom_magnitude_page')),
     nav_button: m.get('via_button'), nav_key: m.get('via_key'), nav_wheel: m.get('via_wheel'), nav_swipe: m.get('via_swipe'),
     nav_search: m.get('via_search'), nav_marks: m.get('via_marks'), searches: m.get('searches'), ref_clicks: m.get('ref_clicks'),
-    figures_total: nVisual, figures_seen: figures.filter((f) => f.visits || f.viewer_opens || f.focus_ms).length,
+    figures_total: nVisual, figures_seen: figures.filter((f) => f.visits || f.viewer_opens || f.focus_ms || f.view_ms).length,
     figure_revisits: ifPaged(figures.reduce((s, f) => s + f.revisits, 0)),
     ...topFigure(figures, names, 'viewer_opens', 'most_enlarged'),
     ...topFigure(figures, names, 'focus_returns', 'most_returned'),
@@ -675,9 +757,15 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     moves_figure_to_figure: m.get('moves_figure_to_figure'), figure_caption_switches: m.get('figure_caption_switches'),
     moves_to_figure_mentioned: m.get('moves_to_figure_mentioned'), moves_to_text_mentioned: m.get('moves_to_text_mentioned'),
     traversal: traversalText(moves),
+    screens: S.screens.length, screen_moves: S.moves, screen_moves_back: S.back,
+    screen_moves_per_min: activeMs ? r1(S.moves / (activeMs / 60000)) : null, passages_seen: S.seen.size,
+    go_backs: S.goBacks.length, go_back_s: r1(S.goBacks.reduce((t, g) => t + g.ms, 0) / 1000), go_backs_returned: S.goBacks.filter((g) => g.returned).length,
+    go_backs_to_figure: S.goBacks.filter((g) => g.figures.length).length,
+    figures_gone_back_to: figures.filter((f) => f.go_backs).length, repeated_figure_go_backs: figures.filter((f) => f.go_backs >= 2).length,
+    figure_view_s: r1(figures.reduce((t, f) => t + f.view_ms, 0) / 1000), figure_view_returns: figures.reduce((t, f) => t + f.view_returns, 0),
   };
   const round = (c) => Object.fromEntries([...c].map(([k, v]) => [String(k), pyRound(v)]));
-  const episodes = [...crossrefs, ...crossPassage.map((c) => ({ ...c })), ...lbs, ...rereads, ...brks, ...longPauses].sort((a, b) => (a.start || 0) - (b.start || 0));
+  const episodes = [...crossrefs, ...crossPassage.map((c) => ({ ...c })), ...S.goBacks.map((g) => ({ ...g })), ...lbs, ...rereads, ...brks, ...longPauses].sort((a, b) => (a.start || 0) - (b.start || 0));
   episodes.forEach((e, i) => { e.id = `E${i + 1}`; });
   const pick = (v, keys) => Object.fromEntries(keys.map((k) => [k, v[k]]));
   return {
@@ -690,5 +778,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     visits: visits.map((v) => pick(v, ['page', 'start', 'end', 'active_ms', 'method', 'session'])),
     settled: settled.map((v) => pick(v, ['page', 'start', 'end', 'active_ms', 'method'])),
     pauses, resumptions, zooms, episodes, moves, jumps,
+    screens: S.screens.map((s) => pick(s, ['start', 'end', 'active_ms', 'sitting', 'y', 'h', 'top', 'section', 'units', 'figures', 'tables'])),
+    go_backs: S.goBacks.map((g) => ({ ...g })),
   };
 }

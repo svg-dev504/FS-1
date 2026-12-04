@@ -5,7 +5,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { analyse, DEFAULTS } from './analytics.js';
 import { CONFIG, q, rpc, sb } from './sb.js';
 import { loadPaper } from './paper.js';
-import { MEASURES, fmtMeasure, glance, nameWithUnit, plural } from './measures.js';
+import { MEASURES, fmtMeasure, forLayout, glance, nameWithUnit, plural } from './measures.js';
 import { ARXIV_ID, fetchArxiv, slug } from './arxiv.js';
 import { activityText, blockNames, sessionTimeline, timelineCsvRows } from './timeline.js';
 
@@ -512,7 +512,7 @@ export async function exportFile(kind, params, opts = {}) {
 function measureRows(rows) {
   return rows.map((r) => ({ participant: r.code, paper: r.paper_id, condition: r.condition, status: r.status,
     layout: { one: 'one column', two: 'two columns', pages: 'pages (earlier reader)' }[r.layout] || '',
-    ...Object.fromEntries(MEASURES.flatMap((m) => [[`${m.group}_${nameWithUnit(m, { csv: true })}`, m.unit === '%' && r[m.key] != null ? Math.round(r[m.key] * 1000) / 10 : r[m.key]],
+    ...Object.fromEntries(MEASURES.flatMap((m) => [[`${m.group}_${nameWithUnit(m, { csv: true })}`, !forLayout(m, r.layout) ? '' : m.unit === '%' && r[m.key] != null ? Math.round(r[m.key] * 1000) / 10 : r[m.key]],
       ...(m.unit === 'text' ? [[`${m.group}_${m.name} (count)`, r[`${m.key}_n`]], [`${m.group}_${m.name} (figures tied)`, r[`${m.key}_tied`]]] : [])])),
     days: r.days, same_day: r.same_day, passages_read: r.passages_read, passages_total: r.passages_total,
     most_time_in: r.top_section, finished: r.finished, path: r.traversal }));
@@ -577,9 +577,12 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
     '  <paper>/passages.csv    every passage they read: section, page (two columns only, where it sits), time, times read, read again\n' +
     '  <paper>/passage_order.csv   the passages in the order read\n' +
     '  <paper>/moves.csv       every move, like a game record: unit (§3.2 ¶4, Figure 2, Figure 2 caption), sitting, kind of move, whether it was picked in the list of sections\n' +
-    '  <paper>/figures.csv     each figure: time on the figure and on its caption, switches between them, return visits, moves with a passage that mentions it, times and time enlarged, zooms\n' +
+    '  <paper>/figures.csv     each figure: time on the figure and on its caption, switches between them, return visits, moves with a passage that mentions it, times and time enlarged, zooms, time on screen, back on screen, gone back to\n' +
+    '  <paper>/screens.csv     what was on screen, each place the screen stayed (in order): the passage at its top, section, figures and tables on it, time\n' +
+    '  <paper>/going_back.csv  each time they went back above the furthest place read so far: from and to which section, how far, figures it brought on screen, whether they came back\n' +
     '  <paper>/sitting_N_<date>/timeline.csv   what they did, section by section, with times\n\n' +
-    'The reader is one scrolling page with the list of sections beside it, in one column (like arXiv\'s web page) or two (like the PDF), as each participant chose.\n' +
+    'The reader is one scrolling page with the list of sections beside it, in one column (like arXiv\'s web page) or two (the paper\'s own pages), as each participant chose.\n' +
+    'One column shows the passage being read as a card (moves, passages read, figures in focus). Two columns have no card, since which column is being read cannot be known: screens.csv and going_back.csv record what was on screen instead, and the measures of the other layout are left blank.\n' +
     'Nothing is measured by page: in two columns a page number only says where something sits.\n\n' +
     'measures.csv: one row per participant x paper, every measure, plain names.\n\n' +
     'For your own analysis:\n' +
@@ -639,11 +642,12 @@ async function perParticipant(zip, tables, events, params, onProgress) {
         seconds_enlarged: Math.round(f.viewer_ms / 100) / 10, times_enlarged: f.viewer_opens, zoom_steps: f.zoom_ops,
         seconds_figure_in_focus: Math.round((f.focus_ms || 0) / 100) / 10, seconds_caption_in_focus: f.caption_ms == null ? '' : Math.round(f.caption_ms / 100) / 10,
         figure_caption_switches: f.caption_switches, return_visits_in_focus: f.focus_returns, moves_with_a_passage_that_mentions_it: f.mentioned_moves,
-        seen_before_its_text: f.first_seen_before_citing_text ?? '' }))));
+        seen_before_its_text: f.first_seen_before_citing_text ?? '',
+        seconds_on_screen: Math.round((f.view_ms || 0) / 100) / 10, back_on_screen: f.view_returns ?? 0, gone_back_to: f.go_backs ?? 0 }))));
       const secTitle = new Map(paper.sections.map((x) => [x.id, x.title]));
       const textOf = new Map(paper.blocks.map((b) => [b.id, (b.caption || b.text || '').replace(/\s+/g, ' ').slice(0, 80)]));
       zip.file(`${pdir}/sections.csv`, csv(R.sections.map((x) => ({ section: x.title || x.section, level: x.level ?? '', seconds_reading: Math.round(x.active_ms / 100) / 10,
-        passages: x.passages, passages_read: x.passages_read, times_read: x.visits, read_again: x.rereads }))));
+        seconds_on_screen: Math.round((x.screen_ms || 0) / 100) / 10, passages: x.passages, passages_read: x.passages_read, times_read: x.visits, read_again: x.rereads }))));
       zip.file(`${pdir}/passages.csv`, csv(R.passages.map((x) => ({ passage: nameOf(x.block), block_id: x.block, type: x.type, section: secTitle.get(x.section) || '',
         page: x.page ?? '', seconds_reading: Math.round(x.active_ms / 100) / 10, times_read: x.visits, read_again: x.rereads, starts_with: textOf.get(x.block) || '' }))));
       zip.file(`${pdir}/passage_order.csv`, csv(R.passage_visits.map((v, k) => ({ step: k + 1, passage: nameOf(v.block), block_id: v.block,
@@ -658,14 +662,24 @@ async function perParticipant(zip, tables, events, params, onProgress) {
         via_section_list: x.via === 'list',
         text_mentions_figure: x.mentioned == null ? '' : x.mentioned,
         clock_utc: new Date(x.start).toISOString(), seconds: Math.round(x.active_ms / 100) / 10, block_id: x.block }))));
-      const plain = Object.fromEntries(MEASURES.map((m) => [m.name, { value: S[m.key], unit: m.unit || '', question: m.group, means: m.explain(params || {}) }]));
+      if ((R.screens || []).length) zip.file(`${pdir}/screens.csv`, csv(R.screens.map((x, k) => ({ step: k + 1, sitting: x.sitting ?? '',
+        top_of_screen: nameOf(x.top), section: secTitle.get(x.section) || '', figures_on_screen: x.figures.map(nameOf).join('; '), tables_on_screen: x.tables.map(nameOf).join('; '),
+        place_in_paper_pct: Math.round(x.y * 1000) / 10, screen_height_pct: Math.round(x.h * 1000) / 10,
+        clock_utc: new Date(x.start).toISOString(), seconds: Math.round(x.active_ms / 100) / 10 }))));
+      if ((R.go_backs || []).length) zip.file(`${pdir}/going_back.csv`, csv(R.go_backs.map((x, k) => ({ n: k + 1,
+        from_section: secTitle.get(x.from_section) || '', to_section: secTitle.get(x.to_section) || '', screens_back: x.screens_back, screens: x.screens,
+        figures_brought_on_screen: x.figures.map(nameOf).join('; '), tables_brought_on_screen: x.tables.map(nameOf).join('; '), came_back: x.returned,
+        clock_utc: new Date(x.start).toISOString(), seconds: Math.round(x.ms / 100) / 10 }))));
+      const applies = MEASURES.filter((m) => forLayout(m, S.layout));
+      const plain = Object.fromEntries(applies.map((m) => [m.name, { value: S[m.key], unit: m.unit || '', question: m.group, means: m.explain(params || {}) }]));
       zip.file(`${pdir}/measures.json`, JSON.stringify({ paper: a.paper, condition: a.condition, status: a.status, measures: plain, all_fields: S }, null, 2));
       summary.push(`${a.paper} (condition ${a.condition}, ${a.status})`);
       summary.push(`  ${glance(S)}`);
-      for (const m of MEASURES) summary.push(`  ${m.group} ${m.name}: ${fmtMeasure(m, S[m.key])}${m.noun ? ' ' + plural(m.noun, S[m.key] ?? 0) : ''}${m.more ? ` (${m.more(S, params || {})})` : ''}`);
+      for (const m of applies) summary.push(`  ${m.group} ${m.name}: ${fmtMeasure(m, S[m.key])}${m.noun ? ' ' + plural(m.noun, S[m.key] ?? 0) : ''}${m.more ? ` (${m.more(S, params || {})})` : ''}`);
       summary.push(`  Path through the paper: ${S.traversal || '–'}`);
-      const topSecs = [...R.sections].filter((x) => x.active_ms > 0).sort((x, y) => y.active_ms - x.active_ms).slice(0, 5);
-      if (topSecs.length) summary.push(`  Most reading time: ${topSecs.map((x) => `${x.title || x.section} (${Math.round(x.active_ms / 6000) / 10} min)`).join('; ')}`);
+      const secMs = (x) => (S.layout === 'two' ? x.screen_ms || 0 : x.active_ms);
+      const topSecs = [...R.sections].filter((x) => secMs(x) > 0).sort((x, y) => secMs(y) - secMs(x)).slice(0, 5);
+      if (topSecs.length) summary.push(`  Most ${S.layout === 'two' ? 'time on screen' : 'reading time'}: ${topSecs.map((x) => `${x.title || x.section} (${Math.round(secMs(x) / 6000) / 10} min)`).join('; ')}`);
       const again = R.passages.filter((x) => x.rereads > 0).sort((x, y) => y.rereads - x.rereads).slice(0, 8);
       if (again.length) summary.push(`  Read again: ${again.map((x) => `${nameOf(x.block)} (${x.rereads}×)`).join('; ')}`);
       for (const x of R.sittings) summary.push(`  Sitting ${x.n}: ${x.date}, ${Math.round(x.active_ms / 60000)} min reading${x.break_before_ms != null ? `, after a break of ${Math.round(x.break_before_ms / 60000)} min` : ''}; ${ENDED[x.end_reason] || x.end_reason || 'still open'}`);

@@ -122,10 +122,12 @@ def random_stream(seed):
     return events
 
 
-def random_scroll_stream(seed):
+def random_scroll_stream(seed, card=True):
     """The scrolling reader in one column: no pages; the focus follows the
-    scrolling, and now and then a section is picked in the list of sections."""
-    rng = random.Random(10_000 + seed)
+    scrolling, and now and then a section is picked in the list of sections.
+    What is on screen is logged when the screen stops ('view'). card=False: two
+    columns, with no card: only the views say where they read."""
+    rng = random.Random((10_000 if card else 20_000) + seed)
     t, seq, events = 1_700_000_000_000.0 + seed * 1e7, 0, []
     blocks = RANDOM_PAPER['blocks']
     order = [sec['id'] for sec in RANDOM_PAPER['sections']]
@@ -140,6 +142,15 @@ def random_scroll_stream(seed):
 
     focus = None
 
+    def view(session):
+        i0, i1 = max(0, focus - rng.randint(0, 2)), min(len(blocks) - 1, focus + rng.randint(0, 3))
+        units = [[blocks[i]['id'], rng.choice([0.2, 0.5, 0.8, 1]), rng.choice([0.05, 0.2, 0.45])] for i in range(i0, i1 + 1)]
+        if rng.random() < 0.05:
+            units.append(['no-such-unit', 1, 1])
+        y = None if rng.random() < 0.02 else round(focus / len(blocks), 4)
+        ev('view', blocks[focus]['id'] if rng.random() < 0.95 else None, session, y=y, h=rng.choice([0.02, 0.05, 0.12]),
+           units=units, page=None, focus=blocks[focus]['id'] if card else None)
+
     def set_focus(i, method, session, via=None):
         nonlocal focus
         frm = focus
@@ -147,17 +158,20 @@ def random_scroll_stream(seed):
             return
         b = blocks[i]
         d = 0 if frm is None else i - frm
-        ev('focus', b['id'], session, method=method, via=via, distance=d, dir='forward' if d > 0 else 'backward' if d < 0 else 'none',
-           index=i, section=b['section'], page=None, **{'from': None if frm is None else blocks[frm]['id']})
+        if card:
+            ev('focus', b['id'], session, method=method, via=via, distance=d, dir='forward' if d > 0 else 'backward' if d < 0 else 'none',
+               index=i, section=b['section'], page=None, **{'from': None if frm is None else blocks[frm]['id']})
         focus = i
+        if not card or rng.random() < 0.7:
+            view(session)
     session = 's1'
-    ev('session_start', session=session, tz=rng.choice([0, 330]), layout='one', n_pages=None)
+    ev('session_start', session=session, tz=rng.choice([0, 330]), layout='one' if card else 'two', n_pages=None)
     set_focus(0, 'start', session)
     for _ in range(rng.randint(20, 120)):
         t += rng.choice([200, 800, 1500, 3000, 9000, 20000, 45000, 90000])
         r = rng.random()
         if r < 0.6:
-            set_focus(max(0, min(len(blocks) - 1, focus + rng.choice([1, 1, 1, 2, -1, -2, 0]))), rng.choice(['wheel', 'key', 'touch', 'scroll']), session)
+            set_focus(max(0, min(len(blocks) - 1, focus + rng.choice([1, 1, 1, 2, -1, -2, 0, -6, 4]))), rng.choice(['wheel', 'key', 'touch', 'scroll']), session)
         elif r < 0.72:
             to = rng.choice(order)
             if to not in first_of:
@@ -188,7 +202,7 @@ def random_scroll_stream(seed):
             ev('session_end', None, session, reason='close')
             session = f's{seq}'
             t += rng.choice([600_000, 3_600_000])
-            ev('session_start', session=session, tz=0, layout='one')
+            ev('session_start', session=session, tz=0, layout='one' if card else 'two')
             set_focus(focus, 'restore', session)
     return events
 
@@ -207,6 +221,9 @@ def main():
     for seed in range(60):
         params = None if seed % 2 else {'settle_ms': [0, 800, 3000][seed % 3]}
         cases.append({'name': f'scroll-{seed}', 'paper': RANDOM_PAPER, 'events': random_scroll_stream(seed), 'params': params})
+    for seed in range(60):
+        params = None if seed % 2 else {'settle_ms': [0, 800, 3000][seed % 3]}
+        cases.append({'name': f'two-columns-{seed}', 'paper': RANDOM_PAPER, 'events': random_scroll_stream(seed, card=False), 'params': params})
     if args.real:
         cases.append({'name': 'real-recording', 'paper': json.loads(Path(args.real[1]).read_text(encoding='utf-8')),
                       'events': json.loads(Path(args.real[0]).read_text(encoding='utf-8')), 'params': None})

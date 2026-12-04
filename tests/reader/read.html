@@ -38,9 +38,18 @@
 <!-- Step 2 only: the marking tools. -->
 <div class="toolbox" id="toolbox" role="toolbar" aria-label="Marking tools" hidden>
   <div class="tb-tools">
-    <button class="tool on" type="button" data-tool="text" title="Select words, then say what made them hard"><span class="ic" aria-hidden="true">🖍</span>Highlight text</button>
-    <button class="tool" type="button" data-tool="region" title="Draw a box on a figure or table"><span class="ic" aria-hidden="true">⬚</span>Mark a region</button>
-    <button class="tool" type="button" data-tool="note" title="Click a passage or heading to leave a note beside it"><span class="ic" aria-hidden="true">🗒</span>Sticky note</button>
+    <div class="tb-group" role="group" aria-label="Mark what was hard">
+      <span class="tb-label">Mark</span>
+      <button class="tool on" type="button" data-tool="text" title="Select words (a phrase, a line, a formula), then mark them"><span class="ic" aria-hidden="true">🖍</span>Words</button>
+      <button class="tool" type="button" data-tool="passage" title="Click a passage, equation or table to mark all of it"><span class="ic" aria-hidden="true">¶</span>Whole passage</button>
+      <button class="tool" type="button" data-tool="region" title="Draw a box on part of a figure or table"><span class="ic" aria-hidden="true">⬚</span>Part of a figure</button>
+      <button class="tool" type="button" data-tool="figure" title="Click a figure or table to mark all of it"><span class="ic" aria-hidden="true">▣</span>Whole figure</button>
+    </div>
+    <div class="tb-group" role="group" aria-label="Leave a note">
+      <span class="tb-label">Note</span>
+      <button class="tool" type="button" data-tool="noteword" title="Select words, then write a note about them"><span class="ic" aria-hidden="true">💬</span>On words</button>
+      <button class="tool" type="button" data-tool="note" title="Click a passage or heading to leave a note beside it"><span class="ic" aria-hidden="true">🗒</span>On a passage</button>
+    </div>
   </div>
   <div class="tb-hint small" id="tool-hint"></div>
   <button class="btn small" type="button" id="btn-marks" title="Everything you have marked">My marks · <span id="marks-n">0</span></button>
