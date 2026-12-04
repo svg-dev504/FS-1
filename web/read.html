@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="build" content="dev">
-<script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<!-- The reader is always light (white), whatever the browser or the rest of the site uses. -->
+<script>document.documentElement.dataset.theme="light"</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Reader · Reading study</title>
@@ -23,7 +24,6 @@
       <button class="btn small" id="zoom-in" title="Zoom in (Ctrl +)">+</button>
     </span>
     <button class="btn small" id="btn-howto" title="How to use this page">?</button>
-    <button class="btn small theme-btn" data-theme-toggle type="button"></button>
     <button class="btn small primary" id="btn-close">Close paper</button>
   </div>
 </header>

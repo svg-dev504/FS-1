@@ -1,13 +1,15 @@
-// The measures the dashboard shows, in plain words, grouped as in the study
-// plan (A document navigation, B text-figure navigation, C reading
-// continuity). The numbers come from analytics.js (the Python analysis gives
-// the same values); this file only names and explains them.
+// The measures the dashboard shows, in plain words, in the order of the study
+// plan's behavioural data: A document navigation and inspection, B text-figure
+// navigation, C reading continuity, D the marks. Only what the plan asks for.
+// The numbers come from analytics.js (the Python analysis gives the same
+// values); this file only names and explains them.
 import { fmtDur } from './charts.js';
 
 export const GROUPS = {
   A: { title: 'Navigation', question: 'How did they move through the paper?' },
-  B: { title: 'Text and figures', question: 'How did they move between the text, the figures and their captions?' },
+  B: { title: 'Text and figures', question: 'How did they move between the text, the figures and the tables?' },
   C: { title: 'Continuity', question: 'How continuous was the reading?' },
+  D: { title: 'Marks', question: 'What did they mark as difficult?' },
 };
 
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
@@ -15,83 +17,89 @@ const sec = (P) => `${(P.settle_ms ?? 1500) / 1000} s`;
 const fmtPx = (v) => (v >= 10000 ? `${Math.round(v / 1000)}k px` : `${v ?? 0} px`);
 
 // key: field of the analysis summary; noun: what the number counts (shown
-// after it). explain(P) uses the analysis settings; more(S, P) adds a second
-// line from other fields of the same summary. A "unit" is a passage, a
-// figure or a figure's caption, each brought into focus on its own.
+// after it). explain(P): how it is counted (P: the analysis settings);
+// more(S, P): a second line from other fields of the same summary.
 const n = (v) => v ?? 0;
 // "1 turn", "2 turns", "0 switches"
 export const plural = (word, v) => (v === 1 ? word : /(ch|sh|s|x)$/.test(word) ? `${word}es` : `${word}s`);
 const c = (v, word) => `${n(v)} ${plural(word, n(v))}`;
-const tie = (k) => (k > 1 ? ` · tied with ${k - 1} other ${plural('figure', k - 1)}; the first in the paper is named` : '');
+const tie = (k) => (k > 1 ? ` (tied with ${k - 1} other ${plural('figure', k - 1)})` : '');
 export const MEASURES = [
-  { key: 'section_jumps', group: 'A', name: 'Jumps with the list of sections', noun: 'jump',
-    explain: () => 'Times they picked a section in the list beside the paper and went straight to it (as on arXiv).',
-    more: (S) => (!S.section_jumps ? 'the list was not used' : `${n(S.section_jumps_back)} back to an earlier section, ${n(S.section_jumps_ahead)} ahead · ${c(S.sections_jumped_to, 'different section')} · picked most: ${S.most_jumped_section} (${c(S.most_jumped_section_n, 'time')})`) },
-  { key: 'within_page_moves', group: 'A', name: 'Passage changes by scrolling', noun: 'change',
-    explain: () => 'Times the passage in focus changed because they scrolled (or pressed ↓ / ↑), not because they picked a section in the list. Brief passes included.',
-    more: (S) => `${n(S.passage_back)} of all ${n(S.passage_moves)} passage changes went up to an earlier passage · mouse wheel / trackpad: ${fmtPx(S.wheel_px)}${S.scroll_px ? ` · page actually scrolled: ${fmtPx(S.scroll_px)}` : ''}` },
+  // A. Document navigation and inspection
+  { key: 'moves', group: 'A', name: 'Moves between passages', noun: 'move',
+    explain: (P) => `Times the passage in focus changed to another one and stayed at least ${sec(P)} (scrolling past does not count). Figures, captions and tables count as passages here.`,
+    more: (S) => `${S.moves_per_min ?? '–'} per minute of reading · ${n(S.moves_next)} on to the next passage, ${n(S.moves_skip_ahead)} skipping ahead` },
+  { key: 'moves_back', group: 'A', name: 'Moves back', noun: 'move',
+    explain: () => 'Moves from a passage of text back to an earlier passage of text.',
+    more: (S) => `out of ${c(S.moves, 'move')}` },
   { key: 'passage_rereads', group: 'A', name: 'Passages read again', noun: 'return visit',
-    explain: (P) => `Times they came back to a passage they had already read. Every visit counted here was held in focus at least ${sec(P)}.`,
+    explain: (P) => `Times they came back to a passage they had already read (each visit held at least ${sec(P)}).`,
     more: (S) => `to ${n(S.passages_reread)} different ${plural('passage', n(S.passages_reread))} · passages read at all: ${n(S.passages_read)} of ${S.passages_total ?? '?'}` },
-  { key: 'moves', group: 'A', name: 'Moves between units', noun: 'move',
-    explain: (P) => `Moves of the focus from one unit (a passage, a figure or a caption) to another, each unit held at least ${sec(P)}. Listed one by one under “Every move”.`,
-    more: (S) => `text: ${n(S.moves_next)} to the next passage, ${n(S.moves_skip_ahead)} skipping ahead, ${n(S.moves_back)} back to an earlier passage · text → figure: ${n(S.moves_to_figure)} · figure → text: ${n(S.moves_to_text)} · figure ↔ its caption: ${n(S.figure_caption_switches)} · figure → another figure: ${n(S.moves_figure_to_figure)}` },
-  { key: 'section_changes', group: 'A', name: 'Section changes', noun: 'change',
-    explain: () => 'Moves (counted as above) from a passage in one section to the next passage they read in another section; figures read in between are skipped over.',
-    more: (S) => `out of ${c(S.moves, 'move')} between units` },
-  { key: 'median_passage_s', group: 'A', name: 'Time per passage (median)', unit: 's',
-    explain: () => 'Half the passages they read had less time in focus than this, half had more (all visits to a passage added up).',
-    more: (S) => `section with the most time: ${S.top_section ?? '–'}` },
+  { key: 'section_jumps', group: 'A', name: 'Jumps with the list of sections', noun: 'jump',
+    explain: () => 'Times they picked a section in the list beside the paper and went straight to it.',
+    more: (S) => (!S.section_jumps ? 'the list was not used' : `${n(S.section_jumps_back)} back to an earlier section, ${n(S.section_jumps_ahead)} ahead`) },
+  { key: 'scroll_px', group: 'A', name: 'Scroll distance', unit: 'px',
+    explain: () => 'How far the paper was scrolled, up and down added together (screen pixels).' },
+  { key: 'zoom_ops_page', group: 'A', name: 'Zooming the page', noun: 'zoom step',
+    explain: () => 'Times they made the whole paper larger or smaller (Ctrl + / −, Ctrl and the wheel, or the buttons).',
+    more: (S) => (S.zoom_ops_page ? `size changes added up: ${S.zoom_magnitude_page} (1 = twice or half the size)` : '') },
 
+  // B. Text-figure navigation
   { key: 'moves_to_figure', group: 'B', name: 'Text → figure', noun: 'move',
-    explain: () => 'Moves of the focus from a passage of text straight to a figure or its caption. “Mentioned” means the passage refers to that figure (e.g. “see Figure 3”): a cross-reference.',
-    more: (S) => `${n(S.moves_to_figure_mentioned)} of them from a passage that mentions that figure · figure → text: ${n(S.moves_to_text)}, ${n(S.moves_to_text_mentioned)} of them to a passage that mentions it · figures that came into focus: ${n(S.figures_seen)} of ${n(S.figures_total)}` },
-  { key: 'figure_caption_switches', group: 'B', name: 'Figure ↔ its caption', noun: 'switch',
-    explain: () => 'Moves of the focus between a figure and its own caption, either way.',
-    more: (S) => `figure → another figure: ${c(S.moves_figure_to_figure, 'move')}` },
-  { key: 'figure_viewer_opens', group: 'B', name: 'Figure enlargements', noun: 'enlargement',
-    explain: () => 'Times they opened a figure in the large viewer (to zoom and pan), all figures together.',
-    more: (S) => (!S.most_enlarged ? 'no figure enlarged' : S.most_enlarged_tied > 1 ? `no single figure most: ${S.most_enlarged_tied} figures ${S.most_enlarged_n === 1 ? 'once' : `${S.most_enlarged_n} times`} each` : `most often: ${S.most_enlarged} (${c(S.most_enlarged_n, 'time')})`) },
-  { key: 'figure_enlarged_s', group: 'B', name: 'Time figures were enlarged', unit: 'dur',
-    explain: () => 'Time with a figure open in the large viewer, all figures together.',
-    more: (S) => `${c(S.zoom_ops_figure, 'zoom step')} inside the viewer` },
-  { key: 'most_returned', group: 'B', name: 'Figure returned to most', unit: 'text',
-    explain: (P) => `The figure they came back to most often: return visits in focus, each held at least ${sec(P)} (the first visit not counted).`,
-    more: (S) => (!S.most_returned ? 'no figure read a second time' : `${c(S.most_returned_n, 'return visit')}${tie(S.most_returned_tied)}`) },
-  { key: 'most_crossref', group: 'B', name: 'Most cross-referenced figure', unit: 'text',
-    explain: () => 'The figure with the most moves between it and a passage that mentions it, either way (text → figure, figure → text).',
-    more: (S) => (!S.most_crossref ? 'no move between a figure and a passage that mentions it' : `${c(S.most_crossref_n, 'move')}${tie(S.most_crossref_tied)}`) },
+    explain: () => 'Moves from a passage straight to a figure (or its caption).',
+    more: (S) => `${n(S.moves_to_figure_mentioned)} of them from a passage that mentions that figure` },
+  { key: 'moves_to_text', group: 'B', name: 'Figure → text', noun: 'move',
+    explain: () => 'Moves from a figure (or its caption) straight to a passage.',
+    more: (S) => `${n(S.moves_to_text_mentioned)} of them to a passage that mentions that figure` },
+  { key: 'repeated_crossrefs', group: 'B', name: 'Repeated cross-referencing', noun: 'passage–figure pair',
+    explain: () => 'Pairs of one passage and one figure they moved between, one straight after the other, at least twice (either way).',
+    more: (S) => (S.repeated_crossrefs ? `${c(S.repeated_crossref_moves, 'move')} between them in all` : '') },
+  { key: 'figure_returns', group: 'B', name: 'Figures returned to', noun: 'return visit',
+    explain: (P) => `Times a figure came into focus again after its first visit (each visit held at least ${sec(P)}).`,
+    more: (S) => (S.most_returned ? `most: ${S.most_returned}, ${c(S.most_returned_n, 'return visit')}${tie(S.most_returned_tied)}` : '') },
+  { key: 'figure_focus_s', group: 'B', name: 'Time on figures', unit: 'dur',
+    explain: () => 'Time with a figure (or its caption) in focus while reading, all figures together; time in the large viewer is counted below.',
+    more: (S) => `figures read: ${n(S.figures_seen)} of ${n(S.figures_total)}` },
+  { key: 'figure_viewer_opens', group: 'B', name: 'Figures enlarged', noun: 'enlargement',
+    explain: () => 'Times they opened a figure in the large viewer to inspect it.',
+    more: (S) => (S.figure_viewer_opens ? `${c(S.figures_enlarged, 'figure')} · ${fmtDur((S.figure_enlarged_s || 0) * 1000)} in the viewer · ${c(S.zoom_ops_figure, 'zoom step')} there` : '') },
+  { key: 'table_viewer_opens', group: 'B', name: 'Tables enlarged', noun: 'enlargement',
+    explain: () => 'Times they opened a table in the large viewer to inspect it.',
+    more: (S) => (S.table_viewer_opens ? `${n(S.tables_enlarged)} of ${c(S.tables_total, 'table')} · ${fmtDur((S.table_enlarged_s || 0) * 1000)} in the viewer · ${c(S.zoom_ops_table, 'zoom step')} there` : `${c(S.tables_total, 'table')} in the paper`) },
 
+  // C. Reading continuity
   { key: 'active_min', group: 'C', name: 'Reading time', unit: 'min',
-    explain: () => 'Time the paper was open, in view and in use, over all sittings. Time in other tabs and long idle spells are left out.',
-    more: (S) => `paper open: ${n(S.sittings_min)} min in all (idle time and other tabs included)` },
+    explain: () => 'Time the paper was open, in view and in use, over all sittings. Time in other tabs and long spells without input are left out.',
+    more: (S) => `paper open: ${n(S.sittings_min)} min in all` },
   { key: 'sittings', group: 'C', name: 'Sittings', noun: 'sitting',
     explain: () => 'Separate times they opened the paper (closing it ends a sitting).',
-    more: (S) => (S.sittings ? (S.same_day ? 'all on one day' : `over ${S.days} days`) : '') },
+    more: (S) => (S.sittings > 1 ? (S.same_day ? 'all on one day' : `over ${S.days} days`) : '') },
   { key: 'break_total_min', group: 'C', name: 'Breaks between sittings', unit: 'min',
-    explain: (P) => `Time between sittings (the paper closed). Pauses of more than ${Math.round((P.pause_s ?? 120) / 60 * 10) / 10} min without input inside a sitting are counted separately.`,
-    more: (S) => `${c(S.breaks, 'break')} · inside sittings: ${c(S.pauses, 'pause')} without input` },
+    explain: () => 'Time between sittings, with the paper closed.',
+    more: (S) => c(S.breaks, 'break') },
+  { key: 'pauses', group: 'C', name: 'Pauses inside sittings', noun: 'pause',
+    explain: (P) => `Spells of more than ${Math.round(((P.pause_s ?? 120) / 60) * 10) / 10} min with no input while the paper was open. No input is not the same as not reading: they may read without scrolling.`,
+    more: (S) => (S.pauses ? `${S.pause_total_min} min in all` : '') },
   { key: 'median_resumption_s', group: 'C', name: 'Time to resume (median)', unit: 's',
-    explain: () => 'From opening the paper again, or coming back to its tab, to their first action; the median over all such returns.',
-    more: (S) => `went back first (an earlier page or section): ${c(S.resumptions_with_lookback, 'time')}` },
+    explain: () => 'From opening the paper again, or coming back to its tab, to their first action.',
+    more: (S) => (S.resumptions_with_lookback ? `went back to earlier content first: ${c(S.resumptions_with_lookback, 'time')}` : '') },
+
+  // D. Marks
+  { key: 'annotations', group: 'D', name: 'Marks', noun: 'mark',
+    explain: () => 'Marks and sticky notes they left in step 2 (marking what was difficult).' },
 ];
 
-// A measure's name with its unit, for column headers: "Page turns (×)",
+// A measure's name with its unit, for column headers: "Moves back (×)",
 // "Reading time (min)". In a CSV the time columns are plain seconds.
 export function nameWithUnit(m, { csv = false } = {}) {
   if (m.unit === 'text') return m.name;
   const u = m.unit === 'dur' ? (csv ? 's' : 'time') : m.unit === '%' ? '%' : m.unit || (m.noun ? (csv ? 'count' : '×') : null);
   if (!u) return m.name;
-  return m.name.endsWith(')') ? `${m.name.slice(0, -1)}, ${u})` : `${m.name} (${u})`;   // "Time per passage (median, s)"
+  return m.name.endsWith(')') ? `${m.name.slice(0, -1)}, ${u})` : `${m.name} (${u})`;   // "Time to resume (median, s)"
 }
 
-// A cell of the side-by-side table: a named figure also shows its count.
-export function fmtCell(m, S) {
-  const v = S[m.key];
-  if (m.unit !== 'text' || v == null) return fmtMeasure(m, v);
-  const k = S[`${m.key}_tied`] || 1;
-  return `${v}${k > 1 ? ` + ${k - 1} tied` : ''} (${S[`${m.key}_n`]}×)`;
-}
+// A cell of the side-by-side table.
+export function fmtCell(m, S) { return fmtMeasure(m, S[m.key]); }
 
 export function fmtMeasure(m, v) {
   if (v == null || Number.isNaN(v)) return '–';
@@ -104,17 +112,12 @@ export function fmtMeasure(m, v) {
   return String(Math.round(v * 100) / 100);
 }
 
-// One sentence a person can read at a glance.
+// One line a person can read at a glance.
 export function glance(S) {
-  const n = S.sittings || 0;
-  const bits = [`${S.active_min ?? 0} min of reading in ${n} sitting${n === 1 ? '' : 's'}${n > 1 ? (S.same_day ? ' on one day' : ` over ${S.days} days`) : ''}`,
-    S.layout === 'two' ? 'two columns' : S.layout === 'one' ? 'one column' : 'pages (earlier reader)',
+  const k = S.sittings || 0;
+  return [S.layout === 'two' ? 'two columns' : S.layout === 'one' ? 'one column' : 'pages (earlier reader)',
+    `${S.active_min ?? 0} min of reading in ${k} ${plural('sitting', k)}${k > 1 ? (S.same_day ? ' on one day' : ` over ${S.days} days`) : ''}`,
     `read ${S.passages_read ?? 0} of ${S.passages_total ?? '?'} passages`,
-    `${S.passage_rereads ?? 0} ${plural('passage', S.passage_rereads ?? 0)} read again`,
-    `${S.section_jumps ?? 0} jump${S.section_jumps === 1 ? '' : 's'} with the list of sections`];
-  if (S.top_section) bits.push(`most time in ${S.top_section}`);
-  if (S.figures_total) bits.push(`${S.moves_to_figure ?? 0} moves from text to a figure`);
-  bits.push(S.finished ? 'said they finished' : S.passages_read ? 'still reading' : 'not started');
-  bits.push(`${S.annotations ?? 0} mark${S.annotations === 1 ? '' : 's'}`);
-  return bits.join(' · ');
+    S.finished ? 'finished reading' : S.passages_read ? 'still reading' : 'not started',
+    `${S.annotations ?? 0} ${plural('mark', S.annotations ?? 0)}`].join(' · ');
 }

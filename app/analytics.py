@@ -565,10 +565,11 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         elif e['type'] == 'zoom':
             frm, to = d.get('from') or 1, d.get('to') or 1
             mag = abs(math.log2(to / frm)) if frm > 0 and to > 0 else 0
-            target = 'figure' if d.get('target') == 'figure' else 'page'
+            # zooming the whole page, or a figure or a table in the viewer
+            target = d.get('target') if d.get('target') in ('figure', 'table') else 'page'
             m[f'zoom_ops_{target}'] += 1
             m[f'zoom_magnitude_{target}'] += mag
-            if target == 'figure':
+            if target != 'page':
                 fig_zooms[e.get('block_id')] += 1
             zooms.append({'t': e['t_client'], 'block': e.get('block_id'), 'target': target, 'from': frm, 'to': to})
         elif e['type'] == 'search_query':
@@ -576,7 +577,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         elif e['type'] == 'ref_click':
             m['ref_clicks'] += 1
         elif e['type'] == 'figure_open':
-            m['figure_viewer_opens'] += 1
+            m['table_viewer_opens' if d.get('type') == 'table' else 'figure_viewer_opens'] += 1
             opens[e.get('block_id')] += 1
             open_ = {'block': e.get('block_id'), 't': e['t_client']}
         elif e['type'] == 'figure_close' and open_:
@@ -700,6 +701,27 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
                         'first_seen_before_citing_text': (vs[0]['start'] < first_cite['start'])
                         if vs and first_cite else None})
 
+    # B. tables: in focus, enlarged in the viewer, zoomed there
+    tables = [{'block': b['id'], 'label': b.get('label'), 'focus_ms': round(dwell_block[b['id']]),
+               'focus_returns': reread_count[b['id']], 'viewer_opens': opens[b['id']], 'viewer_ms': viewer[b['id']],
+               'zoom_ops': fig_zooms[b['id']]} for b in pi['blocks'] if b['type'] == 'table']
+
+    # B. repeated cross-referencing: the same passage and figure, moved between
+    # (either way, one straight after the other) at least twice
+    xref = {}
+    for i in range(1, len(moves)):
+        x = moves[i]
+        if x['move'] not in ('to_figure', 'to_text'):
+            continue
+        text = moves[i - 1]['block'] if x['move'] == 'to_figure' else x['block']
+        key = (text, x['figure'])
+        if key not in xref:
+            xref[key] = {'kind': 'cross_reference_passage', 'text': text, 'figure': x['figure'], 'moves': 0,
+                         'mentioned': x['mentioned'], 'start': x['start'], 'end': x['end']}
+        xref[key]['moves'] += 1
+        xref[key]['end'] = x['end']
+    cross_passage = [c for c in xref.values() if c['moves'] >= 2]
+
     # C. sittings, breaks between them, pauses within them, resuming
     sittings = sitting_list
     days = {s['day'] for s in sittings}
@@ -774,6 +796,15 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'figure_enlarged_s': round(sum(f['viewer_ms'] for f in figures) / 1000, 1),
         'figure_viewer_opens': m['figure_viewer_opens'], 'zoom_ops_figure': m['zoom_ops_figure'],
         'zoom_magnitude_figure': round(m['zoom_magnitude_figure'], 2),
+        'figures_enlarged': sum(1 for f in figures if f['viewer_opens']),
+        'figure_returns': sum(f['focus_returns'] for f in figures),
+        'figure_focus_s': round(sum(f['focus_ms'] for f in figures) / 1000, 1),
+        'moves_per_min': round(m['moves'] / (active_ms / 60000), 1) if active_ms else None,
+        'tables_total': len(tables), 'tables_enlarged': sum(1 for t in tables if t['viewer_opens']),
+        'table_viewer_opens': m['table_viewer_opens'],
+        'table_enlarged_s': round(sum(t['viewer_ms'] for t in tables) / 1000, 1), 'zoom_ops_table': m['zoom_ops_table'],
+        'zoom_magnitude_table': round(m['zoom_magnitude_table'], 2),
+        'repeated_crossrefs': len(cross_passage), 'repeated_crossref_moves': sum(c['moves'] for c in cross_passage),
         'sittings': len(sittings), 'days': len(days), 'same_day': len(days) <= 1,
         'active_min': round(active_ms / 60000, 1), 'sittings_min': round(sum(s['end'] - s['start'] for s in sittings) / 60000, 1),
         'span_h': round((sittings[-1]['end'] - sittings[0]['start']) / 3600000, 1) if sittings else 0,
@@ -789,7 +820,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'moves_to_figure_mentioned': m['moves_to_figure_mentioned'], 'moves_to_text_mentioned': m['moves_to_text_mentioned'],
         'traversal': traversal_text(moves),
     }
-    episodes = sorted(crossrefs + lbs + rereads + brks + long_pauses, key=lambda e: e.get('start') or 0)
+    episodes = sorted(crossrefs + [dict(c) for c in cross_passage] + lbs + rereads + brks + long_pauses, key=lambda e: e.get('start') or 0)
     for i, e in enumerate(episodes):
         e['id'] = f'E{i + 1}'
 
@@ -803,7 +834,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
                   'section': {x['section']: x['active_ms'] for x in sections}},
         'pages': [{'page': pg, 'range': on(pg)['range'], 'figures': on(pg)['figures'], 'active_ms': round(dwell_page[pg])}
                   for pg in sorted(info)],
-        'figures': figures, 'passages': passages, 'sections': sections,
+        'figures': figures, 'tables': tables, 'passages': passages, 'sections': sections,
+        'cross_references': [dict(c) for c in cross_passage],
         'passage_visits': [pick(v, ['block', 'start', 'end', 'active_ms', 'method']) for v in psettled],
         'sittings': [pick(s, ['n', 'session', 'start', 'end', 'date', 'first_page', 'last_page', 'turns', 'active_ms',
                               'end_reason', 'break_before_ms']) for s in sittings],

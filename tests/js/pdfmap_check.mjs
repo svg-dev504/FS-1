@@ -10,7 +10,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { buildFromLatexml } from '../../web/js/arxiv.js';
 import { splitCaptions } from '../../web/js/captions.js';
 import { splitEquations } from '../../web/js/equations.js';
-import { fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from '../../web/js/pdfmap.js';
+import { columnsOf, fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from '../../web/js/pdfmap.js';
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 globalThis.DOMParser = class extends DOMParser {
   parseFromString(h, t) { return super.parseFromString(/<html/i.test(h) ? h : `<!doctype html><html><body>${h}</body></html>`, t); }
@@ -22,6 +22,8 @@ const show = args.includes('--show');
 const ids = args.filter((a) => !a.startsWith('--'));
 const all = readdirSync(new URL('arxiv_pdfs/', here)).filter((f) => f.endsWith('.pdf')).map((f) => f.slice(0, -4));
 let bad = 0;
+// papers whose layout is known: arXiv IDs -> columns
+const expectCols = { '1706.03762': 1, '2312.00752': 1, '2404.19756': 1, '2401.10891': 2 };
 for (const id of ids.length ? ids : all) {
   const html = readFileSync(new URL(`arxiv_pages/${id}.html`, here), 'utf8');
   const { paper } = await buildFromLatexml(html, `https://arxiv.org/html/${id}`, id, { fetchAsset: async () => new Blob(['x']) });
@@ -46,6 +48,9 @@ for (const id of ids.length ? ids : all) {
     graphics.set(k, pageGraphics(await page.getOperatorList(), pdfjs.OPS, (x, y) => vp.convertToViewportPoint(x, y), k));
   }
   fitFigures(regions, paper.blocks, words, graphics);
+  const cols = columnsOf(pages, views.map(([, vp]) => vp.width));
+  console.log(`${id}: printed in ${cols} column${cols === 1 ? '' : 's'}${expectCols[id] && expectCols[id] !== cols ? `  <-- expected ${expectCols[id]}` : ''}`);
+  if (expectCols[id] && expectCols[id] !== cols) bad++;
   const pct = (a, b) => `${Math.round((a / Math.max(1, b)) * 100)}%`;
   console.log(`${id}: ${doc.numPages} pages · text units found ${stats.text_units_found}/${stats.text_units} (${pct(stats.text_units_found, stats.text_units)}) · words ${pct(stats.words_found, stats.words)} · figures ${stats.figures_found}/${stats.figures} · ${ms} ms`);
   if (stats.text_units_found / stats.text_units < 0.85) bad++;
@@ -53,7 +58,7 @@ for (const id of ids.length ? ids : all) {
   let back = 0, prev = null;
   for (const b of paper.blocks) {
     const r = regions.get(b.index);
-    if (!r || r[0].guessed || b.type === 'figure') continue;
+    if (!r || r[0].guessed || r[0].estimated || b.type === 'figure') continue;
     const at = r[0].page * 10000 + r[0].y0;
     if (prev !== null && r[0].page < prev) back++;
     prev = r[0].page;

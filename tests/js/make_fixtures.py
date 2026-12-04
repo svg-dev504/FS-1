@@ -172,9 +172,13 @@ def random_scroll_stream(seed):
             t += rng.choice([5000, 70000, 200000])
             ev('visibility', None, session, state='visible')
         elif r < 0.82:
-            fig = next(b['id'] for b in blocks if b['type'] == 'figure')
-            ev('figure_open', fig, session)
+            # a figure or a table enlarged in the viewer, sometimes zoomed there
+            kind = rng.choice(['figure', 'table'])
+            fig = next(b['id'] for b in blocks if b['type'] == kind)
+            ev('figure_open', fig, session, type=kind)
             t += rng.choice([1000, 5000])
+            if rng.random() < 0.5:
+                ev('zoom', fig, session, target=kind, **{'from': 1, 'to': rng.choice([1.25, 2, 0.8])}, method='wheel')
             ev('figure_close', fig, session)
         elif r < 0.9:
             ev('scroll', blocks[focus]['id'], session, dy=rng.randint(-300, 300), dist=rng.randint(0, 600), wheel_dy=rng.randint(-500, 500), wheel_n=3, n=2, page=None)

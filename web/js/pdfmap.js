@@ -61,6 +61,30 @@ export function joinWords(pagesWords) {
   return out;
 }
 
+// Whether the paper is printed in two columns: on its first pages, most lines
+// of text sit in the left or the right half of the page, not across both.
+// pagesWords: pageWords(...) of each page; widths: each page's width.
+export function columnsOf(pagesWords, widths) {
+  let left = 0, right = 0, across = 0;
+  pagesWords.slice(0, 6).forEach((ws, k) => {
+    const W = widths[k], mid = W / 2;
+    const lines = [];
+    for (const w of ws) {
+      const l = lines[lines.length - 1];
+      if (l && Math.abs(w.y0 - l.y0) < 2 && w.x0 >= l.x0 && w.x0 - l.x1 < W * 0.02) { l.x1 = Math.max(l.x1, w.x1); l.n++; }
+      else lines.push({ x0: w.x0, x1: w.x1, y0: w.y0, n: 1 });
+    }
+    for (const l of lines) {
+      if (l.n < 4) continue;      // labels in figures, numbers, headings
+      if (l.x1 <= mid + W * 0.01) left++;
+      else if (l.x0 >= mid - W * 0.01) right++;
+      else across++;
+    }
+  });
+  const all = left + right + across;
+  return all && left >= all * 0.3 && right >= all * 0.3 ? 2 : 1;
+}
+
 // What a PDF page draws besides text (pictures, and the lines and shapes of
 // plots and diagrams), as boxes in the same pixels as pageWords.
 // fnArray/argsArray: page.getOperatorList(); OPS: the library's operator codes.
@@ -165,7 +189,24 @@ export function placeUnits(units, words) {
     const r = cap && regions.get(cap.index);
     if (r) { const box = figureAbove(r, words, regions, cap.index); if (box) regions.set(u.index, [box]); }
   }
-  // what was not found: a thin place right after the unit before it
+  // What was not found (an equation whose symbols the PDF spells otherwise):
+  // the space between the units before and after it, when both are in the
+  // same column of the same page; else a thin place right after the unit before.
+  for (let i = 0; i < units.length;) {
+    if (regions.get(units[i].index)?.length) { i++; continue; }
+    let j = i;
+    while (j < units.length && !regions.get(units[j].index)?.length) j++;
+    const before = i > 0 ? regions.get(units[i - 1].index) : null, after = j < units.length ? regions.get(units[j].index) : null;
+    const a = before?.[before.length - 1], c = after?.[0];
+    const overlap = a && c ? Math.min(a.x1, c.x1) - Math.max(a.x0, c.x0) : 0;
+    if (a && c && a.page === c.page && overlap > 0.5 * Math.min(a.x1 - a.x0, c.x1 - c.x0) && c.y0 - a.y1 > 8) {
+      const step = (c.y0 - a.y1) / (j - i);
+      for (let k = i; k < j; k++) {
+        regions.set(units[k].index, [{ page: a.page, x0: Math.min(a.x0, c.x0), x1: Math.max(a.x1, c.x1), y0: a.y1 + step * (k - i) + 1, y1: a.y1 + step * (k - i + 1) - 1, estimated: true }]);
+      }
+    }
+    i = j;
+  }
   let last = null;
   for (const u of units) {
     const r = regions.get(u.index);

@@ -3,9 +3,10 @@
 A website for the formative study on how people read scientific papers
 (text ↔ figure navigation). Participants read the paper the way arXiv shows it
 on the web: **one long scrolling page** with the paper's **sections listed
-beside it**. Each participant chooses at the start of the study whether papers
-are laid out in **one column** (like arXiv's web page) or **two columns**
-(the paper's own **PDF**, page after page). A light **card marks the passage they are on**; nothing
+beside it**, on a white page. Papers printed in two columns can also be read
+as the paper's own **PDF**, page after page (**two columns**); the participant
+chooses once, the first time they open such a paper. Papers printed in one
+column are always shown in one column. A light **card marks the passage they are on**; nothing
 is blurred. Picking a section in the list jumps there and is recorded as a
 jump; there are no clickable references, so every other move is scrolling.
 Reading time is tied to each passage and its section. Researchers watch live on
@@ -36,9 +37,9 @@ phase are filled in by the database from the session, never by the browser.
 | Scrolling, passage dwell, re-reading | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar), list; `via: list` after a jump; `section`; `column` in two columns), `scroll` (`wheel_dy`) | passage changes by scrolling, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
 | Reaching the end | `reached_end` | needed before *I have finished reading* |
 | Layout | `session_start` (`layout`: one / two; `n_units`), `page` (two columns only: the page under the reading line) | one or two columns. Pages only say where something sits; nothing is measured by page |
-| Zoom (page vs figure) | `zoom` (`target` page / figure, `from`, `to`, `method`), `pan` | count and magnitude (Σ\|log2 ratio\|), separately for the page and for figures |
-| Figure inspection | `figure_open/close`, `focus` | time in focus, return visits in focus, times and time enlarged, zooms, per figure; the figure enlarged most, returned to most, and with the most moves to and from passages that mention it |
-| Text ↔ figure transitions | `focus` on figures and captions; which passages mention which figure | text→figure, figure→text, and whether the passage mentions that figure (a cross-reference); switches between a figure and its own caption |
+| Zoom (page vs figure vs table) | `zoom` (`target` page / figure / table, `from`, `to`, `method`), `pan` | count and magnitude (Σ\|log2 ratio\|), separately for the page, figures and tables |
+| Figure and table inspection | `figure_open/close` (`type` figure / table), `focus` | time in focus, return visits in focus, times and time enlarged, zooms, per figure and per table; the figure enlarged most, returned to most, and with the most moves to and from passages that mention it |
+| Text ↔ figure transitions | `focus` on figures and captions; which passages mention which figure | text→figure, figure→text, and whether the passage mentions that figure (a cross-reference); switches between a figure and its own caption; **repeated cross-referencing**: a passage and a figure moved between, one straight after the other, at least twice |
 | Every move (traversal) | `focus`, `session_start` | each unit held in focus, in order, like a game record: `§3.2 ¶4` for text (tables count as passages), `Figure 2`, `Figure 2 caption`; the sitting it was read in; the kind of move (next, skip ahead, back, to a figure, back to the text, figure ↔ caption); section changes; whether it was a jump with the section list (`[list]`). Dashboard: *Every move*; export: `moves.csv` / `traversal.csv` |
 | Duration, sittings, pauses, resumption | `session_start/end` (with time zone), `visibility`, `idle_*`, `heartbeat` | reading time over all sittings; number of sittings; same day or over how many days; breaks between sittings; pauses inside a sitting; time to first action after resuming; whether they went back first (scrolling up or picking an earlier section) |
 | Reading order | `focus` | the sequence of passages read |
@@ -67,10 +68,16 @@ are made when a paper is loaded, so they apply to papers stored earlier; the
 first part keeps the block's id.
 
 ## The reader
-* **Layout**: the first time they open a paper, the welcome asks once (for the
-  whole study) whether to show papers in one column, like arXiv's web page, or
-  in two columns, the paper's own PDF. The researcher can change it on the
-  participant's page. In two columns the reader shows the PDF's pages one under
+* **Layout**: whether a paper is printed in two columns is read from its PDF
+  (`columnsOf` in `web/js/pdfmap.js`: lines of text on the first pages, in the
+  left and in the right half) and remembered in the browser. Only for such a
+  paper does the welcome ask, once for the whole study, whether to read it in
+  one column, like arXiv's web page, or in two columns, the paper's own pages;
+  papers printed in one column are always in one column (`session_start`
+  records `printed_columns`). The researcher can change the choice on the
+  participant's page. In two columns the reader draws the PDF's pages exactly
+  as printed (with pdf.js, so equations, algorithms and tables look as in the
+  PDF) one under
   the other, scaled to the window. Every passage, caption, table, equation and
   figure of the web version is found on the PDF's pages by its words
   (`web/js/pdfmap.js`; a figure is the picture above or below its caption), so
@@ -87,11 +94,16 @@ first part keeps the block's id.
   trackpad, touch, keys), centred in the window, with the list of sections in
   the left margin (a drawer on narrow screens) showing where they are. The
   passage under the reading line (a little above the middle of the window) is
-  the one in focus and has a light card around it; in two columns, the one in
-  the column under the pointer. Picking a section in the list goes straight to
+  the one in focus and has a light card around it (the same card in both
+  layouts). In two columns the card goes down the left column, then the right
+  one, as a printed page is read: once the last passage of the left column has
+  been in focus, scrolling back up goes on to the top of the right column; a new
+  page starts in its left column; clicking a column moves the card there.
+  Picking a section in the list goes straight to
   it. A bar along the top shows how far through the paper they are. There is
   no search (Ctrl+F is blocked; the attempt is logged) and no clickable
-  references. Click a figure in focus for the zoom/pan viewer. The first time a
+  references. Click a figure or a table (or its ⤢ button) for the zoom/pan
+  viewer; opening, zooming and closing it are recorded. The first time a
   paper is opened a welcome explains how to read it and asks, once, how
   familiar the paper and its topic are (1–5).
 * **Each paper has two steps.** Step 1, reading: *Close paper* offers *Close for
@@ -123,8 +135,10 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     now, which paper and step, which passage they are on, and a log of
     each step as it happens. Alerts by sound and desktop notification; a bell
     per participant. Each participant has their own, so several can read at
-    once. *Download the activity log (.csv)* gives all of it, oldest first
-    (also `activity.csv` in each participant's folder of the export).
+    once. One activity-log download per paper (.csv) gives all of it for
+    that paper, oldest first (also `<paper>/activity.csv` in each
+    participant's folder of the export; signing in and out is in
+    `site_visits.csv`).
   * *Papers*: their papers, and **Assign a paper** by arXiv ID (it is fetched
     from arxiv.org in the browser, converted, stored, and added to their list).
     Each paper shows its step (Not started / Reading / Marking / Done), which
@@ -132,14 +146,18 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     *Annotated copy* (once they are marking) shows their marks on the paper.
   * *Sittings*: each time they opened a paper, told section by section (the
     passages and figures read in each, jumps with the section list).
-  * *Analysis*: the three study questions — A how they moved through the paper
-    (scrolling, jumps with the section list, passages read again),
-    B how they used figures, C how continuous it was over sittings — each
-    measure with a one-line meaning; every jump with the section list; every move,
-    in order, unit by unit (*Every move*); where the
-    time went (per section, the passages with the most time, the passages read
-    again); a table of sittings (when, same day or not, breaks); what they marked as
-    difficult; moments worth asking about.
+  * *Analysis*, in the order of the study plan, only what it asks for:
+    one line at a glance, then A how they moved through the paper (moves, moves
+    back, passages read again, jumps with the section list, scroll distance,
+    zooming the page; time per section, every jump, the passages read again),
+    B between the text, the figures and the tables (text → figure, figure →
+    text, repeated cross-referencing, figures returned to, time on figures,
+    figures and tables enlarged; a table per figure, per passage–figure pair
+    and per table), C how continuous it was (reading time, sittings, breaks,
+    pauses, time to resume; the sittings), D what they marked as difficult (by
+    kind, by section, every mark); then the moments to ask about in the
+    interview and, folded, every move in order. Each measure has its value
+    with its unit and how it is counted.
 * **Paper list**: every paper added so far, by arXiv ID, to assign from.
 * **Data**: download everything (one folder per participant, one per paper
   inside it: a summary, sittings, jumps, passages, sections, moves, figures, marks,

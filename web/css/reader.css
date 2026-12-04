@@ -1,4 +1,6 @@
 html, body { height: 100%; overflow: hidden; }
+/* Always white, while reading and while marking. */
+:root { --bg: #ffffff; }
 .bar { position: fixed; inset: 0 0 auto 0; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--line); z-index: 20; }
 .bar .title { flex: 1; min-width: 0; font-family: var(--serif); font-size: 1.02rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar .tools { display: flex; gap: 6px; align-items: center; }
@@ -22,12 +24,10 @@ html, body { height: 100%; overflow: hidden; }
 .toc a.cur { color: var(--ink); font-weight: 650; background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .toc a.cur .n { color: var(--accent); }
 .bar .toc-btn { display: none; flex: none; }
-/* The paper is centred in the window, as on arXiv; the list of sections sits
-   in the margin to its left (on a narrower window the paper moves right of it). */
+/* The paper is centred in the room beside the list of sections. */
 .stage { position: absolute; inset: 52px 0 0 0; overflow: auto; outline: none; background: var(--bg); }
 .sheet-wrap { min-height: 100%; display: flex; justify-content: center; align-items: flex-start; box-sizing: border-box;
   padding: 28px 28px 76px calc(var(--toc-w) + 28px); }
-@media (min-width: 1400px) { .sheet-wrap { padding-right: calc(var(--toc-w) + 28px); } }
 .sheet { position: relative; flex: none; width: min(100%, var(--col-w, 860px)); }
 .flow { color: var(--ink); }
 /* One column never scrolls sideways (a long formula is not worth a scrollbar); sticky notes only while marking. */
@@ -50,15 +50,18 @@ body.two .flow { zoom: var(--s, 1); }
   background: var(--paper, var(--surface)); box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 6px 22px rgba(0,0,0,.08); border-radius: 2px; font-size: var(--pf, 12px); }
 .pg-cols { height: 100%; column-count: 2; column-gap: var(--pgap); column-fill: auto; overflow: hidden; }
 body.two .doc-title, body.two .blk.span { column-span: all; }
-/* Two columns while reading: the paper's own PDF, a canvas per page, with a
-   clear box over each passage; the box of the passage in focus is the card. */
+/* Two columns while reading (papers printed in two columns): the paper's own
+   pages, drawn from its PDF, with a clear box over each passage; the box of the
+   passage in focus is the card. */
 .pg.pdf { padding: 0; background: #fff; overflow: hidden; }
 .pg.pdf canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pg.pdf .pdf-boxes { position: absolute; inset: 0; }
 .pg.pdf .blk.pdfbox { position: absolute; padding: 0; margin: 0; border: 0; border-radius: 4px; box-sizing: border-box; font-size: 0; line-height: 0; }
 .pg.pdf .blk.pdfbox[data-type=figure] { cursor: zoom-in; }
-body.focus-mode .pg.pdf .blk.pdfbox.focus { background: rgba(37, 99, 235, .10);
-  box-shadow: 0 0 0 2px #2563eb, 0 2px 12px rgba(0,0,0,.22); }
+/* The passage in focus: the same card as in one column (a shadow and the
+   accent edge on the left); clear inside, so the page shows through as printed. */
+body.focus-mode .pg.pdf .blk.pdfbox.focus { background: transparent; border-left: 3px solid var(--accent); border-radius: 8px;
+  box-shadow: var(--shadow); }
 .pdf-loading { padding: 40px; text-align: center; }
 body.two .blk { padding: 4px 6px; margin: 0 0 7px; line-height: 1.45; font-size: 1.04em; }
 body.two .blk[data-type=caption] { font-size: .94em; }
@@ -95,6 +98,7 @@ body.two .blk.cont { padding-top: 2px; }
 .blk[data-type=references] { font-size: .88em; }
 .blk .enlarge { position: absolute; top: 8px; right: 8px; display: none; font-family: var(--sans); z-index: 3; }
 .blk:hover .enlarge { display: inline-flex; }
+body:not(.annotating) .blk[data-type=table] { cursor: zoom-in; }
 /* LaTeXML content */
 .blk img { max-width: 100%; max-height: 70vh; width: auto; height: auto; object-fit: contain; display: block; margin: 0 auto; background: var(--figure-bg); border-radius: 4px; }
 .blk[data-type=figure] img { cursor: zoom-in; }

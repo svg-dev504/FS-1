@@ -479,18 +479,18 @@ async function paperNames() {
   return async (ids) => { for (const id of ids) if (id && !cache.has(id)) { try { cache.set(id, blockNames(await loadPaper(id))); } catch (_) { cache.set(id, new Map()); } } return (id) => cache.get(id); };
 }
 
-// The whole activity log of one participant, as a CSV download.
-export async function exportActivity(pid) {
+// The activity log of one participant for one paper (one file per paper
+// read), as a CSV download.
+export async function exportActivity(pid, paperId) {
   const code = (await q(sb.from('participants').select('code').eq('user_id', pid)))[0]?.code || 'participant';
-  const [events, visits, marks, labels] = await Promise.all([
-    all(() => sb.from('events').select('t_server, type, block_id, paper_id, phase, data, session_id').eq('participant_id', pid).not('type', 'in', '(heartbeat,scroll)').order('id')),
-    all(() => sb.from('visits').select('kind, at, client').eq('participant_id', pid).order('at')),
-    all(() => sb.from('annotations').select('created_at, deleted_at, paper_id, block_id, kind, label_id, custom_label, note, quote').eq('participant_id', pid).order('created_at')),
+  const [events, marks, labels] = await Promise.all([
+    all(() => sb.from('events').select('t_server, type, block_id, paper_id, phase, data, session_id').eq('participant_id', pid).eq('paper_id', paperId).not('type', 'in', '(heartbeat,scroll)').order('id')),
+    all(() => sb.from('annotations').select('created_at, deleted_at, paper_id, block_id, kind, label_id, custom_label, note, quote').eq('participant_id', pid).eq('paper_id', paperId).order('created_at')),
     q(sb.from('labels').select('id, name')),
   ]);
-  const namesOf = await (await paperNames())(new Set([...events, ...marks].map((x) => x.paper_id)));
+  const namesOf = await (await paperNames())(new Set([paperId]));
   const labelOf = (id) => labels.find((l) => l.id === id)?.name || null;
-  download(`FS-1_${code}_activity_${stamp()}.csv`, activityCsv({ events, visits, marks, namesOf, labelOf }), 'text/csv');
+  download(`FS-1_${code}_${paperId}_activity_${stamp()}.csv`, activityCsv({ events, visits: [], marks, namesOf, labelOf }), 'text/csv');
 }
 
 const ANN_COLUMNS = ['id', 'code', 'participant_id', 'paper_id', 'block_id', 'block_index', 'block_type', 'block_label', 'section',
@@ -566,9 +566,10 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
   zip.file('README.txt', `FS-1 reading study export, ${new Date().toISOString()}.\n\n` +
     'START HERE: participants/<ID>/\n' +
     '  profile.json            questionnaire answers, phase, condition order, your notes\n' +
-    '  activity.csv            everything they did, oldest first, in the words of the Live page (time, what, paper, passage/figure, step)\n' +
+    '  site_visits.csv         signing in and out of the site\n' +
     '  summary.txt             the measures for each paper, in plain words\n' +
     '  marks.csv               every mark they made, with the passage and your codes\n' +
+    '  <paper>/activity.csv    everything they did with that paper, oldest first, in the words of the Live page (time, what, passage/figure/table, step)\n' +
     '  <paper>/measures.json   the same measures for that paper (plain names)\n' +
     '  <paper>/sittings.csv    each sitting: date, times, reading minutes, break before\n' +
     '  <paper>/jumps.csv       every jump made with the list of sections beside the paper: from, to, back or ahead\n' +
@@ -606,8 +607,9 @@ async function perParticipant(zip, tables, events, params, onProgress) {
     zip.file(`${dir}/profile.json`, JSON.stringify(profile, null, 2));
     const theirEvents = events.filter((e) => e.participant_id === user_id);
     const theirMarks = tables.annotations.filter((x) => x.participant_id === user_id);
-    zip.file(`${dir}/activity.csv`, activityCsv({ events: theirEvents, visits: tables.visits.filter((v) => v.participant_id === user_id), marks: theirMarks,
-      namesOf: await names(new Set([...theirEvents, ...theirMarks].map((x) => x.paper_id))), labelOf }));
+    // signing in and out of the site (not tied to a paper); each paper's activity is in its own folder
+    zip.file(`${dir}/site_visits.csv`, activityCsv({ events: [], visits: tables.visits.filter((v) => v.participant_id === user_id), marks: [], namesOf: () => null, labelOf }));
+    const namesOf = await names(new Set([...theirEvents, ...theirMarks].map((x) => x.paper_id)));
     let marks = [];
     try { marks = await annotationRows({ participant: user_id }); } catch (_) {}
     zip.file(`${dir}/marks.csv`, csv(marks.map((m) => ({ paper: m.paper_id, passage: m.block_label || m.block_type || '', block_id: m.block_id, section: m.section_title,
@@ -624,6 +626,8 @@ async function perParticipant(zip, tables, events, params, onProgress) {
       const R = analyse(ev, paper, params, ov, anns);
       const S = R.summary;
       const pdir = `${dir}/${safe(a.paper)}`;
+      zip.file(`${pdir}/activity.csv`, activityCsv({ events: theirEvents.filter((e) => e.paper_id === a.paper), visits: [],
+        marks: theirMarks.filter((x) => x.paper_id === a.paper), namesOf, labelOf }));
       const hm = (t) => new Date(t).toISOString().slice(11, 16);
       const ENDED = { close: 'closed it (to continue later)', finish: 'finished reading', pagehide: 'left the page', phase_change: 'stage changed' };
       zip.file(`${pdir}/sittings.csv`, csv(R.sittings.map((x) => ({ sitting: x.n, date: x.date, start_utc: hm(x.start), end_utc: hm(x.end),

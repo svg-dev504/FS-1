@@ -32,7 +32,7 @@ import { el, toast } from './ui.js';
 import { Logger } from './logger.js';
 import { loadPaper, pdfUrl, withAssets } from './paper.js';
 import { openPdf, pdfOps } from './pdf.js';
-import { fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from './pdfmap.js';
+import { columnsOf, fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from './pdfmap.js';
 
 const paperId = new URLSearchParams(location.search).get('paper') || '';
 const $ = (id) => document.getElementById(id);
@@ -61,6 +61,7 @@ let pdfView = null;         // two columns while reading: the PDF { doc, pages, 
 let pdfInfo = null;         // logged with the sitting: shown as the PDF or not, and how much of it was matched
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const curBlock = () => (focus >= 0 ? blocks[focus].id : null);
+const ENLARGE = new Set(['figure', 'table']);   // what opens in the viewer
 const partsOf = (b) => b.parts || [b.el];
 const pageNo = () => (cur >= 0 ? cur + 1 : null);
 
@@ -135,9 +136,9 @@ function render() {
     const node = el('div', { class: 'blk', 'data-id': b.id, 'data-type': b.type, html: withAssets(b.html, P) });
     // Every picture loads now (not lazily), so the layout is measured with their real sizes.
     node.querySelectorAll('img').forEach((im) => { im.loading = 'eager'; });
-    // Figures can be enlarged. Tables are read as text: shown whole, shrunk to
-    // the column if they are wider (fitTables).
-    if (b.type === 'figure') {
+    // Figures and tables can be enlarged (and zoomed) in the viewer. In the
+    // page a table is shown whole, shrunk to the column if it is wider (fitTables).
+    if (ENLARGE.has(b.type)) {
       node.append(el('button', { class: 'btn small enlarge', title: 'Enlarge', onclick: (e) => { e.stopPropagation(); openViewer(i, 'button'); } }, '⤢ Enlarge'));
     }
     node.addEventListener('click', (e) => onBlockClick(e, i), true);
@@ -154,12 +155,14 @@ function onBlockClick(e, i) {
   if (a) { e.preventDefault(); e.stopPropagation(); followRef(a, i); return; }
   if (e.target.tagName === 'IMG' && blocks[i].type === 'figure' && !document.body.classList.contains('drawing')) {
     openViewer(i, 'click');
+  } else if (!annotating && blocks[i].type === 'table' && !e.target.closest('button')) {
+    openViewer(i, 'click');     // while reading, a click on a table enlarges it (while marking, a click marks it)
   }
 }
 
 function followRef(a, i) {
   const target = byId[a.dataset.target];
-  logger.log('ref_click', blocks[i].id, { kind: a.dataset.kind, target: a.dataset.target, text: a.textContent.trim().slice(0, 60) });
+  logger?.log('ref_click', blocks[i].id, { kind: a.dataset.kind, target: a.dataset.target, text: a.textContent.trim().slice(0, 60) });
   if (cfg.ref_links && target) { inputMethod = 'ref'; reveal(target, 'auto'); }
 }
 
@@ -381,19 +384,40 @@ function unsplit(b) {
 // card, the reading line, the pages and the list of sections work as before.
 // Falls back to the pages made from the web version if the PDF cannot be
 // loaded or too little of it matches.
+// The paper's PDF, read once: its pages, their sizes and the words on them.
+let pdfText = null;
+async function readPdf() {
+  if (pdfText) return pdfText;
+  const pdf = await openPdf(await pdfUrl(paperId, P.source_ref));
+  const pdfPages = [], sizes = [], pageW = [], toView = [];
+  for (let k = 1; k <= pdf.numPages; k++) {
+    const page = await pdf.getPage(k);
+    const vp = page.getViewport({ scale: 1 });
+    pdfPages.push(page); sizes.push({ w: vp.width, h: vp.height });
+    toView.push((x, y) => vp.convertToViewportPoint(x, y));
+    pageW.push(pageWords((await page.getTextContent()).items, toView[k - 1], k - 1));
+  }
+  return (pdfText = { pdf, pdfPages, sizes, pageW, toView });
+}
+// Two columns are offered only for a paper printed in two columns. Whether it
+// is comes from its PDF (and is remembered in this browser); a paper whose PDF
+// cannot be read counts as one column.
+let printed = null;    // 1 or 2
+async function printedColumns() {
+  try { const c = +localStorage.getItem(`fs1-cols-${paperId}`); if (c === 1 || c === 2) return (printed = c); } catch (_) {}
+  try {
+    const { sizes, pageW } = await readPdf();
+    printed = columnsOf(pageW, sizes.map((z) => z.w));
+    try { localStorage.setItem(`fs1-cols-${paperId}`, String(printed)); } catch (_) {}
+  } catch (x) { console.warn('The PDF could not be read:', x); printed = 1; }
+  return printed;
+}
+
 async function buildPdf() {
   const t0 = Date.now();
   flow.replaceChildren(el('p', { class: 'muted pdf-loading' }, 'Loading the paper…'));
   try {
-    const pdf = await openPdf(await pdfUrl(paperId, P.source_ref));
-    const pdfPages = [], sizes = [], pageW = [], toView = [];
-    for (let k = 1; k <= pdf.numPages; k++) {
-      const page = await pdf.getPage(k);
-      const vp = page.getViewport({ scale: 1 });
-      pdfPages.push(page); sizes.push({ w: vp.width, h: vp.height });
-      toView.push((x, y) => vp.convertToViewportPoint(x, y));
-      pageW.push(pageWords((await page.getTextContent()).items, toView[k - 1], k - 1));
-    }
+    const { pdf, pdfPages, sizes, pageW, toView } = await readPdf();
     const units = blocks.map((b) => ({ index: b.index, id: b.id, type: b.type, text: b.text, of: b.of }));
     const words = joinWords(pageW);
     const { regions, stats } = placeUnits(units, words);
@@ -415,8 +439,8 @@ async function buildPdf() {
     for (const b of blocks) {
       b.parts = (regions.get(b.index) || []).map((r) => {
         const box = el('div', { class: `blk pdfbox${r.guessed ? ' guessed' : ''}`, 'data-id': b.id, 'data-type': b.type,
-          style: { left: `${r.x0 - 4}px`, top: `${r.y0 - 3}px`, width: `${r.x1 - r.x0 + 8}px`, height: `${r.y1 - r.y0 + 6}px` } });
-        if (b.type === 'figure') { box.title = 'Click to see it large'; box.addEventListener('click', () => openViewer(b.index, 'click')); }
+          style: { left: `${r.x0 - 7}px`, top: `${r.y0 - 4}px`, width: `${r.x1 - r.x0 + 14}px`, height: `${r.y1 - r.y0 + 8}px` } });
+        if (ENLARGE.has(b.type)) { box.title = 'Click to see it large'; box.addEventListener('click', () => openViewer(b.index, 'click')); }
         pages[r.page].querySelector('.pdf-boxes').append(box);
         return box;
       });
@@ -540,7 +564,7 @@ function setFocus(i, method, { via = null } = {}) {
   const b = blocks[i];
   // Two columns: a passage reached without scrolling (a jump, the start, a
   // resume) sets the column followed from now on, until the pointer moves.
-  if (layout === 'two' && ['list', 'start', 'restore'].includes(method)) column = columnOf(b) || column;
+  if (layout === 'two' && ['list', 'start', 'restore', 'click'].includes(method)) { column = columnOf(b) || column; colPage = cur; }
   partsOf(b).forEach((x) => x.classList.add('focus'));
   markToc();
   showProgress();
@@ -573,10 +597,14 @@ function showProgress() {
 
 // The card follows the scrolling: the passage in focus is the last one whose
 // top has passed the reading line (the first one, before that). In two
-// columns: on the page under the reading line, in the column the pointer is
-// over (or was last over; the left one to begin with).
+// columns it goes down one column, then the next, as a printed page is read:
+// on the page under the reading line, in the column being read. Once the last
+// passage of the left column has been in focus, scrolling back up goes on to
+// the right column; a new page starts in its left column (going up to the page
+// before: in its right column). Clicking a column moves the card there.
 let inputMethod = 'scroll';       // what moved the page last: wheel, key, touch, scroll (the scrollbar) or list
-let column = 'left', pointerX = null;
+let column = 'left', colPage = -1, scrollDir = 0;
+let toTop = false;    // just moved on to the right column: the card waits at its top while they scroll up to it
 const lineY = () => doc.getBoundingClientRect().top + doc.clientHeight * cfg.reading_line;
 function followLine() {
   followPage();
@@ -587,22 +615,32 @@ function followLine() {
     if (cur < 0 || !ranges[cur]) return;
     pool = blocks.slice(ranges[cur][0], ranges[cur][1] + 1);
     box = pages[cur].getBoundingClientRect();
-    if (pointerX != null && pointerX >= box.left && pointerX <= box.right) column = pointerX < (box.left + box.right) / 2 ? 'left' : 'right';
+    if (colPage !== cur) { if (colPage >= 0) column = cur > colPage ? 'left' : 'right'; colPage = cur; toTop = false; }
   }
   const mid = box ? (box.left + box.right) / 2 : 0;
+  const across = (r) => r.width > colPx() * 1.5;
+  const isLeft = (r) => (r.left + r.right) / 2 < mid;     // by its middle (a card reaches a little past its words)
+  // the left column is done: its last passage is in focus and the line has gone back up above it
+  if (box && column === 'left' && scrollDir < 0 && focus >= 0) {
+    let lastLeft = -1, lastLeftTop = -Infinity;
+    for (const b of pool) for (const r of rectsOf(b)) {
+      if (r.bottom >= box.top && r.top <= box.bottom && !across(r) && isLeft(r) && r.top > lastLeftTop) { lastLeft = b.index; lastLeftTop = r.top; }
+    }
+    if (focus === lastLeft && line < lastLeftTop) { column = 'right'; toTop = true; }
+  }
+  if (scrollDir > 0 || column !== 'right' || !box) toTop = false;
   let pick = -1, pickTop = -Infinity, first = -1, firstTop = Infinity;
   for (const b of pool) {
     for (const r of rectsOf(b)) {
       if (box) {
         if (r.bottom < box.top || r.top > box.bottom) continue;
-        const across = r.width > colPx() * 1.5;
-        if (!across && (column === 'left') !== (r.left < mid)) continue;
+        if (!across(r) && (column === 'left') !== isLeft(r)) continue;
       }
       if (r.top <= line + 0.5 && r.top >= pickTop) { pick = b.index; pickTop = r.top; }
       if (r.top < firstTop) { first = b.index; firstTop = r.top; }
     }
   }
-  if (pick < 0) pick = first;
+  if (pick < 0 || toTop) pick = first;     // (first: the top passage of the column being read)
   if (pick >= 0 && pick !== focus) setFocus(pick, inputMethod);
 }
 // Two columns: the page under the reading line (between pages, the one above). Every change is logged.
@@ -629,17 +667,25 @@ const scrollAcc = { dy: 0, dist: 0, n: 0 };
 const wheelAcc = { dy: 0, n: 0 };
 doc.addEventListener('scroll', () => {
   const d = doc.scrollTop - lastTop; lastTop = doc.scrollTop;
+  if (d) scrollDir = Math.sign(d);
   if (d) { scrollAcc.dy += d; scrollAcc.dist += Math.abs(d); scrollAcc.n += 1; }
   // (scroll events come at most once per frame, so this runs at most once per frame)
   followLine();
   if (pdfView) paintSoon();
   if (!focusMode) { showProgress(); if (doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 4) reachedEnd(); }
 }, { passive: true });
-doc.addEventListener('pointerdown', () => { inputMethod = 'scroll'; }, { passive: true });
-window.addEventListener('pointermove', throttle((e) => {
-  pointerX = e.clientX;
-  if (layout === 'two' && focusMode) followLine();
-}, 120), { passive: true });
+doc.addEventListener('pointerdown', (e) => {
+  inputMethod = 'scroll';
+  // two columns: a click in a column moves the card to that column
+  const pg = layout === 'two' && focusMode && e.target.closest?.('.pg');
+  if (!pg) return;
+  const k = pages.indexOf(pg), r = pg.getBoundingClientRect();
+  if (k < 0) return;
+  column = e.clientX < (r.left + r.right) / 2 ? 'left' : 'right'; colPage = k; toTop = false;
+  inputMethod = 'click';
+  followLine();
+  inputMethod = 'scroll';
+}, { passive: true });
 setInterval(() => {
   if (scrollAcc.n || wheelAcc.n) {
     logger?.log('scroll', curBlock(), { dy: Math.round(scrollAcc.dy), dist: Math.round(scrollAcc.dist), n: scrollAcc.n,
@@ -674,7 +720,7 @@ window.addEventListener('keydown', (e) => {
   if (SCROLL_KEYS.has(e.key)) {
     inputMethod = 'key';
     if (!e.target.closest?.('#doc')) doc.focus({ preventScroll: true });
-  } else if (e.key === 'Enter' && focusMode && focus >= 0 && blocks[focus].type === 'figure' && !e.target.closest?.('a, button')) { e.preventDefault(); openViewer(focus, 'key'); }
+  } else if (e.key === 'Enter' && focusMode && focus >= 0 && ENLARGE.has(blocks[focus].type) && !e.target.closest?.('a, button')) { e.preventDefault(); openViewer(focus, 'key'); }
 });
 
 doc.addEventListener('touchstart', () => { activity(); inputMethod = 'touch'; }, { passive: true });
@@ -754,7 +800,8 @@ async function startSession() {
   // Marking: only the opening and closing of the sitting are saved.
   logger = new Logger(sessionId, { onStatus: connectionStatus, keep: annotating ? new Set(['session_start', 'session_end']) : null });
   logger.log('session_start', null, { phase, layout, w: innerWidth, h: innerHeight, screen_w: screen.width, screen_h: screen.height, dpr: devicePixelRatio, zoom, theme: currentTheme(),
-    tz: -new Date().getTimezoneOffset(), n_pages: nPages || null, pages: layout === 'two' ? ranges : null, n_units: blocks.length, reader: cfg, pdf: pdfInfo });
+    tz: -new Date().getTimezoneOffset(), n_pages: nPages || null, pages: layout === 'two' ? ranges : null, n_units: blocks.length, reader: cfg, pdf: pdfInfo,
+    printed_columns: printed });
   window.addEventListener('themechange', (e) => logger.log('help', curBlock(), { theme: e.detail }));
 }
 
@@ -774,11 +821,11 @@ function connectionStatus(ok, message, pending) {
 const HOW_TO_READ = [
   ['Scroll', 'Read as you normally would: scroll with the mouse wheel, the trackpad or the keys. The passage you are reading is shown as a card.'],
   ['Sections', 'The sections of the paper are listed on the left. Click one to go straight to it.'],
-  ['Figures', 'Click a figure to see it large and zoom in.'],
+  ['Figures and tables', 'Click a figure or a table to see it large and zoom in.'],
   ['Take breaks', 'Close paper → “Close for now” keeps your place; next time you continue from there.'],
   ['When you are done', 'Once you have reached the end of the paper, Close paper → “I have finished reading”. Step 2 follows: marking what was difficult.'],
 ];
-const HOW_TO_READ_TWO = 'In two columns the card follows the column your mouse pointer is over, so keep the pointer on the column you are reading.';
+const HOW_TO_READ_TWO = 'In two columns the card goes down the left column, then the right one, as you read a printed page: when you finish the left column, scroll back up to the top of the right one. Clicking a column also moves the card there.';
 function howToList(items) {
   return el('ol', { class: 'howto' }, items.map(([t, d]) => el('li', {}, el('b', {}, t), el('span', {}, d))));
 }
@@ -793,13 +840,13 @@ async function welcomeReading({ ask, askLayout }) {
       el('p', { style: 'margin:0' }, 'Please read this paper the way you normally would, at your own pace. Here is how this page works:'),
       howToList(HOW_TO_READ),
       askLayout ? el('div', { class: 'stack fam' },
-        el('p', { style: 'margin:0' }, el('b', {}, 'How do you want the papers laid out?'), el('br'),
-          el('span', { class: 'small muted' }, 'Pick what you are used to. It stays the same for every paper in this study.')),
+        el('p', { style: 'margin:0' }, el('b', {}, 'This paper is printed in two columns. How do you want to read it?'), el('br'),
+          el('span', { class: 'small muted' }, 'Pick what you are used to. It stays the same for every paper printed in two columns in this study (papers printed in one column are always shown in one column).')),
         el('div', { class: 'layouts' },
           el('label', {}, el('input', { type: 'radio', name: 'layout', value: 'one' }), el('span', { class: 'lay one', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
             el('b', {}, 'One column'), el('span', { class: 'small muted' }, 'like the web version of a paper on arXiv')),
           el('label', {}, el('input', { type: 'radio', name: 'layout', value: 'two' }), el('span', { class: 'lay two', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'), el('i')),
-            el('b', {}, 'Two columns'), el('span', { class: 'small muted' }, 'on pages, like the PDF of a paper')))) : null,
+            el('b', {}, 'Two columns'), el('span', { class: 'small muted' }, 'the paper’s own pages, as printed')))) : null,
       ask ? el('div', { class: 'stack fam' },
         el('div', {}, el('p', { style: 'margin:0 0 6px' }, el('b', {}, 'How familiar are you with this paper?')), scale5('paper', 'Never seen it', 'Know it well')),
         el('div', {}, el('p', { style: 'margin:0 0 6px' }, el('b', {}, 'How familiar are you with its topic?')), scale5('topic', 'New to me', 'My own area'))) : null,
@@ -834,16 +881,19 @@ function openViewer(i, via) {
   const clone = b.el.cloneNode(true);
   clone.querySelectorAll('.enlarge, .mark-tools, .ann-chips, .ann-region').forEach((n) => n.remove());
   clone.classList.remove('blk', 'span', 'focus'); clone.style.zoom = '';
-  // A fixed frame width; the figure fills it and zooming does the rest (an SVG's own
-  // size can be thousands of points wide).
-  clone.style.cssText = 'font-size:1rem;width:min(1100px, 92vw)';
+  clone.querySelectorAll('[style*="zoom"]').forEach((n) => { n.style.zoom = ''; });    // a table at its own size, not shrunk to the column
+  // A figure: a fixed frame width; the figure fills it and zooming does the rest
+  // (an SVG's own size can be thousands of points wide). A table: its own width.
+  clone.style.cssText = b.type === 'table' ? 'font-size:1rem;width:max-content;max-width:none;padding:14px 18px;background:#fff'
+    : 'font-size:1rem;width:min(1100px, 92vw)';
   clone.querySelectorAll('img').forEach((im) => { im.style.maxHeight = 'none'; });
   content.append(clone);
   $('viewer-label').textContent = b.label || b.type;
   $('viewer').hidden = false;
-  V = { i, block: b.id, scale: 1, x: 0, y: 0, opened: Date.now(), maxScale: 1, zoomFrom: null, zoomTimer: null };
-  logger.log('figure_open', b.id, { via, type: b.type, page: pageNo() });
-  requestAnimationFrame(() => fitViewer(false));
+  V = { i, block: b.id, type: b.type, scale: 1, x: 0, y: 0, opened: Date.now(), maxScale: 1, zoomFrom: null, zoomTimer: null };
+  logger?.log('figure_open', b.id, { via, type: b.type, page: pageNo() });
+  fitViewer(false);                                   // sized now (reading its size lays it out)...
+  requestAnimationFrame(() => { if (V && V.scale === V.base) fitViewer(false); });   // ...and again once drawn, unless zoomed already
 }
 function applyViewer() {
   $('v-content').style.transform = `translate(${V.x}px, ${V.y}px) scale(${V.scale})`;
@@ -862,14 +912,14 @@ function fitViewer(logIt = true) {
 }
 // Continuous zoom gestures are logged as one operation (from -> to) after a pause.
 function zoomEvent(from, to, method, immediate = false) {
-  if (immediate) { logger.log('zoom', V.block, { target: 'figure', from: +(from / V.base).toFixed(3), to: +(to / V.base).toFixed(3), method }); return; }
+  if (immediate) { logger?.log('zoom', V.block, { target: V.type, from: +(from / V.base).toFixed(3), to: +(to / V.base).toFixed(3), method }); return; }
   if (V.zoomFrom === null) V.zoomFrom = from;
   V.zoomMethod = method;
   clearTimeout(V.zoomTimer);
   V.zoomTimer = setTimeout(flushZoom, 450);
 }
 function flushZoom() {
-  if (V && V.zoomFrom !== null && Math.abs(V.zoomFrom - V.scale) > 1e-3) logger.log('zoom', V.block, { target: 'figure', from: +(V.zoomFrom / V.base).toFixed(3), to: +(V.scale / V.base).toFixed(3), method: V.zoomMethod });
+  if (V && V.zoomFrom !== null && Math.abs(V.zoomFrom - V.scale) > 1e-3) logger?.log('zoom', V.block, { target: V.type, from: +(V.zoomFrom / V.base).toFixed(3), to: +(V.scale / V.base).toFixed(3), method: V.zoomMethod });
   if (V) V.zoomFrom = null;
 }
 function zoomAt(factor, cx, cy, method) {
@@ -904,7 +954,7 @@ $('v-stage').addEventListener('pointermove', (e) => {
 $('v-stage').addEventListener('pointerup', (e) => {
   if (!drag) return;
   const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
-  if (Math.hypot(dx, dy) > 4) logger.log('pan', V.block, { dx: Math.round(dx), dy: Math.round(dy), scale: +(V.scale / V.base).toFixed(3) });
+  if (Math.hypot(dx, dy) > 4) logger?.log('pan', V.block, { dx: Math.round(dx), dy: Math.round(dy), scale: +(V.scale / V.base).toFixed(3) });
   drag = null; $('v-stage').classList.remove('dragging');
 });
 function viewerKey(e) {
@@ -917,7 +967,7 @@ function closeViewer(via) {
   if (!V) return;
   clearTimeout(V.zoomTimer);
   flushZoom();
-  logger.log('figure_close', V.block, { via, ms: Date.now() - V.opened, max_scale: +V.maxScale.toFixed(2) });
+  logger?.log('figure_close', V.block, { via, ms: Date.now() - V.opened, max_scale: +V.maxScale.toFixed(2) });
   V = null;
   $('viewer').hidden = true;
 }
@@ -1519,7 +1569,13 @@ function throttle(fn, ms) { let last = 0; return (...a) => { const n = Date.now(
 // laid out: the very first time it asks for the layout). Familiarity is asked
 // once per paper, in reading mode only.
 const firstTime = !preview && !annotating && P.assignment.status === 'not_started';
-const askLayout = !preview && !annotating && !me.profile?.layout;
+// Two columns only for a paper printed in two columns (found from its PDF);
+// asked for the first time such a paper is opened.
+if (layout === 'two' || (!preview && !annotating && !me.profile?.layout)) {
+  flow.replaceChildren(el('p', { class: 'muted pdf-loading' }, 'Loading the paper…'));
+  if (cfg.pdf === false || (await printedColumns()) !== 2) layout = 'one';
+}
+const askLayout = !preview && !annotating && !me.profile?.layout && printed === 2;
 if (!preview && !annotating && (firstTime || askLayout || P.assignment.familiarity_paper == null)) {
   await welcomeReading({ ask: P.assignment.familiarity_paper == null, askLayout });
 }

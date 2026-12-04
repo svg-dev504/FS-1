@@ -93,11 +93,12 @@ function build(Q) {
         + 'jumps, figure views, zooms, searches, breaks), and the marks you make on the paper afterwards. '
         + 'Nothing else: no pictures or recordings of your screen, no sound or camera. Only the researchers can see this.'),
       el('label', { class: 'opt' }, el('input', { type: 'checkbox', name: 'consent', value: 'yes' }), el('span', {}, 'I understand and agree'))),
-    first ? null : el('section', { class: 'q stack', id: 'q-code' },
+    // (the code and password are asked only when someone registers themselves)
+    ...(first ? [] : [el('section', { class: 'q stack', id: 'q-code' },
       el('div', { class: 'title' }, 'Invite code and password'),
       el('label', {}, el('div', { class: 'small muted' }, 'Your invite code (or the study code) from the researcher'),
         el('input', { type: 'text', name: 'enroll_code', autocomplete: 'off', value: inviteFromLink, readonly: inviteFromLink ? true : null })),
-      el('label', {}, el('div', { class: 'small muted' }, 'Choose a password (at least 8 characters), or leave empty and we will make one for you'), el('input', { type: 'password', name: 'password', autocomplete: 'new-password' }))),
+      el('label', {}, el('div', { class: 'small muted' }, 'Choose a password (at least 8 characters), or leave empty and we will make one for you'), el('input', { type: 'password', name: 'password', autocomplete: 'new-password' })))]),
     el('p', { id: 'err', class: 'error', hidden: true }),
     el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'submit', id: 'go' }, 'Submit')),
   );

@@ -464,13 +464,14 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     else if (e.type === 'zoom') {
       const frm = d.from || 1, to = d.to || 1;
       const mag = frm > 0 && to > 0 ? Math.abs(Math.log2(to / frm)) : 0;
-      const target = d.target === 'figure' ? 'figure' : 'page';
+      // zooming the whole page, or a figure or a table in the viewer
+      const target = d.target === 'figure' || d.target === 'table' ? d.target : 'page';
       m.add(`zoom_ops_${target}`); m.add(`zoom_magnitude_${target}`, mag);
-      if (target === 'figure') figZooms.add(e.block_id);
+      if (target !== 'page') figZooms.add(e.block_id);
       zooms.push({ t: e.t_client, block: e.block_id ?? null, target, from: frm, to });
     } else if (e.type === 'search_query') m.add('searches');
     else if (e.type === 'ref_click') m.add('ref_clicks');
-    else if (e.type === 'figure_open') { m.add('figure_viewer_opens'); opens.add(e.block_id); open = { block: e.block_id, t: e.t_client }; }
+    else if (e.type === 'figure_open') { m.add(d.type === 'table' ? 'table_viewer_opens' : 'figure_viewer_opens'); opens.add(e.block_id); open = { block: e.block_id, t: e.t_client }; }
     else if (e.type === 'figure_close' && open) { viewer.add(open.block, Math.max(0, e.t_client - open.t)); open = null; }
     else if (e.type === 'session_end') open = null;
   }
@@ -568,6 +569,25 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
       first_seen_before_citing_text: vs.length && firstCite ? vs[0].start < firstCite.start : null });
   }
 
+  // B. tables: in focus, enlarged in the viewer, zoomed there
+  const tables = pi.blocks.filter((b) => b.type === 'table').map((b) => ({ block: b.id, label: b.label ?? null,
+    focus_ms: pyRound(dwellBlock.get(b.id)), focus_returns: rereadCount.get(b.id),
+    viewer_opens: opens.get(b.id), viewer_ms: viewer.get(b.id), zoom_ops: figZooms.get(b.id) }));
+
+  // B. repeated cross-referencing: the same passage and figure, moved between
+  // (either way, one straight after the other) at least twice
+  const xref = new Map();
+  for (let i = 1; i < moves.length; i++) {
+    const x = moves[i];
+    if (x.move !== 'to_figure' && x.move !== 'to_text') continue;
+    const text = x.move === 'to_figure' ? moves[i - 1].block : x.block;
+    const key = `${text}|${x.figure}`;
+    if (!xref.has(key)) xref.set(key, { kind: 'cross_reference_passage', text, figure: x.figure, moves: 0, mentioned: x.mentioned, start: x.start, end: x.end });
+    const c = xref.get(key);
+    c.moves += 1; c.end = x.end;
+  }
+  const crossPassage = [...xref.values()].filter((c) => c.moves >= 2);
+
   // C. sittings, breaks between them, pauses within them, resuming
   const sittings = sittingList;
   const days = new Set(sittings.map((s) => s.day));
@@ -635,6 +655,12 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     crossref_pairs: ifPaged(crossrefs.length), crossref_returns: ifPaged(crossrefs.reduce((s, c) => s + c.returns, 0)),
     figure_screen_s: ifPaged(r1(figures.reduce((s, f) => s + f.screen_ms, 0) / 1000)), figure_enlarged_s: r1(figures.reduce((s, f) => s + f.viewer_ms, 0) / 1000),
     figure_viewer_opens: m.get('figure_viewer_opens'), zoom_ops_figure: m.get('zoom_ops_figure'), zoom_magnitude_figure: r2(m.get('zoom_magnitude_figure')),
+    figures_enlarged: figures.filter((f) => f.viewer_opens).length,
+    figure_returns: figures.reduce((s, f) => s + f.focus_returns, 0), figure_focus_s: r1(figures.reduce((s, f) => s + f.focus_ms, 0) / 1000),
+    moves_per_min: activeMs ? r1(m.get('moves') / (activeMs / 60000)) : null,
+    tables_total: tables.length, tables_enlarged: tables.filter((t) => t.viewer_opens).length, table_viewer_opens: m.get('table_viewer_opens'),
+    table_enlarged_s: r1(tables.reduce((s, t) => s + t.viewer_ms, 0) / 1000), zoom_ops_table: m.get('zoom_ops_table'), zoom_magnitude_table: r2(m.get('zoom_magnitude_table')),
+    repeated_crossrefs: crossPassage.length, repeated_crossref_moves: crossPassage.reduce((s, c) => s + c.moves, 0),
     sittings: sittings.length, days: days.size, same_day: days.size <= 1,
     active_min: r1(activeMs / 60000), sittings_min: r1(sittings.reduce((s, x) => s + (x.end - x.start), 0) / 60000),
     span_h: sittings.length ? r1((sittings[sittings.length - 1].end - sittings[0].start) / 3600000) : 0,
@@ -651,14 +677,14 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     traversal: traversalText(moves),
   };
   const round = (c) => Object.fromEntries([...c].map(([k, v]) => [String(k), pyRound(v)]));
-  const episodes = [...crossrefs, ...lbs, ...rereads, ...brks, ...longPauses].sort((a, b) => (a.start || 0) - (b.start || 0));
+  const episodes = [...crossrefs, ...crossPassage.map((c) => ({ ...c })), ...lbs, ...rereads, ...brks, ...longPauses].sort((a, b) => (a.start || 0) - (b.start || 0));
   episodes.forEach((e, i) => { e.id = `E${i + 1}`; });
   const pick = (v, keys) => Object.fromEntries(keys.map((k) => [k, v[k]]));
   return {
     params: P, summary,
     dwell: { page: round(dwellPage), block: round(dwellBlock), section: Object.fromEntries(sections.map((x) => [x.section, x.active_ms])) },
     pages: [...info.keys()].sort((x, y) => x - y).map((pg) => ({ page: pg, range: on(pg).range, figures: on(pg).figures, active_ms: pyRound(dwellPage.get(pg)) })),
-    figures, passages, sections,
+    figures, tables, passages, sections, cross_references: crossPassage.map((c) => ({ ...c })),
     passage_visits: psettled.map((v) => pick(v, ['block', 'start', 'end', 'active_ms', 'method'])),
     sittings: sittings.map((s) => pick(s, ['n', 'session', 'start', 'end', 'date', 'first_page', 'last_page', 'turns', 'active_ms', 'end_reason', 'break_before_ms'])),
     visits: visits.map((v) => pick(v, ['page', 'start', 'end', 'active_ms', 'method', 'session'])),

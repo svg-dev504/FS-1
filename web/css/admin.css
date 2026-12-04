@@ -176,3 +176,9 @@ code.pw { font-family: var(--mono); font-size: .9em; padding: 1px 6px; border-ra
 
 /* A participant's Live page */
 #now .paper { font-family: var(--serif); font-size: 1rem; }
+/* Analysis: a small heading over each table, the measures table, the move list folded away */
+.sub-h { font-weight: 600; font-size: .9rem; color: var(--ink-2); margin-top: 6px; }
+table.data.measures td:first-child { width: 24%; }
+table.data.measures td.num { width: 14%; white-space: nowrap; font-size: 1rem; }
+details.card > summary { cursor: pointer; }
+details.card[open] > summary { margin-bottom: 8px; }
