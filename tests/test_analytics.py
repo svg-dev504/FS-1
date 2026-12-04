@@ -270,4 +270,5 @@ class Traversal(unittest.TestCase):
         # Figure 1: read twice in focus (one return), one move from a passage that mentions it, never enlarged
         self.assertEqual((fig['focus_returns'], fig['mentioned_moves'], fig['viewer_opens']), (1, 1, 0))
         self.assertEqual((S['most_returned'], S['most_returned_n'], S['most_crossref'], S['most_crossref_n']), ('Figure 1', 1, 'Figure 1', 1))
-        self.assertEqual((S['most_enlarged'], S['most_enlarged_n']), (None, 0))
+        self.assertEqual((S['most_enlarged'], S['most_enlarged_n'], S['most_enlarged_tied']), (None, 0, 0))
+        self.assertEqual(S['most_returned_tied'], 1)

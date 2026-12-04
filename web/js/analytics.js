@@ -204,11 +204,13 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
 // The moves as one line: units joined by arrows, [p.N] where a new page
 // starts, [sitting N] where the paper was opened again.
 // The figure with the highest count in field (the first in the paper on a
-// tie), as { key: its name, key_n: the count }; null when every count is 0.
+// tie), as { key: its name, key_n: the count, key_tied: how many figures share
+// that count }; null when every count is 0.
 function topFigure(figures, names, field, key) {
   let best = null;
   for (const f of figures) if (f[field] && (best === null || f[field] > best[field])) best = f;
-  return { [key]: best ? names.get(best.block).name : null, [`${key}_n`]: best ? best[field] : 0 };
+  const tied = best ? figures.filter((f) => f[field] === best[field]).length : 0;
+  return { [key]: best ? names.get(best.block).name : null, [`${key}_n`]: best ? best[field] : 0, [`${key}_tied`]: tied };
 }
 
 export function traversalText(moves) {

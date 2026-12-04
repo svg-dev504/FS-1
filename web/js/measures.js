@@ -22,6 +22,7 @@ const n = (v) => v ?? 0;
 // "1 turn", "2 turns", "0 switches"
 export const plural = (word, v) => (v === 1 ? word : /(ch|sh|s|x)$/.test(word) ? `${word}es` : `${word}s`);
 const c = (v, word) => `${n(v)} ${plural(word, n(v))}`;
+const tie = (k) => (k > 1 ? ` · tied with ${k - 1} other ${plural('figure', k - 1)}; the first in the paper is named` : '');
 export const MEASURES = [
   { key: 'page_turns', group: 'A', name: 'Page turns', noun: 'turn',
     explain: () => 'Every time they went to another page with Next / Previous or ← / →, quick flips included.',
@@ -62,16 +63,16 @@ export const MEASURES = [
     more: (S) => `${c(S.crossref_pairs, 'text page → figure pair')} visited more than once` },
   { key: 'figure_viewer_opens', group: 'B', name: 'Figure enlargements', noun: 'enlargement',
     explain: () => 'Times they opened a figure in the large viewer (to zoom and pan), all figures together.',
-    more: (S) => (S.most_enlarged ? `most often: ${S.most_enlarged} (${c(S.most_enlarged_n, 'time')})` : 'no figure enlarged') },
+    more: (S) => (!S.most_enlarged ? 'no figure enlarged' : S.most_enlarged_tied > 1 ? `no single figure most: ${S.most_enlarged_tied} figures ${S.most_enlarged_n === 1 ? 'once' : `${S.most_enlarged_n} times`} each` : `most often: ${S.most_enlarged} (${c(S.most_enlarged_n, 'time')})`) },
   { key: 'figure_enlarged_s', group: 'B', name: 'Time figures were enlarged', unit: 'dur',
     explain: () => 'Time with a figure open in the large viewer, all figures together.',
     more: (S) => `${c(S.zoom_ops_figure, 'zoom step')} inside the viewer` },
   { key: 'most_returned', group: 'B', name: 'Figure returned to most', unit: 'text',
     explain: (P) => `The figure they came back to most often: return visits in focus, each held at least ${sec(P)} (the first visit not counted).`,
-    more: (S) => (S.most_returned ? c(S.most_returned_n, 'return visit') : 'no figure read a second time') },
+    more: (S) => (!S.most_returned ? 'no figure read a second time' : `${c(S.most_returned_n, 'return visit')}${tie(S.most_returned_tied)}`) },
   { key: 'most_crossref', group: 'B', name: 'Most cross-referenced figure', unit: 'text',
     explain: () => 'The figure with the most moves between it and a passage that mentions it, either way (text → figure, figure → text).',
-    more: (S) => (S.most_crossref ? c(S.most_crossref_n, 'move') : 'no move between a figure and a passage that mentions it') },
+    more: (S) => (!S.most_crossref ? 'no move between a figure and a passage that mentions it' : `${c(S.most_crossref_n, 'move')}${tie(S.most_crossref_tied)}`) },
 
   { key: 'active_min', group: 'C', name: 'Reading time', unit: 'min',
     explain: () => 'Time the paper was open, in view and in use, over all sittings. Time in other tabs and long idle spells are left out.',
@@ -99,7 +100,9 @@ export function nameWithUnit(m, { csv = false } = {}) {
 // A cell of the side-by-side table: a named figure also shows its count.
 export function fmtCell(m, S) {
   const v = S[m.key];
-  return m.unit === 'text' && v != null ? `${v} (${S[`${m.key}_n`]}×)` : fmtMeasure(m, v);
+  if (m.unit !== 'text' || v == null) return fmtMeasure(m, v);
+  const k = S[`${m.key}_tied`] || 1;
+  return `${v}${k > 1 ? ` + ${k - 1} tied` : ''} (${S[`${m.key}_n`]}×)`;
 }
 
 export function fmtMeasure(m, v) {

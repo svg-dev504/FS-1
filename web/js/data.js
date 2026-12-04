@@ -408,6 +408,13 @@ function csv(rows, columns) {
   };
   return '\ufeff' + [columns.join(','), ...rows.map((r) => columns.map((c) => cell(r[c])).join(','))].join('\r\n') + '\r\n';
 }
+// The researcher's local date and time for file names (toISOString would give UTC,
+// which is the previous day for part of the night in time zones east of UTC).
+const stamp = (time = false) => {
+  const d = new Date(), p = (v) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}${time ? `_${p(d.getHours())}${p(d.getMinutes())}` : ''}`;
+};
+
 function download(name, content, type) {
   const url = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
@@ -462,7 +469,7 @@ export async function exportActivity(pid) {
   ]);
   const namesOf = await (await paperNames())(new Set([...events, ...marks].map((x) => x.paper_id)));
   const labelOf = (id) => labels.find((l) => l.id === id)?.name || null;
-  download(`FS-1_${code}_activity_${new Date().toISOString().slice(0, 10)}.csv`, activityCsv({ events, visits, marks, namesOf, labelOf }), 'text/csv');
+  download(`FS-1_${code}_activity_${stamp()}.csv`, activityCsv({ events, visits, marks, namesOf, labelOf }), 'text/csv');
 }
 
 const ANN_COLUMNS = ['id', 'code', 'participant_id', 'paper_id', 'block_id', 'block_index', 'block_type', 'block_label', 'section',
@@ -476,7 +483,7 @@ export async function exportFile(kind, params, opts = {}) {
   else if (kind === 'participants') {
     const base = await loadBase();
     download('participants.csv', csv(base.participants.map(({ assignments, ...p }) => p)), 'text/csv');
-  } else if (kind === 'bundle') download(`FS-1_export_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}.zip`, await bundle(params, opts), 'application/zip');
+  } else if (kind === 'bundle') download(`FS-1_export_${stamp(true)}.zip`, await bundle(params, opts), 'application/zip');
   else if (kind === 'measures') download('measures.csv', csv(measureRows(await compare(params))), 'text/csv');
 }
 
@@ -484,7 +491,7 @@ export async function exportFile(kind, params, opts = {}) {
 function measureRows(rows) {
   return rows.map((r) => ({ participant: r.code, paper: r.paper_id, condition: r.condition, status: r.status,
     ...Object.fromEntries(MEASURES.flatMap((m) => [[`${m.group}_${nameWithUnit(m, { csv: true })}`, m.unit === '%' && r[m.key] != null ? Math.round(r[m.key] * 1000) / 10 : r[m.key]],
-      ...(m.unit === 'text' ? [[`${m.group}_${m.name} (count)`, r[`${m.key}_n`]]] : [])])),
+      ...(m.unit === 'text' ? [[`${m.group}_${m.name} (count)`, r[`${m.key}_n`]], [`${m.group}_${m.name} (figures tied)`, r[`${m.key}_tied`]]] : [])])),
     days: r.days, same_day: r.same_day, pages_read: r.pages_seen, n_pages: r.n_pages, passages_read: r.passages_read, passages_total: r.passages_total,
     most_time_in: r.top_section, finished: r.finished, page_order: r.page_sequence }));
 }
@@ -654,5 +661,5 @@ async function perParticipant(zip, tables, events, params, onProgress) {
 // One participant's folder, on its own (same layout as in the full export).
 export async function exportParticipant(pid, params, opts = {}) {
   const code = (await q(sb.from('participants').select('code').eq('user_id', pid)))[0]?.code || 'participant';
-  download(`FS-1_${code}_${new Date().toISOString().slice(0, 10)}.zip`, await bundle(params, { ...opts, only: pid }), 'application/zip');
+  download(`FS-1_${code}_${stamp()}.zip`, await bundle(params, { ...opts, only: pid }), 'application/zip');
 }

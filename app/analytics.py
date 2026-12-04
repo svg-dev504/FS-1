@@ -243,12 +243,14 @@ def traversal(events, pi, pvisits, settle_ms, sitting_of):
 
 def _top_figure(figures, names, field, key):
     """The figure with the highest count in field (the first in the paper on
-    a tie), as {key: its name, key_n: the count}; None when every count is 0."""
+    a tie), as {key: its name, key_n: the count, key_tied: how many figures
+    share that count}; None when every count is 0."""
     best = None
     for f in figures:
         if f[field] and (best is None or f[field] > best[field]):
             best = f
-    return {key: names[best['block']]['name'] if best else None, key + '_n': best[field] if best else 0}
+    tied = sum(1 for f in figures if best and f[field] == best[field])
+    return {key: names[best['block']]['name'] if best else None, key + '_n': best[field] if best else 0, key + '_tied': tied}
 
 
 def traversal_text(moves):
