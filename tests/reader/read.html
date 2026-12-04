@@ -21,10 +21,7 @@
 <header class="bar">
   <div class="title" id="title">Loading…</div>
   <span class="phase pill" id="phase" hidden></span>
-  <nav class="pager" aria-label="Pages">
-    <button class="btn small" id="prev" title="Previous page (←)">‹ Previous</button>
-    <button class="btn small" id="next" title="Next page (→)">Next ›</button>
-  </nav>
+  <button class="btn small toc-btn" id="btn-toc" type="button" title="The paper's sections">☰ Sections</button>
   <div class="progress" id="progress" role="progressbar" aria-label="How far through the paper" aria-valuemin="0" aria-valuemax="100" title="How far through the paper"><i id="progress-fill"></i></div>
   <div class="tools">
     <span class="zoom" role="group" aria-label="Zoom">
@@ -49,9 +46,12 @@
   <button class="btn small" type="button" id="btn-marks" title="Everything you have marked">My marks · <span id="marks-n">0</span></button>
 </div>
 
+<!-- The paper's sections, as on arXiv: clicking one goes straight to it (logged). -->
+<nav id="toc" class="toc" aria-label="Sections"><ol id="toc-list"></ol></nav>
+
 <main id="doc" class="stage" tabindex="-1" aria-live="off">
   <div class="sheet-wrap"><div class="sheet" id="sheet">
-    <div class="page" id="page"><div class="clip"><div class="flow" id="flow"></div></div></div>
+    <div class="flow" id="flow"></div>
     <div class="notes" id="notes" aria-label="Sticky notes"></div>
   </div></div>
 </main>

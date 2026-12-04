@@ -33,3 +33,11 @@ export function withAssets(html, paper) {
   return (html || '').replace(/src="assets\/([^"]+)"/g, (_m, name) => `src="${paper.assets[name] || ''}"`);
 }
 
+
+// Where the paper's PDF is: the copy stored with the paper (saved when it was
+// added from arXiv), else arXiv's own (for papers added before PDFs were kept).
+export async function pdfUrl(paperId, sourceRef) {
+  const { data } = await sb.storage.from('papers').createSignedUrl(`${paperId}/paper.pdf`, 12 * 3600);
+  if (data?.signedUrl) return data.signedUrl;
+  return `https://arxiv.org/pdf/${sourceRef || paperId}`;
+}

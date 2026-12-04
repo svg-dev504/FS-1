@@ -88,7 +88,7 @@ export class Live {
     this.timer = setInterval(() => this.watch(), 5000);
   }
 
-  // Where they are: the page, and the passage in focus (page events carry it too).
+  // Where they are: the passage in focus (and, in two columns, the page it is on).
   place(st, e, look) {
     const b = look(e.block_id);
     const d = e.data || {};

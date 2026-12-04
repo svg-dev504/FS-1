@@ -272,3 +272,31 @@ class Traversal(unittest.TestCase):
         self.assertEqual((S['most_returned'], S['most_returned_n'], S['most_crossref'], S['most_crossref_n']), ('Figure 1', 1, 'Figure 1', 1))
         self.assertEqual((S['most_enlarged'], S['most_enlarged_n'], S['most_enlarged_tied']), (None, 0, 0))
         self.assertEqual(S['most_returned_tied'], 1)
+
+
+class OneColumn(unittest.TestCase):
+    """The scrolling reader in one column: no pages, so page measures are
+    empty; reading time comes from the passages in focus; picking a section in
+    the list of sections is a jump."""
+
+    def test_scrolling_and_section_jumps(self):
+        s = Stream()
+        s.ev('session_start', tz=0, layout='one')
+        s.ev('focus', 'b1', 0, method='start', index=0, section='s1')
+        s.ev('focus', 'b2', 20000, method='wheel', dir='forward', index=1, section='s1', **{'from': 'b1'})
+        s.ev('section_jump', 'b3', 20000, to_section='s2', from_section='s1', dir='forward', distance=1, method='click')
+        s.ev('focus', 'b3', 0, method='list', via='list', dir='forward', index=2, section='s2', **{'from': 'b2'})
+        s.ev('section_jump', 'b1', 20000, to_section='s1', from_section='s2', dir='backward', distance=-1, method='click')
+        s.ev('focus', 'b1', 0, method='list', via='list', dir='backward', index=0, section='s1', **{'from': 'b3'})
+        s.ev('session_end', None, 20000, reason='close')
+        r = analytics.analyse(s.events, PAPER)
+        S = r['summary']
+        self.assertEqual(S['layout'], 'one')
+        self.assertIsNone(S['page_turns'])
+        self.assertIsNone(S['n_pages'])
+        self.assertEqual((S['section_jumps'], S['section_jumps_back'], S['section_jumps_ahead'], S['sections_jumped_to']), (2, 1, 1, 2))
+        self.assertEqual(S['active_min'], round(80000 / 60000, 1))
+        self.assertEqual(S['within_page_moves'], 1)          # the wheel move; the list jumps are not scrolling
+        self.assertEqual([x['via'] for x in r['moves']], [None, None, 'list', 'list'])
+        self.assertIn('[list]', S['traversal'])
+        self.assertEqual(len(r['jumps']), 2)

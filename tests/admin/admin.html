@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/web/">
+<!-- Test page: the real dashboard with the database and live updates swapped
+     out. Record readings first with tests/reader/read.html (see mock_data.js). -->
+<script type="importmap">{"imports": {
+  "/web/js/sb.js": "/tests/admin/mock_sb.js",
+  "/web/js/data.js": "/tests/admin/mock_data.js",
+  "/web/js/live.js": "/tests/admin/mock_live.js",
+  "/web/js/paper.js": "/tests/reader/mock_paper.js"
+}}</script>
+<meta name="build" content="dev">
+<script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>FS-1 · Researcher dashboard (test)</title>
+<link rel="stylesheet" href="css/common.css">
+<link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">FS-1</div>
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <a href="#people" data-tab="people">Participants</a>
+    <a href="#paperlist" data-tab="paperlist">Paper list</a>
+    <a href="#data" data-tab="data">Data</a>
+  </nav>
+  <span class="spacer"></span>
+  <button class="btn small theme-btn" data-theme-toggle type="button"></button>
+  <button class="btn small" id="out" type="button">Sign out</button>
+</header>
+<main class="wrap" id="view"></main>
+<script type="module" src="js/admin.js"></script>
+</body>
+</html>

@@ -1,58 +1,68 @@
-// The page reader.
+// The reader.
 //
-// The paper is poured into fixed-size pages, like a printed paper: the same
-// page size on every screen, so "page 5" means the same thing for everyone.
-// Pages turn only with Previous / Next in the top bar or ← / →, and every turn
-// is logged. There is no list of sections, no search and no clickable
-// references: the reader moves through the paper as through a printed one.
-// Reading phase: one passage (paragraph, figure, table, ...) is in focus and
-// the rest of the page is blurred, section headings included until the reader
-// reaches them. The page scrolls freely and smoothly (wheel, trackpad, touch,
-// scrollbar); the passage under the reading line (a little above the middle of
-// the window) is the one in focus, so the highlight follows the scrolling.
-// ↓ / ↑ and Space glide to the next or previous passage. Every focus change is
-// logged. Clicking a figure or table in focus opens it large with zoom and pan.
-// Closing asks for confirmation; opening the paper again continues on the
-// same page, as a new sitting. Once the last page has been reached the reader
-// may say they have finished reading, and the paper moves on to marking.
-// Marking (step 2, per paper): the same pages without blur, a toolbox to mark
-// text, regions of figures/tables (each with the kind of difficulty) and
-// sticky notes beside passages, and a short tutorial. Nothing the reader does
-// is logged while marking (only when the sitting opens and closes): only the
-// marks are saved. No screenshots or recordings are made, so nothing slows the
-// page down.
-// The researcher can open a participant's annotated copy, read only:
-// read.html?paper=…&of=P03.
+// The paper fills the window as on arXiv's web version: its sections listed on
+// the left, the paper beside them as one long page that scrolls. The
+// participant chose at the start of the study how the paper is laid out: one
+// column (like arXiv's web page) or two columns: the paper's own PDF, its
+// pages one under the other, with each passage found on them (web/js/pdfmap.js)
+// so the card moves over the PDF from passage to passage. Clicking a section in the list goes straight
+// to it, and every such jump is logged: which section they left, which they
+// picked, forwards or back.
+// Reading phase (step 1): the passage under the reading line (a little above
+// the middle of the window) is shown as a card, so it is clear which passage
+// the reader is on; nothing is blurred. In two columns the card is in the
+// column the mouse pointer is over (the left one until the pointer has been
+// over the right one). Every change of passage is logged, and in two columns
+// every change of page. Clicking a figure opens it large with zoom and pan.
+// There is no search and no clickable references. Closing asks for
+// confirmation; opening the paper again continues at the same passage, as a
+// new sitting. Once the end of the paper has been reached the reader may say
+// they have finished reading, and the paper moves on to marking.
+// Marking (step 2, per paper): one column, or for two columns the paper set on
+// printed-size pages in two columns from its web version (marks point at the
+// words of the web version, which the PDF does not have), a toolbox to mark text, regions
+// of figures/tables (each with the kind of difficulty) and sticky notes beside
+// passages, and a short tutorial. Nothing the reader does is logged while
+// marking (only when the sitting opens and closes): only the marks are saved.
+// The researcher can open a participant's annotated copy, read only, in the
+// layout that participant reads in: read.html?paper=…&of=P03.
 
 import { CONFIG, currentTheme, q, requireRole, rpc, sb } from './sb.js';
 import { el, toast } from './ui.js';
 import { Logger } from './logger.js';
-import { loadPaper, withAssets } from './paper.js';
+import { loadPaper, pdfUrl, withAssets } from './paper.js';
+import { openPdf, pdfOps } from './pdf.js';
+import { fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from './pdfmap.js';
 
 const paperId = new URLSearchParams(location.search).get('paper') || '';
 const $ = (id) => document.getElementById(id);
-const doc = $('doc'), sheet = $('sheet'), pageEl = $('page'), flow = $('flow');
+const doc = $('doc'), sheet = $('sheet'), flow = $('flow');
 
 let P, cfg, phase, logger, sessionId;
-let blocks = [];            // [{id, type, section, el, index, p0, p1}] p0..p1: pages it is on (0-based)
-let heads = [];             // section headings: [{el, next, page}]
+let blocks = [];            // [{id, type, section, el, parts, index, p0, p1}] parts: its pieces (a long passage can run over pages); p0..p1: its pages (two columns)
+let heads = [];             // section headings: [{el, id, next}] next: index of the first passage under it
 let byId = {};
 let labels = [];
 let annotations = [];
 let annotating = false;
-let focusMode = false;      // reading phase: one passage in focus, the rest of the page blurred
+let focusMode = false;      // reading phase: the passage being read is shown as a card
 let focus = -1;             // index of the passage in focus
 let closing = false;
+let layout = 'one';         // 'one' column or 'two' columns on pages
 
-// pages
-let PG;                     // { w, h, m, cw, ch, gap, stride }
-let nPages = 1, cur = -1;
+// two columns: pages
+let PG = null;              // { w, h, m, gap, font, max_scale }
+let pages = [];             // page elements
+let nPages = 0, cur = -1;   // cur: the page under the reading line (0-based)
 let ranges = [];            // page -> [first block index, last block index]
-let firstOn = [];           // page -> id of the block that starts on it (or runs through it)
 let base = 1, zoom = 1, scale = 1;
+let startHow = 'start';     // how the sitting began: start, or restore (back where they were)
+let pdfView = null;         // two columns while reading: the PDF { doc, pages, painted, tasks }
+let pdfInfo = null;         // logged with the sitting: shown as the PDF or not, and how much of it was matched
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const AUTO = new Set(['start', 'restore', 'layout']);
-const curBlock = () => (focusMode && focus >= 0 ? blocks[focus].id : firstOn[cur]) || null;
+const curBlock = () => (focus >= 0 ? blocks[focus].id : null);
+const partsOf = (b) => b.parts || [b.el];
+const pageNo = () => (cur >= 0 ? cur + 1 : null);
 
 // ------------------------------------------------------------------ start
 const me = await requireRole('any');
@@ -60,17 +70,21 @@ const preview = me.role === 'admin';      // researchers can look at a paper wit
 const params = new URLSearchParams(location.search);
 const viewOf = preview ? params.get('of') : null;     // a participant's annotated copy, read only
 let viewWho = null;                                   // and their user id
-cfg = { page: { w: 720, h: 940, margin: 56 }, turn_ms: 520, reading_line: 0.4, blur_px: 4, ref_links: false, headings_visible: true,
-  idle_seconds: 180, heartbeat_seconds: 15, max_scale: 1.15, min_scale: 0.85, ...(CONFIG.reader || {}) };
+cfg = { reading_line: 0.4, ref_links: false, headings_visible: true, column_px: 860,
+  two_column: { w: 816, h: 1056, margin: 60, gap: 26, font_px: 12, max_scale: 1.7 },
+  idle_seconds: 180, heartbeat_seconds: 15, ...(CONFIG.reader || {}) };
 try {
   P = await loadPaper(paperId, { assets: true });
-  if (preview) {                          // read.html?paper=…&mode=marking previews step 2
+  if (preview) {                          // read.html?paper=…&mode=marking previews step 2; &layout=two previews two columns
     phase = params.get('mode') === 'marking' || viewOf ? 'annotation' : 'reading';
     const row = await q(sb.from('papers').select('title').eq('id', paperId));
     if (row.length) P.title = row[0].title;
+    layout = params.get('layout') === 'two' ? 'two' : 'one';
     if (viewOf) {
-      viewWho = (await q(sb.from('participants').select('user_id').eq('code', viewOf)))[0]?.user_id;
+      const who = (await q(sb.from('participants').select('user_id, layout').eq('code', viewOf)))[0];
+      viewWho = who?.user_id;
       if (!viewWho) throw new Error(`There is no participant ${viewOf}`);
+      if (!params.get('layout')) layout = who.layout === 'two' ? 'two' : 'one';
     }
   } else {
     const mine = (await rpc('my_papers')).find((a) => a.paper_id === paperId);
@@ -79,6 +93,7 @@ try {
     P.assignment = mine;
     P.title = mine.title;
     phase = mine.status === 'marking' ? 'annotation' : 'reading';   // the paper's step decides the mode
+    layout = me.profile?.layout === 'two' ? 'two' : 'one';
   }
 } catch (x) {
   $('title').textContent = 'This paper could not be opened';
@@ -92,16 +107,18 @@ document.body.classList.toggle('annotating', annotating);
 document.body.classList.add(annotating ? 'mode-marking' : 'mode-reading');
 focusMode = !annotating;
 document.body.classList.toggle('focus-mode', focusMode);
-document.body.style.setProperty('--blur', `${cfg.blur_px}px`);
 document.body.classList.toggle('no-ref-links', !cfg.ref_links);
 { const ph = $('phase'); ph.hidden = false; ph.textContent = annotating ? 'Step 2 · Marking difficulties' : 'Step 1 · Reading'; ph.classList.add(phase); }
 $('toolbox').hidden = !annotating;
-let sawEnd = !!P.assignment?.reached_end;   // reached the last page (in any sitting): finishing reading is allowed
+let sawEnd = !!P.assignment?.reached_end;   // reached the end of the paper (in any sitting): finishing reading is allowed
 try { zoom = ZOOMS.includes(+localStorage.getItem('pageZoom')) ? +localStorage.getItem('pageZoom') : 1; } catch (_) {}
 
 // ------------------------------------------------------------------ render
 function render() {
-  flow.append(el('h1', { class: 'doc-title' }, P.title));
+  document.body.classList.toggle('two', layout === 'two');
+  document.body.classList.toggle('one', layout !== 'two');
+  flow.replaceChildren(el('h1', { class: 'doc-title' }, P.title));
+  heads = []; blocks = []; byId = {};
   const secById = Object.fromEntries(P.sections.map((s) => [s.id, s]));
   const shown = new Set();
   const headingChain = (sid) => { const out = []; let s = secById[sid]; while (s) { out.unshift(s); s = secById[s.parent]; } return out; };
@@ -112,14 +129,14 @@ function render() {
         shown.add(s.id);
         const h = el('div', { class: `sec-h l${Math.min(4, s.level)}`, 'data-section': s.id }, s.title);
         flow.append(h);
-        heads.push({ el: h, next: i, page: 0 });     // next: the first passage under it
+        heads.push({ el: h, id: s.id, next: i });     // next: the first passage under it
       }
     }
     const node = el('div', { class: 'blk', 'data-id': b.id, 'data-type': b.type, html: withAssets(b.html, P) });
-    // Every picture loads now (not lazily), so pages are measured with their real sizes.
+    // Every picture loads now (not lazily), so the layout is measured with their real sizes.
     node.querySelectorAll('img').forEach((im) => { im.loading = 'eager'; });
-    // Figures can be enlarged. Tables are read as text: shown whole, in the
-    // page, shrunk to the column if they are wider (fitTables).
+    // Figures can be enlarged. Tables are read as text: shown whole, shrunk to
+    // the column if they are wider (fitTables).
     if (b.type === 'figure') {
       node.append(el('button', { class: 'btn small enlarge', title: 'Enlarge', onclick: (e) => { e.stopPropagation(); openViewer(i, 'button'); } }, '⤢ Enlarge'));
     }
@@ -128,10 +145,10 @@ function render() {
     blocks.push({ ...b, el: node, index: i, p0: 0, p1: 0 });
     byId[b.id] = blocks[i];
   });
+  renderToc();
 }
 
 function onBlockClick(e, i) {
-  if (focusMode && i !== focus) { e.preventDefault(); e.stopPropagation(); return; }   // only scrolling moves the focus
   if (annotating && tool !== 'text' && !e.target.closest('.ann-region, .ann-chip, mark.ann')) { e.preventDefault(); e.stopPropagation(); return; }   // the region and note tools handle clicks; a click on a mark opens it
   const a = e.target.closest('a[data-target]');
   if (a) { e.preventDefault(); e.stopPropagation(); followRef(a, i); return; }
@@ -143,91 +160,316 @@ function onBlockClick(e, i) {
 function followRef(a, i) {
   const target = byId[a.dataset.target];
   logger.log('ref_click', blocks[i].id, { kind: a.dataset.kind, target: a.dataset.target, text: a.textContent.trim().slice(0, 60) });
-  if (cfg.ref_links && target) goTo(target.p0, 'ref');
+  if (cfg.ref_links && target) { inputMethod = 'ref'; reveal(target, 'auto'); }
 }
 
-// ------------------------------------------------------------------ page geometry
-function setGeometry() {
-  const { w, h, margin: m } = cfg.page;
-  PG = { w, h, m, cw: w - 2 * m, ch: h - 2 * m, gap: 2 * m };
-  PG.stride = PG.cw + PG.gap;
-  const st = pageEl.style;
-  st.setProperty('--pw', `${w}px`); st.setProperty('--ph', `${h}px`); st.setProperty('--pm', `${m}px`);
-  st.setProperty('--cw', `${PG.cw}px`); st.setProperty('--ch', `${PG.ch}px`); st.setProperty('--gap', `${PG.gap}px`);
+// ------------------------------------------------------------------ the list of sections
+// As on arXiv: the top-level sections (and appendices) with their numbers; the
+// subsections of the section being read open under it, and the section being
+// read is highlighted.
+const SEC_NUM = /^((?:[0-9]+|[A-Z])(?:\.[0-9]+)*)\.?\s+(.*)$/;
+let tocLinks = new Map();   // section id -> its link
+function renderToc() {
+  const list = $('toc-list'); list.replaceChildren(); tocLinks = new Map();
+  const has = new Set(heads.map((h) => h.id));
+  const kids = (pid) => P.sections.filter((s) => (s.parent ?? null) === pid && has.has(s.id));
+  const item = (s, depth) => {
+    const m = SEC_NUM.exec(s.title || '');
+    const a = el('a', { href: `#${s.id}`, onclick: (e) => { e.preventDefault(); jumpTo(s.id, e.detail === 0 ? 'key' : 'click'); } },
+      el('span', { class: 'n' }, m ? m[1] : ''), el('span', {}, m ? m[2] : s.title));
+    tocLinks.set(s.id, a);
+    const sub = depth < 2 ? kids(s.id) : [];
+    return el('li', { 'data-section': s.id }, a, sub.length ? el('ol', {}, sub.map((c) => item(c, depth + 1))) : null);
+  };
+  list.append(...kids(null).map((s) => item(s, 1)));
+}
+// Highlight the section of the passage in focus (and open its subsections).
+let tocSec;
+function markToc(sid = blocks[focus]?.section ?? null) {
+  if (sid === tocSec) return;
+  tocSec = sid;
+  document.querySelectorAll('#toc a.cur').forEach((a) => a.classList.remove('cur'));
+  document.querySelectorAll('#toc li.open').forEach((li) => li.classList.remove('open'));
+  const chain = [];
+  for (let s = P.sections.find((x) => x.id === sid); s; s = P.sections.find((x) => x.id === s.parent)) chain.unshift(s.id);
+  for (const id of chain) tocLinks.get(id)?.closest('li')?.classList.add('open');
+  const link = [...chain].reverse().map((id) => tocLinks.get(id)).find(Boolean);
+  if (!link) return;
+  link.classList.add('cur');
+  const t = $('toc'), r = link.getBoundingClientRect(), tr = t.getBoundingClientRect();
+  if (tr.height && (r.top < tr.top || r.bottom > tr.bottom)) link.scrollIntoView({ block: 'nearest' });
+}
+// Going to a section from the list: its first passage comes to the reading
+// line and is in focus. Logged as a jump, with where they were.
+function jumpTo(sid, method) {
+  const h = heads.find((x) => x.id === sid);
+  const target = h && blocks[h.next];
+  if (!target || !logger) return;     // nothing to do before the sitting has started
+  document.body.classList.remove('toc-open');
+  if (adjusting) stopAdjust();
+  const order = P.sections.map((s) => s.id);
+  const fromSec = focusMode ? blocks[focus]?.section ?? null : tocSec ?? null;
+  const distance = fromSec != null ? order.indexOf(sid) - order.indexOf(fromSec) : null;
+  const sec = P.sections.find((s) => s.id === sid);
+  logger.log('section_jump', target.id, { to_section: sid, to_title: (sec?.title || '').slice(0, 120), level: sec?.level ?? null,
+    from_section: fromSec, from_block: curBlock(), method, distance,
+    dir: distance == null ? null : distance > 0 ? 'forward' : distance < 0 ? 'backward' : 'none', page: pageNo() });
+  inputMethod = 'list';
+  if (focusMode) {
+    reveal(target, 'auto');
+    followPage();
+    setFocus(target.index, 'list', { via: 'list' });
+    // Moves after the jump has settled are the reader's own scrolling again.
+    setTimeout(() => { if (inputMethod === 'list') inputMethod = 'scroll'; }, 300);
+  } else {
+    setScroll(doc.scrollTop + h.el.getBoundingClientRect().top - doc.getBoundingClientRect().top - 16);
+    markToc(sid);
+  }
+}
+$('btn-toc').onclick = () => { document.body.classList.toggle('toc-open'); if (document.body.classList.contains('toc-open')) logger?.log('toc_open', curBlock(), {}); };
+doc.addEventListener('pointerdown', () => document.body.classList.remove('toc-open'), { passive: true });
+
+// ------------------------------------------------------------------ layout
+// A table (or equation) wider than its column is shrunk to fit it, so every
+// table is seen whole, without scrolling inside it.
+function fitTables(root = flow) {
+  for (const t of root.querySelectorAll('.ltx_tabular, table.ltx_equation, table.ltx_equationgroup')) {
+    if (t.parentElement.closest('.ltx_tabular')) continue;
+    t.style.zoom = '';
+    const room = t.parentElement.clientWidth;
+    if (room > 0 && t.scrollWidth > room + 1) t.style.zoom = String(Math.max(0.4, room / t.scrollWidth));
+  }
 }
 
-// The whole page fits the window when the text stays readable (min_scale);
-// on a short screen the page is shown at min_scale and scrolls a little.
-// Never wider than the window or larger than max_scale. Zoom multiplies this.
+// One column: the paper at a readable width; zoom makes it larger.
+// Two columns: printed-size pages scaled to the width of the window.
 function fit() {
-  const narrow = doc.clientWidth < 720;
-  const fitW = (doc.clientWidth - (narrow ? 8 : 56)) / PG.w;
-  const fitH = (doc.clientHeight - 94) / PG.h;
-  base = Math.max(0.3, Math.min(fitW, cfg.max_scale, Math.max(fitH, cfg.min_scale)));
+  const wrap = sheet.parentElement, cs = getComputedStyle(wrap);
+  const room = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);     // the width the paper has, beside the list of sections
+  base = layout === 'two' ? Math.max(0.4, Math.min(room / PG.w, PG.max_scale)) : 1;
   applyScale();
 }
 function applyScale() {
-  const room = doc.scrollHeight - doc.clientHeight;
-  const rel = room > 0 ? doc.scrollTop / room : 0;
   scale = base * zoom;
-  pageEl.style.setProperty('--s', scale);
-  sheet.style.width = `${PG.w * scale}px`;
-  sheet.style.height = `${PG.h * scale}px`;
+  flow.style.setProperty('--s', scale);
+  if (layout === 'two') sheet.style.width = '';
+  else { flow.style.zoom = String(scale); sheet.style.width = `min(100%, ${Math.round(cfg.column_px * scale)}px)`; }
   $('zoom-reset').textContent = `${Math.round(zoom * 100)}%`;
-  setScroll(rel * Math.max(0, doc.scrollHeight - doc.clientHeight));
+  if (pdfView) paintSoon();
 }
 
-// A table wider than the column is shrunk to fit it, so every table is seen
-// whole, without scrolling inside it.
-function fitTables() {
-  for (const t of flow.querySelectorAll('.ltx_tabular')) {
-    t.style.zoom = '';
-    const room = t.parentElement.clientWidth;
-    if (room > 0 && t.scrollWidth > room) t.style.zoom = String(Math.max(0.4, room / t.scrollWidth));
-  }
+// Two columns: the passages are poured into pages, in order. A page takes
+// passages until the next one does not fit; that one starts the next page
+// (with its heading). A passage longer than a page (a long list, the
+// references) is cut between its items and runs on over the next pages. Wide
+// figures and tables run across both columns, as in a printed paper.
+function setGeometry() {
+  const t = cfg.two_column;
+  PG = { w: t.w, h: t.h, m: t.margin, gap: t.gap, font: t.font_px, max_scale: t.max_scale };
+  const st = flow.style;
+  st.setProperty('--pw', `${PG.w}px`); st.setProperty('--ph', `${PG.h}px`); st.setProperty('--pm', `${PG.m}px`);
+  st.setProperty('--pgap', `${PG.gap}px`); st.setProperty('--pf', `${PG.font}px`);
 }
-
-// Which pages each block is on, from where its boxes (or its lines) fall.
-function measure() {
-  fitTables();
-  const saved = flow.style.transform;
-  flow.style.transform = 'none';
-  const fr = flow.getBoundingClientRect();
-  const s = fr.width / PG.cw || 1;
-  const stride = PG.stride * s;
-  const pagesOf = (rects) => {
-    const out = [];
-    for (const r of rects) if (r.width >= 1 && r.height >= 1) out.push(Math.max(0, Math.floor((r.left - fr.left + 1) / stride)));
-    return out;
-  };
-  let last = 0, maxPage = 0;
+function paginate() {
+  const items = [flow.querySelector('.doc-title')];
   for (const b of blocks) {
-    const ps = pagesOf(rectsOf(b, s));
-    b.p0 = ps.length ? Math.min(...ps) : last;
-    b.p1 = ps.length ? Math.max(...ps) : last;
-    last = b.p1;
-    maxPage = Math.max(maxPage, b.p1);
+    for (const x of (b.parts || []).slice(1)) x.remove();
+    if (b.splits) unsplit(b);
+    b.parts = null; b.el.classList.remove('span'); b.el.style.zoom = '';
   }
-  for (const n of flow.children) maxPage = Math.max(maxPage, ...pagesOf(n.getClientRects()), 0);
-  for (const h of heads) h.page = pagesOf(h.el.getClientRects())[0] ?? blocks[h.next]?.p0 ?? 0;
-  nPages = maxPage + 1;
-  ranges = []; firstOn = [];
-  for (let k = 0; k < nPages; k++) {
-    const on = blocks.filter((b) => b.p0 <= k && b.p1 >= k);
-    ranges.push(on.length ? [on[0].index, on[on.length - 1].index] : null);
-    firstOn.push((on.find((b) => b.p0 === k) || on[0] || {}).id || null);
+  // the title, headings and passages in their order
+  const headAt = new Map(); heads.forEach((h) => { if (!headAt.has(h.next)) headAt.set(h.next, []); headAt.get(h.next).push(h.el); });
+  blocks.forEach((b) => { items.push(...(headAt.get(b.index) || []), b.el); });
+  flow.replaceChildren();
+  pages = [];
+  const colW = (PG.w - 2 * PG.m - PG.gap) / 2;
+  const newPage = () => {
+    const cols = el('div', { class: 'pg-cols' });
+    const pg = el('div', { class: 'pg', 'data-page': String(pages.length + 1) }, cols);
+    flow.append(pg); pages.push(pg);
+    return cols;
+  };
+  const overflows = (cols) => cols.scrollWidth > cols.clientWidth + 1 || cols.scrollHeight > cols.clientHeight + 1;
+  let cols = newPage();
+  const queue = items.filter(Boolean);
+  while (queue.length) {
+    const node = queue.shift();
+    const b = node.classList.contains('blk') ? byId[node.dataset.id] : null;
+    if (b && !node.classList.contains('cont') && ['figure', 'caption', 'table', 'algorithm'].includes(b.type)) {
+      const of = b.type === 'caption' ? byId[b.of] : null;
+      if (of ? of.el.classList.contains('span') : wideFor(node, colW)) node.classList.add('span');
+    }
+    cols.append(node);
+    fitTables(node);
+    if (!overflows(cols)) continue;
+    if (cols.childElementCount > 1) {
+      // Start a new page with it, and with the heading just before it (a heading never ends a page).
+      const prev = node.previousElementSibling;
+      const carry = prev && prev.classList.contains('sec-h') && cols.childElementCount > 2 ? [prev, node] : [node];
+      cols = newPage();
+      cols.append(...carry);
+      if (!overflows(cols)) continue;
+    }
+    // Alone on a page and still too long: cut it between its items, or shrink it.
+    if (b && (b.type === 'paragraph' || b.type === 'references')) {
+      const rest = splitOff(b, node, cols, overflows);
+      if (rest) { queue.unshift(rest); cols = newPage(); continue; }
+    }
+    if (b) node.style.zoom = String(Math.max(0.35, (cols.clientHeight - 4) / Math.max(1, node.scrollHeight)));
+    cols = newPage();
   }
-  flow.style.transform = saved;
+  while (pages.length > 1 && !pages[pages.length - 1].querySelector('.pg-cols').childElementCount) pages.pop().remove();
+  nPages = pages.length;
+  measurePages();
 }
-
-// The boxes of a block: one per column it runs through (or, if the browser
-// gives one box for all columns, the boxes of its lines).
-function rectsOf(b, s = scale) {
-  let rects = [...b.el.getClientRects()];
-  if (!rects.length || rects.some((r) => r.width > PG.cw * s * 1.2)) {
-    const rg = document.createRange(); rg.selectNodeContents(b.el); rects = [...rg.getClientRects()];
+// Which figures and tables run across both columns. The web version does not
+// say how wide a figure was in the PDF, so: a figure of several panels side by
+// side, or a wide one (at least 1.5 times as wide as tall), runs across; a
+// table that does not fit one column runs across.
+function wideFor(node, colW) {
+  if (node.querySelector('.ltx_flex_figure .ltx_flex_cell + .ltx_flex_cell')) return true;
+  const ratio = (im) => { const m = /aspect-ratio:\s*([\d.]+)\s*\/\s*([\d.]+)/.exec(im.getAttribute('style') || ''); return m ? m[1] / m[2] : im.naturalHeight ? im.naturalWidth / im.naturalHeight : 0; };
+  const imgs = [...node.querySelectorAll('img')];
+  if (imgs.length && Math.max(...imgs.map(ratio)) >= 1.5) return true;
+  const t = node.querySelector('.ltx_tabular');
+  if (t) { t.style.zoom = ''; return t.scrollWidth > colW * 1.15; }
+  return false;
+}
+// The element holding a passage's items (a list's entries, the references,
+// the paragraphs of a theorem): going down from the passage, the first element
+// with several children, all of them blocks (never the words of a paragraph).
+// Marked once found, so its copies on later pages are found again.
+const ITEM = 'li, p, div, dl, dt, dd, ul, ol, section, figure, table, h1, h2, h3, h4, h5, h6';
+function itemsOf(root) {
+  const marked = root.matches('[data-items]') ? root : root.querySelector('[data-items]');
+  if (marked) return marked;
+  let n = root;
+  while (n && n.children.length === 1) n = n.firstElementChild;
+  if (!n || n.children.length < 2 || ![...n.children].every((c) => c.matches(ITEM))) return null;
+  n.dataset.items = '1';
+  return n;
+}
+// Move the passage's last items into a copy of it until what is left fits; the
+// copy (to go on the next page) is returned. Tools and marks stay on the first piece.
+function splitOff(b, node, cols, overflows) {
+  const own = [...node.children].filter((c) => c.matches('.enlarge, .mark-tools, .ann-chips, .ann-region'));
+  own.forEach((c) => c.remove());
+  const box = itemsOf(node);
+  if (!box) { node.append(...own); return null; }
+  const path = []; for (let n = box; n !== node; n = n.parentElement) path.unshift(n);
+  const rest = node.cloneNode(false); rest.classList.add('cont'); rest.classList.remove('focus'); rest.removeAttribute('style');
+  let into = rest; for (const n of path) { const c = n.cloneNode(false); c.removeAttribute('id'); into.append(c); into = c; }
+  // whole items, with the spaces after them, so the passage's words stay exactly in order
+  while (overflows(cols) && box.children.length > 1) { let n; do { n = box.lastChild; into.prepend(n); } while (n.nodeType !== 1); }
+  node.append(...own);
+  if (!into.children.length) return null;
+  rest.addEventListener('click', (e) => onBlockClick(e, b.index), true);
+  b.parts = [...(b.parts || [b.el]), rest];
+  b.splits = true;
+  return rest;
+}
+// Put a cut passage back together (before pouring the pages again).
+function unsplit(b) {
+  const parts = b.parts || [b.el];
+  const box = itemsOf(b.el);
+  if (box) for (const part of parts.slice(1)) { const more = part.querySelector('[data-items]'); if (more) box.append(...more.childNodes); }
+  b.splits = false;
+}
+// Two columns while reading: the paper's PDF. Every page is drawn on a canvas;
+// over it, each passage (and figure, caption, table, equation) gets a clear box
+// where its words are on the page. The boxes are the passages' parts, so the
+// card, the reading line, the pages and the list of sections work as before.
+// Falls back to the pages made from the web version if the PDF cannot be
+// loaded or too little of it matches.
+async function buildPdf() {
+  const t0 = Date.now();
+  flow.replaceChildren(el('p', { class: 'muted pdf-loading' }, 'Loading the paper…'));
+  try {
+    const pdf = await openPdf(await pdfUrl(paperId, P.source_ref));
+    const pdfPages = [], sizes = [], pageW = [], toView = [];
+    for (let k = 1; k <= pdf.numPages; k++) {
+      const page = await pdf.getPage(k);
+      const vp = page.getViewport({ scale: 1 });
+      pdfPages.push(page); sizes.push({ w: vp.width, h: vp.height });
+      toView.push((x, y) => vp.convertToViewportPoint(x, y));
+      pageW.push(pageWords((await page.getTextContent()).items, toView[k - 1], k - 1));
+    }
+    const units = blocks.map((b) => ({ index: b.index, id: b.id, type: b.type, text: b.text, of: b.of }));
+    const words = joinWords(pageW);
+    const { regions, stats } = placeUnits(units, words);
+    // figures: narrowed to the pictures and lines their pages draw
+    const graphics = new Map();
+    for (const k of new Set(units.filter((u) => u.type === 'figure').flatMap((u) => (regions.get(u.index) || []).filter((r) => !r.guessed).map((r) => r.page)))) {
+      graphics.set(k, pageGraphics(await pdfPages[k].getOperatorList(), pdfOps(), toView[k], k));
+    }
+    fitFigures(regions, units, words, graphics);
+    pdfInfo = { pdf: true, n_pages: pdf.numPages, ...stats, ms: Date.now() - t0 };
+    if (stats.text_units_found < stats.text_units * 0.6) throw new Error(`only ${stats.text_units_found} of ${stats.text_units} passages were found in the PDF`);
+    flow.replaceChildren();
+    pages = sizes.map((z, k) => {
+      const pg = el('div', { class: 'pg pdf', 'data-page': String(k + 1), style: { width: `${z.w}px`, height: `${z.h}px` } },
+        el('canvas', { 'aria-hidden': 'true' }), el('div', { class: 'pdf-boxes' }));
+      flow.append(pg);
+      return pg;
+    });
+    for (const b of blocks) {
+      b.parts = (regions.get(b.index) || []).map((r) => {
+        const box = el('div', { class: `blk pdfbox${r.guessed ? ' guessed' : ''}`, 'data-id': b.id, 'data-type': b.type,
+          style: { left: `${r.x0 - 4}px`, top: `${r.y0 - 3}px`, width: `${r.x1 - r.x0 + 8}px`, height: `${r.y1 - r.y0 + 6}px` } });
+        if (b.type === 'figure') { box.title = 'Click to see it large'; box.addEventListener('click', () => openViewer(b.index, 'click')); }
+        pages[r.page].querySelector('.pdf-boxes').append(box);
+        return box;
+      });
+    }
+    const w = Math.max(...sizes.map((z) => z.w)), h = Math.max(...sizes.map((z) => z.h));
+    // the column width the card follows: margins and gap as in a usual two-column paper
+    PG = { w, h, m: w * 0.08, gap: w * 0.03, font: 12, max_scale: cfg.two_column.max_scale };
+    nPages = pages.length;
+    measurePages();
+    pdfView = { doc: pdf, pages: pdfPages, painted: new Map(), tasks: new Map() };
+    return true;
+  } catch (x) {
+    console.warn('The PDF is not used:', x);
+    pdfInfo = { ...(pdfInfo || {}), pdf: false, why: String(x.message || x).slice(0, 200) };
+    for (const b of blocks) b.parts = null;
+    pages = []; pdfView = null;
+    render();
+    return false;
   }
-  return rects;
+}
+// Draw the PDF pages near the one being read, sharp at the current size; let
+// go of those far away (a page drawn large takes a lot of memory).
+function paintPages() {
+  if (!pdfView) return;
+  const k0 = cur >= 0 ? cur : 0;
+  const sharp = Math.min(4, scale * (devicePixelRatio || 1));
+  pages.forEach((pg, k) => {
+    const cv = pg.querySelector('canvas');
+    if (Math.abs(k - k0) > 3) { if (pdfView.painted.has(k)) { pdfView.tasks.get(k)?.cancel(); cv.width = 0; cv.height = 0; pdfView.painted.delete(k); } return; }
+    if (Math.abs(k - k0) > 2 || pdfView.painted.get(k) === sharp) return;
+    pdfView.painted.set(k, sharp);
+    const vp = pdfView.pages[k].getViewport({ scale: sharp });
+    const off = document.createElement('canvas');
+    off.width = Math.floor(vp.width); off.height = Math.floor(vp.height);
+    pdfView.tasks.get(k)?.cancel();
+    const task = pdfView.pages[k].render({ canvas: off, canvasContext: off.getContext('2d'), viewport: vp });
+    pdfView.tasks.set(k, task);
+    // drawn off screen first, then swapped in, so a page never shows blank while it is redrawn
+    task.promise.then(() => { cv.width = off.width; cv.height = off.height; cv.getContext('2d').drawImage(off, 0, 0); }).catch(() => {});
+  });
+}
+const paintSoon = debounce(paintPages, 120);
+
+// Which pages each passage is on (two columns), and the passages on each page.
+function measurePages() {
+  for (const b of blocks) {
+    const ps = partsOf(b).map((x) => pages.indexOf(x.closest('.pg'))).filter((k) => k >= 0);
+    b.p0 = ps.length ? Math.min(...ps) : 0; b.p1 = ps.length ? Math.max(...ps) : 0;
+  }
+  ranges = pages.map((_, k) => {
+    const on = blocks.filter((b) => b.p0 <= k && b.p1 >= k);
+    return on.length ? [on[0].index, on[on.length - 1].index] : null;
+  });
 }
 
 async function imagesReady(ms = 8000) {
@@ -239,281 +481,217 @@ async function imagesReady(ms = 8000) {
   try { await document.fonts.ready; } catch (_) {}
 }
 
-// A late image changes the layout: measure again and stay with the same passage.
+// A late image changes the layout: lay out again and stay with the same passage.
 const relayout = debounce(() => {
+  if (pdfView) return;
   const keep = curBlock();
-  measure();
-  if (cur < 0) return;
-  const k = keep && byId[keep] ? byId[keep].p0 : Math.min(cur, nPages - 1);
-  goTo(k, 'layout', { animate: false, force: true });
+  fitTables();
+  if (layout === 'two') { paginate(); if (annotating) paintAnnotations(); }
+  if (keep && byId[keep]) reveal(byId[keep], 'auto');
 }, 400);
 
-// ------------------------------------------------------------------ turning pages
-function showPage(k) {
-  flow.style.transform = `translateX(${-k * PG.stride}px)`;
-}
-
-let turning = null;
-function finishTurn() {
-  if (!turning) return;
-  clearTimeout(turning.timer);
-  if (!turning.fwd) {               // the earlier page is in place only now: bring its first passage to the reading line
-    showPage(turning.k);
-    if (focusMode && focus >= 0) reveal(blocks[focus], 'auto');
-  }
-  turning.ghost.remove();
-  turning = null;
-}
-// A copy of the page being turned is laid over the real one and rotated about
-// its left edge: forwards, the old page swings away and the new one is below;
-// backwards, the earlier page swings in on top. Decoration only.
-function turnEffect(from, k) {
-  finishTurn();
-  const fwd = k > from;
-  const ghost = el('div', { class: `turn rr-block ${fwd ? 'fwd' : 'back'}`, 'aria-hidden': 'true' });
-  ghost.style.width = `${PG.w * scale}px`; ghost.style.height = `${PG.h * scale}px`;
-  ghost.style.setProperty('--turn-ms', `${cfg.turn_ms}ms`);
-  ghost.style.setProperty('--shade', fwd ? 'shade-in' : 'shade-out');
-  const copy = pageEl.cloneNode(true);
-  copy.removeAttribute('id'); copy.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
-  const shown = fwd ? from : k;
-  copy.querySelector('.flow').style.transform = `translateX(${-shown * PG.stride}px)`;
-  ghost.append(copy);
-  sheet.append(ghost);
-  if (fwd) showPage(k);
-  turning = { ghost, fwd, k, timer: setTimeout(finishTurn, cfg.turn_ms + 120) };
-  ghost.addEventListener('animationend', (e) => { if (e.target === ghost && turning?.ghost === ghost) finishTurn(); });
-}
-
-// Every page shown (next, previous, resuming, a mark) starts with its first
-// passage in focus and the rest blurred. Only a re-layout (a late image) keeps
-// the passage that was in focus, since the reader did not move.
-function goTo(k, method, { where = 'top', animate = true, force = false } = {}) {
-  if (adjusting && k !== cur) stopAdjust();
-  k = Math.max(0, Math.min(nPages - 1, k));
-  if (k === cur && !force) { if (!AUTO.has(method)) nudge(); return; }
-  const from = cur;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (animate && from >= 0 && k !== from && !reduced) turnEffect(from, k); else { finishTurn(); showPage(k); }
-  cur = k;
-  markOnPage();
-  setScroll(where === 'bottom' ? doc.scrollHeight : 0);
-  let target = null;
-  if (focusMode && ranges[k]) {
-    const [i0, i1] = ranges[k];
-    target = method === 'layout' && focus >= i0 && focus <= i1 ? focus : i0;
-  }
-  const distance = from < 0 ? 0 : k - from;
-  logger.log('page', target != null ? blocks[target].id : firstOn[k] || null, { page: k + 1, from: from >= 0 ? from + 1 : null, method, distance,
-    dir: distance > 0 ? 'forward' : distance < 0 ? 'backward' : 'none', n_pages: nPages, range: ranges[k] });
-  if (target != null) { setFocus(target, method, { via: 'page' }); reveal(blocks[target], 'auto'); }
-  showProgress();
-  if (k === nPages - 1) sawEnd = true;
-  if (annotating) layoutNotes();
-  $('prev').disabled = k === 0; $('next').disabled = k === nPages - 1;
-  document.body.dataset.page = String(k + 1);
-  document.body.dataset.block = curBlock() || '';
-}
-
-// The passages on the page being shown (only those are blurred, which keeps
-// the browser's work small on long papers).
-let onPage = [];
-function markOnPage() {
-  onPage.forEach((b) => b.el.classList.remove('on-page'));
-  const rg = ranges[cur];
-  onPage = rg ? blocks.slice(rg[0], rg[1] + 1) : [];
-  onPage.push(...heads.filter((h) => h.page === cur));
-  onPage.forEach((b) => b.el.classList.add('on-page'));
-}
-// A heading stays blurred until the reader reaches the first passage under it.
-function markHeadings() { for (const h of heads) h.el.classList.toggle('ahead', h.next > focus); }
-
-// No page numbers are shown (the count would only discourage): a bar across
-// the top shows how far through the paper the reader is, by page and by the
-// passage in focus on it.
-function showProgress() {
-  const rg = ranges[cur];
-  const within = focusMode && rg && focus >= rg[0] && focus <= rg[1] ? (focus - rg[0] + 1) / (rg[1] - rg[0] + 1) : 1;
-  const pct = Math.max(0, Math.min(100, ((cur + within) / Math.max(1, nPages)) * 100));
-  $('progress-fill').style.width = `${pct.toFixed(1)}%`;
-  $('progress').setAttribute('aria-valuenow', String(Math.round(pct)));
-}
-
 // ------------------------------------------------------------------ the passage in focus
-// via 'page': the focus moved because the page turned (the page event says how).
-function setFocus(i, method, { via = null } = {}) {
-  if (!focusMode || i < 0 || i >= blocks.length) return;
-  if (i === focus && method !== 'start' && method !== 'restore') return;
-  const from = focus;
-  if (from >= 0) blocks[from].el.classList.remove('focus');
-  focus = i;
-  const b = blocks[i];
-  b.el.classList.add('focus');
-  markHeadings();
-  showProgress();
-  const distance = from < 0 ? 0 : i - from;
-  logger.log('focus', b.id, { from: from >= 0 ? blocks[from].id : null, method, via, distance,
-    dir: distance > 0 ? 'forward' : distance < 0 ? 'backward' : 'none', type: b.type, index: i, page: cur + 1, section: b.section ?? null });
-  document.body.dataset.block = b.id;
+// The boxes of a passage on screen: one per column it runs through (and per
+// piece, for a passage running over pages).
+const colPx = () => ((PG.w - 2 * PG.m - PG.gap) / 2) * scale;
+function rectsOf(b) {
+  const out = [];
+  for (const part of partsOf(b)) {
+    let rs = [...part.getClientRects()];
+    if (layout === 'two' && rs.some((r) => r.width > colPx() * 2.2)) { const rg = document.createRange(); rg.selectNodeContents(part); rs = [...rg.getClientRects()]; }
+    out.push(...rs.filter((r) => r.width > 0 && r.height > 0));
+  }
+  return out;
 }
-
-// The part of a passage on the page being shown, in the page's scroll coordinates.
+// The passage's place in the scrolling page (top of its first box, bottom of its last).
 function fragment(b) {
-  const clip = pageEl.querySelector('.clip').getBoundingClientRect();
-  const rs = rectsOf(b).filter((r) => r.width > 0 && r.height > 0 && r.right > clip.left + 1 && r.left < clip.right - 1);
+  const rs = rectsOf(b);
   if (!rs.length) return null;
   const top0 = doc.getBoundingClientRect().top - doc.scrollTop;
   return { top: Math.min(...rs.map((r) => r.top)) - top0, bottom: Math.max(...rs.map((r) => r.bottom)) - top0 };
 }
-// Glide the page so a passage sits across the reading line, a little above
-// the middle of the window (a passage taller than the window: its top near the top).
+// Bring a passage to the reading line (a passage taller than the window: its top near the top).
 function reveal(b, behavior = 'smooth') {
-  const f = b && fragment(b);
-  if (!f) return;
-  const view = doc.clientHeight, h = f.bottom - f.top;
-  const y = h < view * 0.8 ? f.top - (view - h) * cfg.reading_line : f.top - 24;
-  doc.scrollTo({ top: Math.max(0, y), behavior });
+  const rs = b && rectsOf(b);
+  if (!rs || !rs.length) return;
+  const r = rs[0], top0 = doc.getBoundingClientRect().top;
+  const view = doc.clientHeight, h = r.bottom - r.top;
+  const y = h < view * 0.8 ? r.top - top0 - (view - h) * cfg.reading_line : r.top - top0 - 24;
+  if (behavior === 'auto') setScroll(Math.max(0, doc.scrollTop + y));
+  else doc.scrollTo({ top: Math.max(0, doc.scrollTop + y), behavior });
 }
 
-// The highlight follows the scrolling: the passage in focus is the last one on
-// the page whose top has passed the reading line (the first one before that).
-let inputMethod = 'scroll';       // what moved the page last: wheel, key, touch or scroll (the scrollbar)
-let lineFrame = 0;
+// Two columns: the column a passage starts in ('left' / 'right'); null when it
+// runs across both columns or is not on a page.
+function columnOf(b) {
+  const part = partsOf(b)[0], page = part.closest('.pg');
+  if (!page) return null;
+  const r = part.getBoundingClientRect(), box = page.getBoundingClientRect();
+  if (r.width > colPx() * 1.5) return null;
+  return r.left + r.width / 2 < (box.left + box.right) / 2 ? 'left' : 'right';
+}
+// via 'list': the focus moved because a section was picked in the list.
+function setFocus(i, method, { via = null } = {}) {
+  if (!focusMode || i < 0 || i >= blocks.length) return;
+  if (i === focus && method !== 'start' && method !== 'restore') return;
+  const from = focus;
+  if (from >= 0) partsOf(blocks[from]).forEach((x) => x.classList.remove('focus'));
+  focus = i;
+  const b = blocks[i];
+  // Two columns: a passage reached without scrolling (a jump, the start, a
+  // resume) sets the column followed from now on, until the pointer moves.
+  if (layout === 'two' && ['list', 'start', 'restore'].includes(method)) column = columnOf(b) || column;
+  partsOf(b).forEach((x) => x.classList.add('focus'));
+  markToc();
+  showProgress();
+  const distance = from < 0 ? 0 : i - from;
+  logger.log('focus', b.id, { from: from >= 0 ? blocks[from].id : null, method, via, distance,
+    dir: distance > 0 ? 'forward' : distance < 0 ? 'backward' : 'none', type: b.type, index: i,
+    page: layout === 'two' ? pageNo() : null, column: layout === 'two' ? column : null, section: b.section ?? null });
+  document.body.dataset.block = b.id;
+  if (i === blocks.length - 1) reachedEnd();
+}
+
+// The end of the paper is reached when its last passage is in focus (while
+// marking: scrolled to the bottom). Logged once; finishing reading needs it.
+function reachedEnd() {
+  if (sawEnd) return;
+  sawEnd = true;
+  logger?.log('reached_end', curBlock(), { page: pageNo(), n_pages: nPages || null });
+}
+
+// A bar across the top shows how far through the paper the reader is (by the
+// passage in focus while reading, by the scroll position while marking).
+function showProgress() {
+  let pct;
+  if (focusMode && focus >= 0) pct = ((focus + 1) / blocks.length) * 100;
+  else { const room = doc.scrollHeight - doc.clientHeight; pct = room > 0 ? (doc.scrollTop / room) * 100 : 100; }
+  pct = Math.max(0, Math.min(100, pct));
+  $('progress-fill').style.width = `${pct.toFixed(1)}%`;
+  $('progress').setAttribute('aria-valuenow', String(Math.round(pct)));
+}
+
+// The card follows the scrolling: the passage in focus is the last one whose
+// top has passed the reading line (the first one, before that). In two
+// columns: on the page under the reading line, in the column the pointer is
+// over (or was last over; the left one to begin with).
+let inputMethod = 'scroll';       // what moved the page last: wheel, key, touch, scroll (the scrollbar) or list
+let column = 'left', pointerX = null;
+const lineY = () => doc.getBoundingClientRect().top + doc.clientHeight * cfg.reading_line;
 function followLine() {
-  lineFrame = 0;
-  if (!focusMode || cur < 0 || !ranges[cur] || turning) return;
-  const line = doc.scrollTop + doc.clientHeight * cfg.reading_line;
-  const [i0, i1] = ranges[cur];
-  let pick = i0;
-  for (let i = i0; i <= i1; i++) { const f = fragment(blocks[i]); if (f && f.top <= line) pick = i; }
-  if (pick !== focus) setFocus(pick, inputMethod);
-}
-
-// ↓ / ↑ / Space: glide to the next or previous passage on the page (a passage
-// taller than the window scrolls through first); the highlight follows. At the
-// end (or start) of the page nothing moves: pages turn only with Previous /
-// Next or ← / →. Quick presses aim past a glide still under way.
-let aim = -1, aimUntil = 0;
-function step(dir, method) {
-  if (cur < 0 || !ranges[cur]) return;
-  inputMethod = method;
-  const [i0, i1] = ranges[cur];
-  const now = performance.now();
-  const from = now < aimUntil && aim >= i0 && aim <= i1 ? aim : focus;
-  const b = blocks[from];
-  const f = b && fragment(b);
-  if (f && from === focus) {
-    const view = doc.clientHeight, top = doc.scrollTop;
-    if (dir > 0 && f.bottom > top + view - 8 && !atBottom()) { doc.scrollBy({ top: Math.min(view * 0.55, f.bottom - (top + view) + 32), behavior: 'smooth' }); return; }
-    if (dir < 0 && f.top < top + 8 && !atTop()) { doc.scrollBy({ top: -Math.min(view * 0.55, top - f.top + 32), behavior: 'smooth' }); return; }
+  followPage();
+  if (!focusMode || !blocks.length || !logger) return;   // the card is placed when the sitting starts
+  const line = lineY();
+  let pool = blocks, box = null;
+  if (layout === 'two') {
+    if (cur < 0 || !ranges[cur]) return;
+    pool = blocks.slice(ranges[cur][0], ranges[cur][1] + 1);
+    box = pages[cur].getBoundingClientRect();
+    if (pointerX != null && pointerX >= box.left && pointerX <= box.right) column = pointerX < (box.left + box.right) / 2 ? 'left' : 'right';
   }
-  const next = from < i0 || from > i1 ? (dir > 0 ? i0 : i1) : from + dir;
-  if (next >= i0 && next <= i1) { aim = next; aimUntil = now + 650; reveal(blocks[next]); return; }
-  edge(dir, method);
+  const mid = box ? (box.left + box.right) / 2 : 0;
+  let pick = -1, pickTop = -Infinity, first = -1, firstTop = Infinity;
+  for (const b of pool) {
+    for (const r of rectsOf(b)) {
+      if (box) {
+        if (r.bottom < box.top || r.top > box.bottom) continue;
+        const across = r.width > colPx() * 1.5;
+        if (!across && (column === 'left') !== (r.left < mid)) continue;
+      }
+      if (r.top <= line + 0.5 && r.top >= pickTop) { pick = b.index; pickTop = r.top; }
+      if (r.top < firstTop) { first = b.index; firstTop = r.top; }
+    }
+  }
+  if (pick < 0) pick = first;
+  if (pick >= 0 && pick !== focus) setFocus(pick, inputMethod);
 }
-// Pushing past the end (or start) of the page: a small shake and a hint.
-let lastEdge = 0;
-function edge(dir, method) {
-  nudge();
-  const t = Date.now();
-  if (t - lastEdge < 1500) return;          // one note per push against the edge, not one per wheel tick
-  lastEdge = t;
-  logger.log('help', curBlock(), { edge: dir > 0 ? 'page_end' : 'page_start', page: cur + 1, method });
-  showHelp(dir > 0
-    ? (cur + 1 < nPages ? 'End of this page. Press Next › at the top (or →) to turn the page.' : 'This is the end of the paper. When you are ready, press Close paper and choose “I have finished reading”.')
-    : (cur > 0 ? 'Top of this page. Press ‹ Previous at the top (or ←) to go back a page.' : 'This is the start of the paper.'), 4000);
+// Two columns: the page under the reading line (between pages, the one above). Every change is logged.
+function followPage() {
+  if (layout !== 'two' || !pages.length) return;
+  const line = lineY();
+  let k = 0;
+  for (let i = 0; i < pages.length; i++) { if (pages[i].getBoundingClientRect().top <= line) k = i; else break; }
+  if (k === cur) return;
+  const from = cur;
+  cur = k;
+  const distance = from < 0 ? 0 : k - from;
+  logger?.log('page', ranges[k] ? blocks[ranges[k][0]].id : curBlock(), {     // the first passage on the page
+    page: k + 1, from: from >= 0 ? from + 1 : null,
+    method: from < 0 ? startHow : inputMethod, distance, dir: distance > 0 ? 'forward' : distance < 0 ? 'backward' : 'none', n_pages: nPages, range: ranges[k] });
+  if (k === nPages - 1 && !focusMode) reachedEnd();
+  document.body.dataset.page = String(k + 1);
 }
-function turn(dir, method, where) { goTo(cur + dir, method, { where: where || 'top' }); }
-// At the first or last page: a small shake instead of a turn.
-function nudge() { pageEl.animate([{ transform: `scale(${scale}) translateX(0)` }, { transform: `scale(${scale}) translateX(6px)` }, { transform: `scale(${scale}) translateX(0)` }], { duration: 180 }); }
-$('prev').onclick = () => turn(-1, 'button');
-$('next').onclick = () => turn(1, 'button');
 
 // ------------------------------------------------------------------ input: wheel, keys, touch, scrolling
 let lastTop = 0;
 function setScroll(y) { doc.scrollTop = y; lastTop = doc.scrollTop; }
 const scrollAcc = { dy: 0, dist: 0, n: 0 };
-const wheelAcc = { dy: 0, n: 0 };              // wheel movement in the reading phase (it moves the focus, not the page)
+const wheelAcc = { dy: 0, n: 0 };
 doc.addEventListener('scroll', () => {
   const d = doc.scrollTop - lastTop; lastTop = doc.scrollTop;
-  if (!d) return;
-  scrollAcc.dy += d; scrollAcc.dist += Math.abs(d); scrollAcc.n += 1;
-  if (focusMode && !lineFrame) lineFrame = requestAnimationFrame(followLine);
+  if (d) { scrollAcc.dy += d; scrollAcc.dist += Math.abs(d); scrollAcc.n += 1; }
+  // (scroll events come at most once per frame, so this runs at most once per frame)
+  followLine();
+  if (pdfView) paintSoon();
+  if (!focusMode) { showProgress(); if (doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 4) reachedEnd(); }
 }, { passive: true });
 doc.addEventListener('pointerdown', () => { inputMethod = 'scroll'; }, { passive: true });
+window.addEventListener('pointermove', throttle((e) => {
+  pointerX = e.clientX;
+  if (layout === 'two' && focusMode) followLine();
+}, 120), { passive: true });
 setInterval(() => {
   if (scrollAcc.n || wheelAcc.n) {
     logger?.log('scroll', curBlock(), { dy: Math.round(scrollAcc.dy), dist: Math.round(scrollAcc.dist), n: scrollAcc.n,
-      wheel_dy: Math.round(wheelAcc.dy), wheel_n: wheelAcc.n, page: cur + 1, zoom });
+      wheel_dy: Math.round(wheelAcc.dy), wheel_n: wheelAcc.n, page: pageNo(), zoom });
     scrollAcc.dy = 0; scrollAcc.dist = 0; scrollAcc.n = 0; wheelAcc.dy = 0; wheelAcc.n = 0;
   }
 }, 1000);
 
-const atBottom = () => doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 2;
-const atTop = () => doc.scrollTop <= 1;
 window.addEventListener('wheel', (e) => {
   activity();
   if (!$('viewer').hidden) return;              // the viewer handles its own wheel
-  if (e.target.closest('.drawer, .modal')) return;
+  if (e.target.closest('.drawer, .modal, .toc')) return;
   const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * doc.clientHeight : e.deltaY;
   if (e.ctrlKey) { e.preventDefault(); zoomPage(dy < 0 ? 1 : -1, 'ctrl_wheel'); return; }
-  // The page scrolls natively (smooth, with the trackpad's momentum); pages
-  // turn only with Previous / Next or ← / →. Pushing on at the end of the page
-  // gives a hint.
   wheelAcc.dy += dy; wheelAcc.n += 1;
-  if (!focusMode) return;
   inputMethod = 'wheel';
-  if ((dy > 0 && atBottom()) || (dy < 0 && atTop())) edge(Math.sign(dy), 'wheel');
 }, { passive: false });
 
+const SCROLL_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Home', 'End']);
 window.addEventListener('keydown', (e) => {
   activity();
   if (!$('viewer').hidden) { viewerKey(e); return; }
   if (adjusting && e.key === 'Escape') { stopAdjust(); return; }
   // No search: the browser's own find is blocked too (a natural reading experience); the attempt is logged.
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); logger?.log('search_open', curBlock(), { blocked: true, page: cur + 1 }); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); logger?.log('search_open', curBlock(), { blocked: true }); return; }
   if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomPage(1, 'ctrl_key'); return; }
   if ((e.ctrlKey || e.metaKey) && e.key === '-') { e.preventDefault(); zoomPage(-1, 'ctrl_key'); return; }
   if ((e.ctrlKey || e.metaKey) && e.key === '0') { e.preventDefault(); zoomPage(0, 'ctrl_key'); return; }
   if (e.key === 'Escape') { closeAll(); return; }
   if (e.target.closest?.('input, textarea, select, .modal')) return;
-  const k = e.key;
-  if (focusMode) {
-    if (k === 'ArrowDown' || k === 'PageDown' || (k === ' ' && !e.shiftKey)) { e.preventDefault(); step(1, 'key'); }
-    else if (k === 'ArrowUp' || k === 'PageUp' || (k === ' ' && e.shiftKey)) { e.preventDefault(); step(-1, 'key'); }
-    else if (k === 'ArrowRight') { e.preventDefault(); turn(1, 'key'); }
-    else if (k === 'ArrowLeft') { e.preventDefault(); turn(-1, 'key'); }
-    else if (k === 'Enter' && focus >= 0 && blocks[focus].type === 'figure') { e.preventDefault(); openViewer(focus, 'key'); }
-    else if (k === 'Home' || k === 'End') e.preventDefault();
-    return;
-  }
-  if (k === 'ArrowRight') { e.preventDefault(); turn(1, 'key'); }
-  else if (k === 'ArrowLeft') { e.preventDefault(); turn(-1, 'key'); }
-  else if (k === 'Home' || k === 'End') e.preventDefault();      // no jumping to the first or last page
+  // Keys scroll the page as in any browser (↓ ↑, Page Down / Up, Space, Home, End).
+  if (SCROLL_KEYS.has(e.key)) {
+    inputMethod = 'key';
+    if (!e.target.closest?.('#doc')) doc.focus({ preventScroll: true });
+  } else if (e.key === 'Enter' && focusMode && focus >= 0 && blocks[focus].type === 'figure' && !e.target.closest?.('a, button')) { e.preventDefault(); openViewer(focus, 'key'); }
 });
 
-let touch0 = null;
-doc.addEventListener('touchstart', (e) => {
-  activity(); inputMethod = 'touch';
-  touch0 = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: doc.scrollTop } : null;
-}, { passive: true });
-doc.addEventListener('touchend', (e) => {      // a swipe that could not scroll further: the edge hint
-  if (!touch0 || !focusMode) return;
-  const dy = e.changedTouches[0].clientY - touch0.y, moved = doc.scrollTop !== touch0.top;
-  touch0 = null;
-  if (!moved && Math.abs(dy) > 40) { if (dy < 0 && atBottom()) edge(1, 'touch'); else if (dy > 0 && atTop()) edge(-1, 'touch'); }
-});
+doc.addEventListener('touchstart', () => { activity(); inputMethod = 'touch'; }, { passive: true });
 
-// ------------------------------------------------------------------ page zoom
+// ------------------------------------------------------------------ zoom
 function zoomPage(dir, method) {
   const from = zoom;
   const i = ZOOMS.indexOf(zoom);
   zoom = dir === 0 ? 1 : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 4 : i) + dir))];
   if (zoom === from) return;
+  const keep = curBlock();
   applyScale();
-  if (annotating) layoutNotes();
+  if (layout === 'one') fitTables();
+  if (keep && byId[keep]) reveal(byId[keep], 'auto');
+  if (annotating) { drawRegions(); layoutNotes(); }
   try { localStorage.setItem('pageZoom', String(zoom)); } catch (_) {}
-  logger.log('zoom', curBlock(), { target: 'page', from, to: zoom, method, page: cur + 1 });
+  logger?.log('zoom', curBlock(), { target: 'page', from, to: zoom, method, page: pageNo() });
 }
 $('zoom-in').onclick = () => zoomPage(1, 'button');
 $('zoom-out').onclick = () => zoomPage(-1, 'button');
@@ -534,7 +712,7 @@ setInterval(() => {
     logger.log('idle_start', curBlock(), { after_ms: Date.now() - lastInput });
   }
 }, 1000);
-setInterval(() => { if (logger && !document.hidden) logger.log('heartbeat', curBlock(), { idle, page: cur + 1 }); }, cfg.heartbeat_seconds * 1000);
+setInterval(() => { if (logger && !document.hidden) logger.log('heartbeat', curBlock(), { idle, page: pageNo() }); }, cfg.heartbeat_seconds * 1000);
 document.addEventListener('visibilitychange', () => {
   if (closing) return; // the sitting has already ended
   logger?.log('visibility', curBlock(), { state: document.hidden ? 'hidden' : 'visible' });
@@ -544,13 +722,15 @@ window.addEventListener('blur', () => !closing && logger?.log('window', curBlock
 window.addEventListener('focus', () => logger?.log('window', curBlock(), { state: 'focus' }));
 window.addEventListener('resize', debounce(() => {
   logger?.log('resize', curBlock(), { w: innerWidth, h: innerHeight, dpr: devicePixelRatio });
-  if (PG) fit();
-  if (focusMode && focus >= 0) reveal(blocks[focus], 'auto');
+  const keep = curBlock();
+  fit();
+  if (layout === 'one') fitTables();
+  if (keep && byId[keep]) reveal(byId[keep], 'auto');
   if (annotating) { drawRegions(); layoutNotes(); }
 }, 300));
 window.addEventListener('pagehide', () => {
   if (!logger || closing) return;
-  logger.log('session_end', curBlock(), { reason: 'pagehide', page: cur + 1 });
+  logger.log('session_end', curBlock(), { reason: 'pagehide', page: pageNo() });
   logger.close();
 });
 document.addEventListener('selectionchange', debounce(() => {
@@ -558,7 +738,7 @@ document.addEventListener('selectionchange', debounce(() => {
   if (!s || s.isCollapsed) { $('mark-pop').hidden = true; return; }
   const blk = s.anchorNode && s.anchorNode.parentElement?.closest('.blk');
   if (!blk) return;
-  logger?.log('selection', blk.dataset.id, { len: s.toString().length, page: cur + 1 });
+  logger?.log('selection', blk.dataset.id, { len: s.toString().length });
   if (annotating) showMarkPop(s, blk);
 }, 350));
 document.addEventListener('copy', () => { const s = getSelection(); logger?.log('copy', curBlock(), { len: s ? s.toString().length : 0 }); });
@@ -568,13 +748,13 @@ document.addEventListener('click', (e) => { const a = e.target.closest('a[href^=
 async function startSession() {
   const r = await rpc('start_session', { pid: paperId, client: {
     w: innerWidth, h: innerHeight, dpr: devicePixelRatio, ua: navigator.userAgent.slice(0, 300),
-    touch: 'ontouchstart' in window, reader: cfg, n_pages: nPages } });
+    touch: 'ontouchstart' in window, reader: cfg, layout, n_pages: nPages || null } });
   sessionId = r.session_id;
   phase = r.phase;
   // Marking: only the opening and closing of the sitting are saved.
   logger = new Logger(sessionId, { onStatus: connectionStatus, keep: annotating ? new Set(['session_start', 'session_end']) : null });
-  logger.log('session_start', null, { phase, w: innerWidth, h: innerHeight, screen_w: screen.width, screen_h: screen.height, dpr: devicePixelRatio, zoom, theme: currentTheme(),
-    tz: -new Date().getTimezoneOffset(), n_pages: nPages, pages: ranges, reader: cfg });
+  logger.log('session_start', null, { phase, layout, w: innerWidth, h: innerHeight, screen_w: screen.width, screen_h: screen.height, dpr: devicePixelRatio, zoom, theme: currentTheme(),
+    tz: -new Date().getTimezoneOffset(), n_pages: nPages || null, pages: layout === 'two' ? ranges : null, n_units: blocks.length, reader: cfg, pdf: pdfInfo });
   window.addEventListener('themechange', (e) => logger.log('help', curBlock(), { theme: e.detail }));
 }
 
@@ -588,40 +768,50 @@ function connectionStatus(ok, message, pending) {
 // ------------------------------------------------------------------ welcome and instructions
 // Reading: the first time a paper is opened, a welcome with how to move
 // through it and (once, recorded) how familiar the paper and its topic are.
-// Later sittings: a short "welcome back". The ? button shows the instructions again.
+// The very first time, also how the paper should be laid out: one column or
+// two (kept for the whole study). Later sittings: a short "welcome back". The
+// ? button shows the instructions again.
 const HOW_TO_READ = [
-  ['Scroll', 'Scroll as you normally would (mouse wheel, trackpad or ↓ / ↑). The passage you are reading is highlighted; the rest of the page stays blurred until you get to it.'],
-  ['Turn pages', 'Use ‹ Previous and Next › at the top, or the ← and → keys.'],
-  ['Figures and tables', 'Click a highlighted figure or table to see it large and zoom in.'],
+  ['Scroll', 'Read as you normally would: scroll with the mouse wheel, the trackpad or the keys. The passage you are reading is shown as a card.'],
+  ['Sections', 'The sections of the paper are listed on the left. Click one to go straight to it.'],
+  ['Figures', 'Click a figure to see it large and zoom in.'],
   ['Take breaks', 'Close paper → “Close for now” keeps your place; next time you continue from there.'],
-  ['When you are done', 'Once you have reached the last page, Close paper → “I have finished reading”. Step 2 follows: marking what was difficult.'],
+  ['When you are done', 'Once you have reached the end of the paper, Close paper → “I have finished reading”. Step 2 follows: marking what was difficult.'],
 ];
+const HOW_TO_READ_TWO = 'In two columns the card follows the column your mouse pointer is over, so keep the pointer on the column you are reading.';
 function howToList(items) {
   return el('ol', { class: 'howto' }, items.map(([t, d]) => el('li', {}, el('b', {}, t), el('span', {}, d))));
 }
-async function welcomeReading({ ask }) {
+async function welcomeReading({ ask, askLayout }) {
   const scale5 = (name, low, high) => el('div', { class: 'scale' }, [1, 2, 3, 4, 5].map((v) =>
     el('label', {}, el('input', { type: 'radio', name, value: v }), v === 1 ? `1 · ${low}` : v === 5 ? `5 · ${high}` : String(v))));
   return new Promise((resolve) => {
-    const err = el('p', { class: 'error small', hidden: true }, 'Please answer both questions.');
+    const err = el('p', { class: 'error small', hidden: true }, 'Please answer every question.');
     const form = el('form', { class: 'stack' },
       el('div', { class: 'step-tag' }, 'Step 1 of 2 · Reading'),
       el('h2', { style: 'margin:0' }, 'Welcome to the reading session'),
       el('p', { style: 'margin:0' }, 'Please read this paper the way you normally would, at your own pace. Here is how this page works:'),
       howToList(HOW_TO_READ),
+      askLayout ? el('div', { class: 'stack fam' },
+        el('p', { style: 'margin:0' }, el('b', {}, 'How do you want the papers laid out?'), el('br'),
+          el('span', { class: 'small muted' }, 'Pick what you are used to. It stays the same for every paper in this study.')),
+        el('div', { class: 'layouts' },
+          el('label', {}, el('input', { type: 'radio', name: 'layout', value: 'one' }), el('span', { class: 'lay one', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
+            el('b', {}, 'One column'), el('span', { class: 'small muted' }, 'like the web version of a paper on arXiv')),
+          el('label', {}, el('input', { type: 'radio', name: 'layout', value: 'two' }), el('span', { class: 'lay two', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'), el('i')),
+            el('b', {}, 'Two columns'), el('span', { class: 'small muted' }, 'on pages, like the PDF of a paper')))) : null,
       ask ? el('div', { class: 'stack fam' },
         el('div', {}, el('p', { style: 'margin:0 0 6px' }, el('b', {}, 'How familiar are you with this paper?')), scale5('paper', 'Never seen it', 'Know it well')),
         el('div', {}, el('p', { style: 'margin:0 0 6px' }, el('b', {}, 'How familiar are you with its topic?')), scale5('topic', 'New to me', 'My own area'))) : null,
       err, el('div', { class: 'row' }, el('span', { class: 'spacer' }), el('button', { class: 'btn primary', type: 'submit' }, 'Start reading')));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (ask) {
-        const fd = new FormData(form);
-        if (!fd.get('paper') || !fd.get('topic')) { err.hidden = false; return; }
-        try { await rpc('set_familiarity', { pid: paperId, paper_level: +fd.get('paper'), topic_level: +fd.get('topic') }); }
-        catch (x) { err.textContent = x.message; err.hidden = false; return; }
-        P.assignment.familiarity_paper = +fd.get('paper');
-      }
+      const fd = new FormData(form);
+      if ((askLayout && !fd.get('layout')) || (ask && (!fd.get('paper') || !fd.get('topic')))) { err.hidden = false; return; }
+      try {
+        if (askLayout) { await rpc('set_layout', { choice: fd.get('layout') }); layout = fd.get('layout'); }
+        if (ask) { await rpc('set_familiarity', { pid: paperId, paper_level: +fd.get('paper'), topic_level: +fd.get('topic') }); P.assignment.familiarity_paper = +fd.get('paper'); }
+      } catch (x) { err.textContent = x.message; err.hidden = false; return; }
       closeModal();
       resolve();
     });
@@ -630,6 +820,7 @@ async function welcomeReading({ ask }) {
 }
 function showHowToRead() {
   modal(el('div', { class: 'stack' }, el('div', { class: 'step-tag' }, 'Step 1 of 2 · Reading'), el('h2', { style: 'margin:0' }, 'How to read here'), howToList(HOW_TO_READ),
+    layout === 'two' ? el('p', { class: 'small muted', style: 'margin:0' }, HOW_TO_READ_TWO) : null,
     el('div', { class: 'row' }, el('span', { class: 'spacer' }), el('button', { class: 'btn primary', onclick: closeModal }, 'Back to the paper'))), { wide: true });
 }
 $('btn-howto').onclick = () => (annotating ? showTutorial(0) : showHowToRead());
@@ -642,7 +833,7 @@ function openViewer(i, via) {
   content.replaceChildren();
   const clone = b.el.cloneNode(true);
   clone.querySelectorAll('.enlarge, .mark-tools, .ann-chips, .ann-region').forEach((n) => n.remove());
-  clone.classList.remove('blk');
+  clone.classList.remove('blk', 'span', 'focus'); clone.style.zoom = '';
   // A fixed frame width; the figure fills it and zooming does the rest (an SVG's own
   // size can be thousands of points wide).
   clone.style.cssText = 'font-size:1rem;width:min(1100px, 92vw)';
@@ -651,7 +842,7 @@ function openViewer(i, via) {
   $('viewer-label').textContent = b.label || b.type;
   $('viewer').hidden = false;
   V = { i, block: b.id, scale: 1, x: 0, y: 0, opened: Date.now(), maxScale: 1, zoomFrom: null, zoomTimer: null };
-  logger.log('figure_open', b.id, { via, type: b.type, page: cur + 1 });
+  logger.log('figure_open', b.id, { via, type: b.type, page: pageNo() });
   requestAnimationFrame(() => fitViewer(false));
 }
 function applyViewer() {
@@ -733,16 +924,16 @@ function closeViewer(via) {
 
 // ------------------------------------------------------------------ closing the paper
 // Closing asks first. "Close for now" keeps their place (reading) or their
-// marks (marking). Reading can be finished once the last page has been
+// marks (marking). Reading can be finished once the end of the paper has been
 // reached; the paper then opens again straight in marking mode.
 async function leave(reason) {
   closing = true;
   if (reason === 'finish' && !preview) {
     try { await rpc(annotating ? 'finish_marking' : 'finish_reading', { pid: paperId }); }
     catch (x) { closing = false; toast(x.message, 8000); return; }
-    logger.log('paper_finish', curBlock(), { phase, page: cur + 1, n_pages: nPages });
+    logger.log('paper_finish', curBlock(), { phase, page: pageNo(), n_pages: nPages || null });
   }
-  logger.log('session_end', curBlock(), { reason, page: cur + 1 });
+  logger.log('session_end', curBlock(), { reason, page: pageNo() });
   await logger.flush();
   if (reason === 'finish' && !annotating && !preview) { location.replace(location.href); return; }   // on to step 2
   location.href = preview ? 'admin.html' : 'home.html';
@@ -770,7 +961,7 @@ $('btn-close').onclick = () => {
       el('button', { class: 'btn', disabled: !canFinish, onclick: confirmFinish }, annotating ? 'I have finished marking' : 'I have finished reading'),
       el('span', { class: 'spacer' }),
       el('button', { class: 'btn', onclick: closeModal }, annotating ? 'Keep marking' : 'Keep reading')),
-    canFinish ? null : el('p', { class: 'small muted', style: 'margin:0' }, 'You can say you have finished once you have reached the last page.'));
+    canFinish ? null : el('p', { class: 'small muted', style: 'margin:0' }, 'You can say you have finished once you have reached the end of the paper.'));
   modal(box);
 };
 
@@ -815,14 +1006,34 @@ function colorOf(a) { return a.kind === 'note' ? 'var(--note)' : labelOf(a)?.col
 function nameOf(a) { return a.kind === 'note' ? 'Sticky note' : a.custom_label ? (labelOf(a) ? `${labelOf(a).name} · ${a.custom_label}` : a.custom_label) : (labelOf(a)?.name || 'Mark'); }
 
 function mediaOf(b) {
-  return [...b.el.querySelectorAll('img, svg, .ltx_tabular, table:not(.ltx_equation):not(.ltx_equationgroup)')].filter((m) => !m.closest('.mark-tools') && !m.parentElement.closest('.ltx_tabular'));
+  return partsOf(b).flatMap((part) => [...part.querySelectorAll('img, svg, .ltx_tabular, table:not(.ltx_equation):not(.ltx_equationgroup)')])
+    .filter((m) => !m.closest('.mark-tools') && !m.parentElement.closest('.ltx_tabular'));
 }
 
-function textOffsets(blkEl, range) {
-  const pre = document.createRange();
-  pre.selectNodeContents(blkEl);
-  pre.setEnd(range.startContainer, range.startOffset);
-  const start = pre.toString().length;
+// A passage's words, in order, over all its pieces (a passage can run over
+// pages in two columns); the marking tools and labels are not part of them.
+const NOT_TEXT = '.mark-tools, .ann-chips, .enlarge';
+function textNodes(b) {
+  const out = [];
+  for (const part of partsOf(b)) {
+    const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest(NOT_TEXT) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n);
+  }
+  return out;
+}
+// Where a point in the text (node, offset) is, counted in characters from the start of the passage.
+function offsetIn(b, node, off) {
+  const at = document.createRange(); at.setStart(node, off); at.collapse(true);
+  let pos = 0;
+  for (const n of textNodes(b)) {
+    if (n === node) return pos + off;
+    if (at.comparePoint(n, n.nodeValue.length) > 0) break;     // this text comes after the point
+    pos += n.nodeValue.length;
+  }
+  return pos;
+}
+function textOffsets(b, range) {
+  const start = offsetIn(b, range.startContainer, range.startOffset);
   return [start, start + range.toString().length];
 }
 
@@ -835,7 +1046,7 @@ function showMarkPop(sel, blk) {
   pop.hidden = false;
   $('mark-sel').onclick = () => {
     const range = sel.getRangeAt(0);
-    const [s0, s1] = textOffsets(blk, range);
+    const [s0, s1] = textOffsets(byId[blk.dataset.id], range);
     const quote = range.toString().trim().slice(0, 4000);
     pop.hidden = true;
     sel.removeAllRanges();
@@ -903,11 +1114,11 @@ async function removeAnnotation(a) {
 function paintAnnotations() {
   document.querySelectorAll('mark.ann').forEach((m) => m.replaceWith(...m.childNodes));
   document.querySelectorAll('.ann-chips, .ann-region').forEach((n) => n.remove());
-  blocks.forEach((b) => { b.el.classList.remove('ann-block'); b.el.style.removeProperty('--c'); b.el.normalize(); });
+  blocks.forEach((b) => partsOf(b).forEach((x) => { x.classList.remove('ann-block'); x.style.removeProperty('--c'); x.normalize(); }));
   for (const a of annotations) {
     const b = byId[a.block_id]; if (!b || a.kind === 'note' || a === adjusting) continue;
-    if (a.kind === 'text') wrapRange(b.el, a.start_offset, a.end_offset, a);
-    if (a.kind === 'block') { b.el.classList.add('ann-block'); b.el.style.setProperty('--c', colorOf(a)); }
+    if (a.kind === 'text') wrapRange(b, a.start_offset, a.end_offset, a);
+    if (a.kind === 'block') partsOf(b).forEach((x) => { x.classList.add('ann-block'); x.style.setProperty('--c', colorOf(a)); });
     let chips = b.el.querySelector(':scope > .ann-chips');
     if (!chips) { chips = el('div', { class: 'ann-chips' }); b.el.append(chips); }
     chips.append(el('span', { class: 'ann-chip', style: { '--c': colorOf(a) }, title: a.note || '', onclick: (e) => { e.stopPropagation(); markMenu(a, e); } }, nameOf(a)));
@@ -917,10 +1128,9 @@ function paintAnnotations() {
   renderMarksList();
 }
 
-function wrapRange(root, s0, s1, a) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('.mark-tools, .ann-chips, .enlarge') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+function wrapRange(b, s0, s1, a) {
   let pos = 0; const parts = [];
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+  for (const n of textNodes(b)) {
     const len = n.nodeValue.length;
     const a0 = Math.max(s0, pos), a1 = Math.min(s1, pos + len);
     if (a0 < a1) parts.push([n, a0 - pos, a1 - pos]);
@@ -938,10 +1148,11 @@ function drawRegions() {
   document.querySelectorAll('.ann-region').forEach((n) => n.remove());
   for (const a of annotations.filter((x) => x.kind === 'region' && x !== adjusting)) {
     const b = byId[a.block_id]; const media = b && mediaOf(b)[a.region.media || 0]; if (!media) continue;
-    const box = boxIn(media, b.el);
+    const host = media.closest('.blk');
+    const box = boxIn(media, host);
     const r = el('div', { class: 'ann-region', title: nameOf(a), style: { '--c': colorOf(a), left: `${box.x + a.region.x * box.w}px`, top: `${box.y + a.region.y * box.h}px`, width: `${a.region.w * box.w}px`, height: `${a.region.h * box.h}px` } });
     r.addEventListener('click', (e) => { e.stopPropagation(); markMenu(a, e); });
-    b.el.append(r);
+    host.append(r);
   }
 }
 function boxIn(node, container) {
@@ -1032,10 +1243,9 @@ function adjustMark(a) {
 }
 
 // A highlight: two handles at its ends, dragged to other words of the passage.
-function rangeAt(root, s0, s1) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('.mark-tools, .ann-chips, .enlarge') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+function rangeAt(b, s0, s1) {
   const r = document.createRange(); let pos = 0, started = false, last = null;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+  for (const n of textNodes(b)) {
     const len = n.nodeValue.length; last = n;
     if (!started && s0 <= pos + len) { r.setStart(n, Math.max(0, s0 - pos)); started = true; }
     if (started && s1 <= pos + len) { r.setEnd(n, Math.max(0, s1 - pos)); return r; }
@@ -1053,7 +1263,7 @@ function adjustText(a, b) {
   const hs = [el('div', { class: 'adj-handle start', title: 'Drag to change where the mark starts' }), el('div', { class: 'adj-handle end', title: 'Drag to change where the mark ends' })];
   const hl = window.Highlight && CSS.highlights ? new Highlight() : null;
   const place = () => {
-    const r = rangeAt(b.el, s0, s1);
+    const r = rangeAt(b, s0, s1);
     if (hl) { hl.clear(); hl.add(r); }
     const rects = [...r.getClientRects()].filter((x) => x.width > 0);
     if (!rects.length) return;
@@ -1066,9 +1276,8 @@ function adjustText(a, b) {
     hs.forEach((x) => { x.style.pointerEvents = 'none'; });
     const move = (ev) => {
       const c = caretAt(ev.clientX, ev.clientY);
-      if (!c || !b.el.contains(c.node) || c.node.parentElement?.closest('.mark-tools, .ann-chips, .enlarge')) return;
-      const pre = document.createRange(); pre.selectNodeContents(b.el); pre.setEnd(c.node, c.off);
-      const at = pre.toString().length;
+      if (!c || !partsOf(b).some((x) => x.contains(c.node)) || c.node.parentElement?.closest(NOT_TEXT)) return;
+      const at = offsetIn(b, c.node, c.off);
       if (k === 0) s0 = Math.min(at, s1 - 1); else s1 = Math.max(at, s0 + 1);
       place();
     };
@@ -1082,14 +1291,15 @@ function adjustText(a, b) {
   place();
   adjustBar('Drag the handles at either end to change the words this mark covers.', async () => {
     if (s0 === a.start_offset && s1 === a.end_offset) return;
-    await replaceMark(a, { start_offset: s0, end_offset: s1, quote: rangeAt(b.el, s0, s1).toString().trim().slice(0, 4000) });
+    await replaceMark(a, { start_offset: s0, end_offset: s1, quote: rangeAt(b, s0, s1).toString().trim().slice(0, 4000) });
   });
 }
 
 // A box on a figure or table: drag inside it to move it, drag a corner to resize it.
 function adjustBox(a, b, region) {
   const media = mediaOf(b)[region.media || 0]; if (!media) return;
-  const m = boxIn(media, b.el);
+  const host = media.closest('.blk');
+  const m = boxIn(media, host);
   let { x, y, w, h } = region;
   const corners = ['nw', 'ne', 'sw', 'se'].map((c) => el('i', { class: `adj-corner ${c}`, 'data-c': c }));
   const box = el('div', { class: 'adj-box', style: { '--c': colorOf(a) } }, ...corners);
@@ -1113,7 +1323,7 @@ function adjustBox(a, b, region) {
     addEventListener('pointermove', move); addEventListener('pointerup', up);
   });
   startAdjust(a, () => box.remove());
-  b.el.append(box); place();
+  host.append(box); place();
   adjustBar('Drag the box to move it, or a corner to resize it.', async () => {
     const same = a.kind === 'region' && [x, y, w, h].every((v, i) => Math.abs(v - [region.x, region.y, region.w, region.h][i]) < 1e-4);
     if (same) return;
@@ -1128,11 +1338,11 @@ function adjustBlock(a) {
     if (e.target.closest('#adjust-bar')) return;
     const blk = e.target.closest('.blk'); if (!blk) return;
     e.preventDefault(); e.stopPropagation();
-    target.el.classList.remove('adj-target');
-    target = byId[blk.dataset.id]; target.el.classList.add('adj-target');
+    partsOf(target).forEach((x) => x.classList.remove('adj-target'));
+    target = byId[blk.dataset.id]; partsOf(target).forEach((x) => x.classList.add('adj-target'));
   };
-  startAdjust(a, () => { doc.removeEventListener('click', pick, true); target.el.classList.remove('adj-target'); });
-  target.el.classList.add('adj-target');
+  startAdjust(a, () => { doc.removeEventListener('click', pick, true); partsOf(target).forEach((x) => x.classList.remove('adj-target')); });
+  partsOf(target).forEach((x) => x.classList.add('adj-target'));
   doc.addEventListener('click', pick, true);
   adjustBar('Click the passage, equation or table this mark belongs on.', async () => {
     if (target.id === a.block_id) return;
@@ -1153,12 +1363,13 @@ doc.addEventListener('pointerdown', (e) => {
   if (!hit) { if (e.target.closest('.blk')) showHelp('Regions are drawn on figures and tables. Use “Highlight text” or a sticky note for text.', 4000); return; }
   e.preventDefault(); e.stopPropagation();
   const { b, m, mIndex } = hit;
-  const mBox = boxIn(m, b.el);
-  const c0 = b.el.getBoundingClientRect();
+  const host = m.closest('.blk');
+  const mBox = boxIn(m, host);
+  const c0 = host.getBoundingClientRect();
   const startPt = { x: (e.clientX - c0.left) / scale, y: (e.clientY - c0.top) / scale };
-  const box = el('div', { class: 'region-draw' }); b.el.append(box);
+  const box = el('div', { class: 'region-draw' }); host.append(box);
   const move = (ev) => {
-    const c = b.el.getBoundingClientRect();
+    const c = host.getBoundingClientRect();
     const x = Math.min(Math.max((ev.clientX - c.left) / scale, mBox.x), mBox.x + mBox.w), y = Math.min(Math.max((ev.clientY - c.top) / scale, mBox.y), mBox.y + mBox.h);
     Object.assign(box.style, { left: `${Math.min(x, startPt.x)}px`, top: `${Math.min(y, startPt.y)}px`, width: `${Math.abs(x - startPt.x)}px`, height: `${Math.abs(y - startPt.y)}px` });
   };
@@ -1237,7 +1448,7 @@ function renderMarksList() {
     const b = byId[a.block_id]; if (!b) return;
     list.append(el('div', { class: 'mark-item', style: { '--c': colorOf(a) }, onclick: () => {
       $('marks').hidden = true;
-      goTo(b.p0, 'marks');
+      reveal(b, 'smooth');
     } }, el('b', {}, nameOf(a)), el('div', { class: 'small muted' }, b.label || P.sections.find((x) => x.id === b.section)?.title || ''),
       a.quote ? el('div', { class: 'small', style: 'margin-top:4px' }, `“${a.quote.slice(0, 140)}${a.quote.length > 140 ? '…' : ''}”`) : null,
       a.note ? el('div', { class: 'small muted', style: 'margin-top:4px' }, a.note) : null));
@@ -1251,7 +1462,7 @@ const TUTORIAL = [
   { tool: 'text', title: 'Highlight text', body: 'Select words with the mouse and press “Mark selection”, then choose what made them difficult (or write it in your own words). Click an equation or a table to mark all of it. To mark a whole passage, hover over it and press ✎ Mark whole. Click a mark to adjust it or delete it.' },
   { tool: 'region', title: 'Mark a region', body: 'For figures and tables: drag a box over the part that was hard to understand, or too dense and full of elements, then say what the problem was.' },
   { tool: 'note', title: 'Sticky note', body: 'Click a passage or heading to leave a note beside it, in your own words, about where and why you got stuck.' },
-  { tool: null, title: 'When you are done', body: 'Everything you mark is listed under “My marks” (click one to go to it). Turn pages with ‹ Previous / Next › or ← / →. When you have finished, press Close paper → “I have finished marking”.' },
+  { tool: null, title: 'When you are done', body: 'Everything you mark is listed under “My marks” (click one to go to it). The sections on the left take you to any part of the paper. When you have finished, press Close paper → “I have finished marking”.' },
 ];
 function showTutorial(k = 0) {
   const t = TUTORIAL[k];
@@ -1293,8 +1504,8 @@ let helpTimer = null;
 function showHelp(text, ms = 8000) {
   const h = $('help');
   h.textContent = text || (annotating
-    ? 'Pick a tool at the top · ‹ Previous / Next › (or ← / →) turn the page · ? shows the tutorial again'
-    : 'Scroll (or ↓ / ↑) to read · ‹ Previous / Next › at the top (or ← / →) turn the page · ? shows how this works');
+    ? 'Pick a tool at the top · the sections on the left take you to any part · ? shows the tutorial again'
+    : 'Scroll to read · the sections on the left take you to any part · ? shows how this works');
   h.hidden = false;
   clearTimeout(helpTimer);
   helpTimer = setTimeout(() => { h.hidden = true; }, ms);
@@ -1304,22 +1515,32 @@ function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTi
 function throttle(fn, ms) { let last = 0; return (...a) => { const n = Date.now(); if (n - last >= ms) { last = n; fn(...a); } }; }
 
 // ------------------------------------------------------------------ start (last, so every binding above exists)
+// The welcome comes first (before the sitting starts, and before the paper is
+// laid out: the very first time it asks for the layout). Familiarity is asked
+// once per paper, in reading mode only.
+const firstTime = !preview && !annotating && P.assignment.status === 'not_started';
+const askLayout = !preview && !annotating && !me.profile?.layout;
+if (!preview && !annotating && (firstTime || askLayout || P.assignment.familiarity_paper == null)) {
+  await welcomeReading({ ask: P.assignment.familiarity_paper == null, askLayout });
+}
 render();
-setGeometry();
-fit();
-await imagesReady();
+// Two columns while reading: the paper's own PDF (else its web version set on pages).
+if (layout === 'two' && !annotating && cfg.pdf !== false && await buildPdf()) fit();
+else {
+  if (layout === 'two') setGeometry();
+  fit();
+  await imagesReady();
+  if (layout === 'two') { fit(); paginate(); }
+  else fitTables();
+}
 if (annotating) await loadAnnotations();
-measure();
 flow.querySelectorAll('img').forEach((i) => { if (!i.complete) i.addEventListener('load', relayout, { once: true }); });
 
-const firstTime = !preview && !annotating && P.assignment.status === 'not_started';
 if (preview) {
   $('phase').textContent = viewOf ? `Annotated copy · ${viewOf} · read only` : `${$('phase').textContent} · preview, nothing saved`;
   $('btn-close').textContent = viewOf ? 'Close' : 'Close preview';
   logger = { log() {}, flush() {}, close() {}, listeners: [] };
 } else {
-  // The welcome comes before the sitting starts; familiarity is asked once per paper, in reading mode only.
-  if (!annotating && (firstTime || P.assignment.familiarity_paper == null)) await welcomeReading({ ask: P.assignment.familiarity_paper == null });
   await startSession();
 }
 if (annotating) setTool('text');
@@ -1331,20 +1552,23 @@ if (viewOf) {             // their marks only: no tools
   $('btn-marks').title = `Everything ${viewOf} marked`;
   document.querySelector('#marks .drawer-head b').textContent = `${viewOf}'s marks`;
 }
-// Continue where they left off: the page they were on, if that page still
-// holds the passage logged with it; otherwise the page where that passage starts.
-let start = 0, how = 'start';
+// Continue where they left off: the passage they were reading comes to the
+// reading line. Marking always starts at the beginning.
 const A = P.assignment;
-if (A && !annotating && (A.last_page || A.last_block)) {      // marking always starts at the beginning
-  how = 'restore';
-  const lb = byId[A.last_block];
-  const lp = A.last_page ? A.last_page - 1 : null;
-  if (lp != null && lp < nPages && (!lb || (lb.p0 <= lp && lb.p1 >= lp))) start = lp;
-  else if (lb) start = lb.p0;
-}
-goTo(start, how, { animate: false, force: true });
+const resumeAt = A && !annotating ? byId[A.last_block] : null;
+startHow = resumeAt ? 'restore' : 'start';
+if (resumeAt) reveal(resumeAt, 'auto'); else setScroll(0);
+followPage();
+paintPages();
+if (focusMode) {
+  const line = lineY();
+  let i = resumeAt ? resumeAt.index : 0;
+  if (!resumeAt) { for (const b of (layout === 'two' && ranges[cur] ? blocks.slice(ranges[cur][0], ranges[cur][1] + 1) : blocks)) { const r = rectsOf(b)[0]; if (r && r.top <= line) i = b.index; else if (r) break; } }
+  setFocus(i, startHow);
+} else { showProgress(); markToc(null); }
+inputMethod = 'scroll';
 doc.focus({ preventScroll: true });
 let seenTutorial = false;
 try { seenTutorial = !!localStorage.getItem(`tut-marking-${me.id}`); } catch (_) {}
 if (annotating && !seenTutorial && !viewOf) showTutorial(0);
-else if (!viewOf) showHelp(annotating ? 'Marking: pick a tool at the top. ? shows the tutorial again.' : how === 'restore' && !firstTime ? 'Welcome back — continuing where you left off.' : null);
+else if (!viewOf) showHelp(annotating ? 'Marking: pick a tool at the top. ? shows the tutorial again.' : startHow === 'restore' && !firstTime ? 'Welcome back — continuing where you left off.' : null);

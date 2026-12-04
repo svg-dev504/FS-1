@@ -10,3 +10,4 @@ tests/js/fixtures.json
 data/
 web/_dev/
 tests/js/arxiv_pages/
+tests/js/arxiv_pdfs/

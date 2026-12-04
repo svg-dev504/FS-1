@@ -1,12 +1,16 @@
 # Paper reading study — focused reader, logging and live dashboard
 
 A website for the formative study on how people read scientific papers
-(text ↔ figure navigation). Participants read the paper as **pages they turn**,
-like a printed paper, and on each page **one passage is in focus** while the
-rest is blurred. There is no section list and no clickable references, so
-every move — passage to passage, page to page, forward or back — is counted,
-and reading time is tied to each passage and its section. Researchers watch live on a
-participant's page, get alarms per participant, and export everything for analysis.
+(text ↔ figure navigation). Participants read the paper the way arXiv shows it
+on the web: **one long scrolling page** with the paper's **sections listed
+beside it**. Each participant chooses at the start of the study whether papers
+are laid out in **one column** (like arXiv's web page) or **two columns**
+(the paper's own **PDF**, page after page). A light **card marks the passage they are on**; nothing
+is blurred. Picking a section in the list jumps there and is recorded as a
+jump; there are no clickable references, so every other move is scrolling.
+Reading time is tied to each passage and its section. Researchers watch live on
+a participant's page, get alarms per participant, and export everything for
+analysis.
 
 **Hosting**: the pages are static files on **GitHub Pages** (`web/`); data,
 sign-in, files and live updates are on **Supabase** (`supabase/schema.sql`).
@@ -23,24 +27,22 @@ your machine──► scripts/ (make paper bundles, pattern-agent notes, local d
 ## What gets recorded
 
 Every event carries participant, paper, session, a per-session sequence number,
-the reader's clock time (ms), the passage at the top of the page and the study phase. Each sitting also records the browser's page area and the screen size (px). Paper and
+the reader's clock time (ms), the passage in focus and the study phase. Each sitting also records the browser's page area and the screen size (px). Paper and
 phase are filled in by the database from the session, never by the browser.
 
 | Plan measure | Event(s) | Computed (`web/js/analytics.js` = `app/analytics.py`) as |
 |---|---|---|
-| Page transitions | `page` (`page`, `from`, `distance`, `method`: button, key; marks in the marking phase) | every turn; forward / back; jumps of 2+ pages; turns per minute; *settled* turns (page held ≥ 1.5 s) |
-| Backward transitions, revisits | `page.dir`, `distance` | backward turns, returns to a page already read, look-backs of 2+ pages |
-| Scroll distance | `scroll` (1 s batches) | px scrolled inside a page (only when the page is larger than the window) |
-| Page dwell | `page` + `visibility`, `idle_start/end`, `session_end` | active time per page (hidden tab and idle spells left out) |
-| Scrolling within a page, passage dwell, re-reading | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar); `via: page` when a turn moved it; `section`), `scroll` (`wheel_dy`) | moves within pages, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
+| Section list | `section_jump` (`to_section`, `to_title`, `level`, `from_section`, `from_block`, `distance` in sections, `dir`), `toc_open` (narrow screens) | jumps; back / ahead; different sections picked; the section picked most. Dashboard: *Jumps with the list of sections*; export: `jumps.csv` |
+| Scrolling, passage dwell, re-reading | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar), list; `via: list` after a jump; `section`; `column` in two columns), `scroll` (`wheel_dy`) | passage changes by scrolling, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
+| Reaching the end | `reached_end` | needed before *I have finished reading* |
+| Layout | `session_start` (`layout`: one / two; `n_units`), `page` (two columns only: the page under the reading line) | one or two columns. Pages only say where something sits; nothing is measured by page |
 | Zoom (page vs figure) | `zoom` (`target` page / figure, `from`, `to`, `method`), `pan` | count and magnitude (Σ\|log2 ratio\|), separately for the page and for figures |
-| Figure revisits, inspection | pages holding a figure, `figure_open/close`, `focus` | visits, time on screen, return visits in focus, times and time enlarged, zooms, per figure; the figure enlarged most, returned to most, and with the most moves to and from passages that mention it |
-| Text ↔ figure transitions | page turns + which pages mention which figure; `focus` on figures and captions | text→figure, figure→text (pages and passages), and whether the passage mentions that figure (a cross-reference); switches between a figure and its own caption |
-| Every move (traversal) | `focus`, `page`, `session_start` | each unit held in focus, in order, like a game record: `§3.2 ¶4` for text (tables count as passages), `Figure 2`, `Figure 2 caption`; the page and sitting it was read in; the kind of move (next, skip ahead, back, to a figure, back to the text, figure ↔ caption); section changes. Dashboard: *Every move*; export: `moves.csv` / `traversal.csv` |
-| Repeated cross-referencing | — | going to the same figure again from the same page of text |
-| Duration, sittings, pauses, resumption | `session_start/end` (with time zone), `visibility`, `idle_*`, `heartbeat` | reading time over all sittings; number of sittings; same day or over how many days; breaks between sittings; pauses inside a sitting; time to first action after resuming; whether they turned back first |
-| Reading order | `page`, `focus` | the sequence of pages read, e.g. `1 2 3 2 5 …`, and of passages |
-| Annotations | `annotation_*` + the annotations table | counts per label and page |
+| Figure inspection | `figure_open/close`, `focus` | time in focus, return visits in focus, times and time enlarged, zooms, per figure; the figure enlarged most, returned to most, and with the most moves to and from passages that mention it |
+| Text ↔ figure transitions | `focus` on figures and captions; which passages mention which figure | text→figure, figure→text, and whether the passage mentions that figure (a cross-reference); switches between a figure and its own caption |
+| Every move (traversal) | `focus`, `session_start` | each unit held in focus, in order, like a game record: `§3.2 ¶4` for text (tables count as passages), `Figure 2`, `Figure 2 caption`; the sitting it was read in; the kind of move (next, skip ahead, back, to a figure, back to the text, figure ↔ caption); section changes; whether it was a jump with the section list (`[list]`). Dashboard: *Every move*; export: `moves.csv` / `traversal.csv` |
+| Duration, sittings, pauses, resumption | `session_start/end` (with time zone), `visibility`, `idle_*`, `heartbeat` | reading time over all sittings; number of sittings; same day or over how many days; breaks between sittings; pauses inside a sitting; time to first action after resuming; whether they went back first (scrolling up or picking an earlier section) |
+| Reading order | `focus` | the sequence of passages read |
+| Annotations | `annotation_*` + the annotations table | counts per label and passage |
 
 Besides events, the marks are kept, and the researcher sees them on an
 **annotated copy** of the paper. No screenshots or page recordings are made
@@ -49,39 +51,53 @@ for seconds, so they were dropped). The `screenshots` and `recordings` tables
 and buckets stay in the schema, unused.
 
 Inactivity is **interaction continuity**, not attention. Closing the paper
-ends a sitting; opening it again starts the next one on the same page.
+ends a sitting; opening it again starts the next one at the same passage.
 Thresholds (settle, pause) and the phase (reading / annotation) are parameters in
 the dashboard and in `analysis/analyze.py`.
 
 **Units.** A figure's caption is a unit of its own, shown right below the
-figure and blurred until it is in focus, so every look from a figure to its
+figure, so every look from a figure to its
 caption and back is a move. A float holding several captioned figures side by
 side is split into one figure per caption (`web/js/captions.js`). Each display
 equation is a unit of its own too, split out of the paragraph around it
 (`web/js/equations.js`; the text before and after stay passages). Tables,
-equations (and algorithms) are read as text: shown whole in the page (shrunk to
+equations (and algorithms) are read as text: shown whole (shrunk to
 the column when wider) and counted as passages of their section. Both splits
 are made when a paper is loaded, so they apply to papers stored earlier; the
 first part keeps the block's id.
 
 ## The reader
-* **Reading phase**: one page at a time with a page-turn effect; on the page,
-  one passage is sharp and the rest blurred, section headings included until
-  the reader reaches them. The page scrolls freely and smoothly (wheel,
-  trackpad, touch); the passage under the reading line (a little above the
-  middle of the window) is the one in focus, so the highlight follows the
-  scrolling. ↓ / ↑ and Space glide to the next or previous passage. Pages turn
-  only with **‹ Previous / Next ›** in the top bar (always in view) or ← / →;
-  scrolling and clicking never turn a page. No page numbers are shown (they are
-  logged): a bar along the top shows how far through the paper they are.
-  There is no search (Ctrl+F is blocked; the attempt is logged), no section
-  list and no clickable references. Click a figure in focus for the zoom/pan
-  viewer. The first time a paper is opened a welcome explains how to read it
-  and asks, once, how familiar the paper and its topic are (1–5).
+* **Layout**: the first time they open a paper, the welcome asks once (for the
+  whole study) whether to show papers in one column, like arXiv's web page, or
+  in two columns, the paper's own PDF. The researcher can change it on the
+  participant's page. In two columns the reader shows the PDF's pages one under
+  the other, scaled to the window. Every passage, caption, table, equation and
+  figure of the web version is found on the PDF's pages by its words
+  (`web/js/pdfmap.js`; a figure is the picture above or below its caption), so
+  the card moves over the PDF from passage to passage and all measures stay
+  the same in both layouts. The PDF is kept with the paper when it is added
+  (`paper.pdf`; papers added before this are given theirs the next time they
+  are added to someone, and until then the reader takes it from arXiv). If the
+  PDF cannot be loaded or fewer than 60% of the passages are found on it, the
+  reader sets the web version on two-column pages instead; `session_start`
+  records which (`pdf`: found passages, figures, words). Marking (step 2) and
+  the annotated copy in two columns use pages set from the web version, since
+  marks point at its words.
+* **Reading phase**: the paper is one page that scrolls freely (wheel,
+  trackpad, touch, keys), centred in the window, with the list of sections in
+  the left margin (a drawer on narrow screens) showing where they are. The
+  passage under the reading line (a little above the middle of the window) is
+  the one in focus and has a light card around it; in two columns, the one in
+  the column under the pointer. Picking a section in the list goes straight to
+  it. A bar along the top shows how far through the paper they are. There is
+  no search (Ctrl+F is blocked; the attempt is logged) and no clickable
+  references. Click a figure in focus for the zoom/pan viewer. The first time a
+  paper is opened a welcome explains how to read it and asks, once, how
+  familiar the paper and its topic are (1–5).
 * **Each paper has two steps.** Step 1, reading: *Close paper* offers *Close for
   now* (keeps their place; opening it again continues there as a new sitting)
-  and, once they have reached the last page, *I have finished reading*. That
-  opens step 2, marking: the same pages without blur and with an orange frame,
+  and, once they have reached the end of the paper, *I have finished reading*. That
+  opens step 2, marking: the same paper in the same layout, with an orange frame,
   a small toolbox at the top (highlight text and choose the kind of difficulty;
   click an equation or a table to mark all of it; draw a box on a figure or
   table — hard to understand, too dense, …; sticky notes beside a passage) and a
@@ -101,10 +117,10 @@ Three tabs, each view with its own address (Back works). Light and night mode.
 * **Participants**: *+ Add participant* makes the next login ID with a
   password (kept, and shown in the list and on their page, so you can look it
   up again); the person answers the questionnaire at first sign-in. The list
-  shows who is reading now. Click a participant: at the top their password,
+  shows who is reading now. Click a participant: at the top their password, their layout (changeable),
   *Download their data* and *Delete participant*, then four pages:
   * *Live* (opens first while they are online): what they are doing right
-    now, which paper and step, where they are, the pages so far, and a log of
+    now, which paper and step, which passage they are on, and a log of
     each step as it happens. Alerts by sound and desktop notification; a bell
     per participant. Each participant has their own, so several can read at
     once. *Download the activity log (.csv)* gives all of it, oldest first
@@ -114,18 +130,19 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     Each paper shows its step (Not started / Reading / Marking / Done), which
     you can change by hand; *Preview* opens it as they see it now;
     *Annotated copy* (once they are marking) shows their marks on the paper.
-  * *Sittings*: each time they opened a paper, told step by step (which
-    pages, which figures were on them).
-  * *Analysis*: the three study questions — A how they moved through the pages,
+  * *Sittings*: each time they opened a paper, told section by section (the
+    passages and figures read in each, jumps with the section list).
+  * *Analysis*: the three study questions — A how they moved through the paper
+    (scrolling, jumps with the section list, passages read again),
     B how they used figures, C how continuous it was over sittings — each
-    measure with a one-line meaning; the order the pages were read; every move,
+    measure with a one-line meaning; every jump with the section list; every move,
     in order, unit by unit (*Every move*); where the
     time went (per section, the passages with the most time, the passages read
     again); a table of sittings (when, same day or not, breaks); what they marked as
     difficult; moments worth asking about.
 * **Paper list**: every paper added so far, by arXiv ID, to assign from.
 * **Data**: download everything (one folder per participant, one per paper
-  inside it: a summary, sittings, page order, time per page, figures, marks,
+  inside it: a summary, sittings, jumps, passages, sections, moves, figures, marks,
   and a folder per sitting with its timeline, plus the raw tables for `analysis/analyze.py`), and the
   measures for everyone side by side.
 
@@ -138,14 +155,25 @@ participants they are assigned to. The site holds only the public anon key.
 ## Tests
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -t .      # measures, importer, agent checks
-.venv\Scripts\python.exe tests\js\make_fixtures.py; node tests\js\parity.mjs   # browser = Python, 202 streams
+.venv\Scripts\python.exe tests\js\make_fixtures.py; node tests\js\parity.mjs   # browser = Python, 262 streams
 cd tests\sql; npm install; node schema_test.mjs                   # schema + permissions in real Postgres (PGlite)
+cd tests\js; npm install; node pdfmap_check.mjs                    # passages found on the PDF pages
 ```
+`pdfmap_check.mjs` needs arXiv's web page in `tests/js/arxiv_pages/<id>.html`
+and the PDF in `tests/js/arxiv_pdfs/<id>.pdf` (not committed); with `--show` it
+lists where every unit was placed. The test reader uses a PDF saved there, else
+arXiv's.
 The reader can be tried without signing in: run `.venv\Scripts\python.exe scripts\dev_server.py 8767 .`
 and open `http://localhost:8767/tests/reader/read.html?paper=2312.00752` (add
-`&last_page=7` to try resuming, `&status=marking` for marking, `&reached_end=1`
-to allow finishing reading). It uses
+`&layout=two` for two columns, `&last_block=<id>` to try resuming, `&status=marking`
+for marking, `&reached_end=1` to allow finishing reading). It uses
 stand-ins for the database and keeps the events in `window.__events`.
+The dashboard can be tried the same way: record a reading with the test reader
+(one column, then `&layout=two`), save it from the console with
+`localStorage.setItem('fs1_mock_events_one', JSON.stringify(__events))` (or
+`fs1_mock_events_two`), then open
+`http://localhost:8767/tests/admin/admin.html?paper=2312.00752`: participants T01
+(one column) and T02 (two columns) show those readings.
 
 ## Files
 ```

@@ -1,7 +1,9 @@
 // A plain-language account of one sitting for the researcher: what the
-// participant did, in order, with the time into the sitting, the page numbers
-// and names a person can follow ("Figure 2"). Flipping quickly through pages (shown for less than the
-// settle time) is folded into the next real stop, as the analysis does.
+// participant did, in order, with the time into the sitting, the sections they
+// read in and names a person can follow ("Figure 2"). The reader scrolls, so
+// there are no page turns: reading is told section by section, and a passage
+// counts as read once it was in focus for the settle time (passing it while
+// scrolling does not count), as in the analysis.
 // No page access here, so it also runs in tests and in the export.
 
 const VISUAL = new Set(['figure', 'table', 'algorithm']);
@@ -32,17 +34,13 @@ export function blockNames(paper) {
     if (b.label && !bare) name = b.label;
     else if (b.type === 'paragraph') name = title ? `${title} ¶${k}` : `¶${k}`;
     else name = `${b.type}${b.label ? ' ' + b.label : ' ' + k}${title ? ' in ' + title : ''}`;
-    out.set(b.id, { name, index: b.index ?? i, type: b.type, section: b.section });
+    out.set(b.id, { name, index: b.index ?? i, type: b.type, section: b.section, section_title: secs.get(b.section)?.title || null });
   });
   return out;
 }
 
-const HOW = {
-  start: 'Opened the paper on', restore: 'Opened the paper again on', search: 'Jumped with a search result to',
-  marks: 'Jumped from their list of marks to', ref: 'Followed a link to',
-};
-
-// One event other than a page turn, in words; null for events not worth a line.
+// One event, in words; null for events not worth a line (reading itself is
+// told section by section by sessionTimeline).
 export function describe(e, nameOf = (id) => id, labelOf = () => null) {
   const d = e.data || {};
   const nm = () => nameOf(e.block_id) || 'the paper';
@@ -51,6 +49,9 @@ export function describe(e, nameOf = (id) => id, labelOf = () => null) {
     case 'session_end': return { close: 'Closed the paper, to continue later', finish: 'Closed the paper and said they had finished it',
       pagehide: 'Left the page (closed the tab or went elsewhere)', phase_change: 'Sitting ended: you changed their stage' }[d.reason] || `Sitting ended (${d.reason || 'unknown'})`;
     case 'paper_finish': return 'Said they had finished reading';
+    case 'section_jump': return `Picked “${d.to_title || d.to_section || 'a section'}” in the list of sections${d.dir === 'backward' ? ' (back)' : d.dir === 'forward' ? ' (ahead)' : ''}`;
+    case 'toc_open': return 'Opened the list of sections';
+    case 'reached_end': return 'Reached the end of the paper';
     case 'zoom': return d.target === 'page' ? `Zoomed the page to ${Math.round((d.to || 1) * 100)}%`
       : d.target === 'text' ? `Changed the text size to ${Math.round((d.to || 1) * 100)}%`
       : `Zoomed ${nm()} from ${Math.round((d.from || 1) * 100)}% to ${Math.round((d.to || 1) * 100)}%`;
@@ -75,90 +76,75 @@ export function describe(e, nameOf = (id) => id, labelOf = () => null) {
 
 const KIND = {
   session_start: 'session', session_end: 'session', paper_finish: 'session', zoom: 'figure', figure_open: 'figure', figure_close: 'figure',
-  ref_click: 'jump', search_query: 'jump', idle_start: 'break', idle_end: 'break', visibility: 'break',
+  ref_click: 'jump', search_query: 'jump', section_jump: 'jump', toc_open: 'jump', reached_end: 'read',
+  idle_start: 'break', idle_end: 'break', visibility: 'break',
   annotation_create: 'mark', annotation_update: 'mark', annotation_delete: 'mark',
 };
 
 // events: one sitting's events. names: blockNames(paper).
-// Returns rows sorted by time: { t, dt, kind, text, page?, block_id, held_ms? }.
+// Returns rows sorted by time: { t, dt, kind, text, section?, block_id, held_ms? }.
 // kind: read | back | jump | figure | break | mark | session | other.
+// One row for each stretch spent in a section, naming the passages read there
+// (each in focus at least settleMs); stretches with none (scrolled past) are left out.
 export function sessionTimeline(events, names, { settleMs = 1500, labelOf = () => null } = {}) {
   events = [...events].sort((a, b) => a.t_client - b.t_client || (a.seq || 0) - (b.seq || 0));
   const t0 = events[0]?.t_client ?? 0;
   const rows = [];
   const nameOf = (id) => names.get(id)?.name || id;
-  const byIndex = new Map([...names].map(([id, n]) => [n.index, id]));
-  const figuresOn = (range) => {
-    if (!Array.isArray(range)) return [];
-    const out = [];
-    for (let i = range[0]; i <= range[1]; i++) { const id = byIndex.get(i); if (id && VISUAL.has(names.get(id).type)) out.push(nameOf(id)); }
-    return out;
-  };
   const push = (t, kind, text, extra = {}) => rows.push({ t, dt: t - t0, kind, text, ...extra });
-  let open = null;            // the page shown: { e, t, next }
-  let lastStop = null;        // the last page shown at least settleMs
-  let passed = [], chainStart = null;
-  // Passages in focus while the page was shown (reading phase): { block, ms }.
-  let fseg = null, reads = [];
+  let fseg = null;            // the unit in focus now: { block, t }
+  let stretch = null;         // the section being read: { section, t, end, reads: [{ block, ms }], first }
+  let furthest = -1;          // the furthest unit read so far (by its place in the paper)
   const closeFocus = (until) => {
-    if (!fseg) return;
-    const last = reads[reads.length - 1];
-    if (last && last.block === fseg.block) last.ms += until - fseg.t; else reads.push({ block: fseg.block, ms: until - fseg.t });
+    if (!fseg || !stretch) return;
+    const last = stretch.reads[stretch.reads.length - 1];
+    if (last && last.block === fseg.block) last.ms += until - fseg.t; else stretch.reads.push({ block: fseg.block, ms: until - fseg.t });
+    stretch.end = until;
     fseg = { block: fseg.block, t: until };
   };
-  const settlePage = (until) => {
-    if (!open) return;
+  const closeStretch = (until) => {
+    if (!stretch) return;
     closeFocus(until);
-    const held = until - open.t;
-    const pg = open.e.data?.page;
-    if (held < settleMs && open.next) {
-      passed.push(pg);
-      chainStart = chainStart || open.e;
-      reads = [];
-      return;
+    const read = stretch.reads.filter((x) => x.ms >= settleMs);
+    if (read.length) {
+      const first = names.get(read[0].block);
+      const back = first && first.index < furthest;
+      const title = first?.section_title || stretch.section || 'the paper';
+      // Inside its own section a passage needs no section name: "¶2", not "1 Introduction ¶2".
+      const pre = `${short(title)} `;
+      const local = (id) => { const nm = nameOf(id); return nm.startsWith(pre) ? nm.slice(pre.length) : nm; };
+      const words = read.map((x) => `${local(x.block)} (${dur(x.ms)})`);
+      push(stretch.t, back ? 'back' : 'read', `${back ? 'Back in' : 'In'} ${title}: read ${words.join(', ')}`,
+        { section: title, block_id: read[0].block, held_ms: stretch.end - stretch.t,
+          figures: read.filter((x) => VISUAL.has(names.get(x.block)?.type)).map((x) => nameOf(x.block)), passages: words });
+      for (const x of read) furthest = Math.max(furthest, names.get(x.block)?.index ?? -1);
     }
-    const how = (chainStart || open.e).data?.method || open.e.data?.method;
-    const d = lastStop != null ? pg - lastStop : 0;
-    let text, kind = 'read';
-    if (HOW[how]) { text = `${HOW[how]} page ${pg}`; kind = ['start', 'restore'].includes(how) ? 'session' : 'jump'; }
-    else if (d === 1) text = `Turned to page ${pg}`;
-    else if (d > 1) { text = `Skipped ahead ${d} pages to page ${pg}`; kind = 'jump'; }
-    else if (d === -1) { text = `Turned back to page ${pg}`; kind = 'back'; }
-    else if (d < -1) { text = `Went back ${-d} pages to page ${pg}`; kind = 'back'; }
-    else text = `Page ${pg}`;
-    if (passed.length) text += ` (flipping through ${passed.length === 1 ? 'page' : 'pages'} ${passed.join(', ')})`;
-    const read = reads.filter((x) => x.ms >= settleMs).map((x) => `${nameOf(x.block)} (${dur(x.ms)})`);
-    if (read.length) text += ` — read ${read.join(', ')}`;
-    const figs = figuresOn(open.e.data?.range);
-    push(open.t, kind, text, { page: pg, block_id: open.e.block_id, held_ms: held, method: how || null, figures: figs, passages: read });
-    lastStop = pg;
-    passed = []; chainStart = null; reads = [];
+    stretch = null;
   };
   for (const e of events) {
     if (e.type === 'focus' && e.block_id) {
-      if (!fseg || fseg.block !== e.block_id) { closeFocus(e.t_client); fseg = { block: e.block_id, t: e.t_client }; }
+      if (fseg && fseg.block === e.block_id) continue;
+      closeFocus(e.t_client);
+      const sec = names.get(e.block_id)?.section ?? null;
+      if (!stretch || stretch.section !== sec) { closeStretch(e.t_client); stretch = { section: sec, t: e.t_client, end: e.t_client, reads: [] }; }
+      fseg = { block: e.block_id, t: e.t_client };
       continue;
     }
-    if (e.type === 'page' && Number.isInteger(e.data?.page)) {
-      if (open && open.e.data.page === e.data.page) continue;
-      if (open && e.data.method === 'layout') { open.e = { ...open.e, data: { ...open.e.data, page: e.data.page, range: e.data.range } }; continue; }
-      if (open) { open.next = true; settlePage(e.t_client); }
-      open = { e, t: e.t_client };
-      continue;
+    if (e.type === 'session_end' || (e.type === 'visibility' && e.data?.state === 'hidden') || e.type === 'idle_start') {
+      closeStretch(e.t_client); fseg = null;
     }
-    if (e.type === 'session_end' && open) { settlePage(e.t_client); open = null; fseg = null; reads = []; }
     const text = describe(e, nameOf, labelOf);
-    if (text) push(e.t_client, KIND[e.type] || 'other', text, { block_id: e.block_id || null, type: e.type, page: e.data?.page ?? null });
+    if (text) push(e.t_client, KIND[e.type] || 'other', text, { block_id: e.block_id || null, type: e.type });
   }
-  if (open) settlePage(events.length ? events[events.length - 1].t_client : open.t);
+  closeStretch(events.length ? events[events.length - 1].t_client : t0);
   return rows.sort((a, b) => a.t - b.t);
 }
 
 export function timelineCsvRows(rows, names) {
   return rows.map((r) => ({
     time_in_sitting: clock(r.dt), seconds: Math.round(r.dt / 100) / 10, clock_time: new Date(r.t).toISOString(),
-    kind: r.kind, what: r.text, page: r.page ?? '', held_s: r.held_ms != null ? Math.round(r.held_ms / 100) / 10 : '',
-    figures_on_page: (r.figures || []).join('; '), passages_read: (r.passages || []).join('; '),
+    kind: r.kind, what: r.text, section: r.section ?? '', held_s: r.held_ms != null ? Math.round(r.held_ms / 100) / 10 : '',
+    figures_read: (r.figures || []).join('; '), passages_read: (r.passages || []).join('; '),
     block_id: r.block_id || '', block: r.block_id ? names.get(r.block_id)?.name || '' : '',
   }));
 }
@@ -168,18 +154,10 @@ export function timelineCsvRows(rows, names) {
 // e.block_name: the name of the unit the event is about.
 export function activityText(e, labelOf = () => null) {
   if (e.type?.startsWith('visit_')) return { visit_sign_in: 'signed in', visit_open_home: 'opened their paper list', visit_sign_out: 'signed out' }[e.type];
-  if (e.type === 'page') {
+  if (e.type === 'page') return null;   // the reader scrolls: pages are not moves
+  if (e.type === 'focus') {      // only moves back by scrolling: re-reading
     const d = e.data || {};
-    if (d.method === 'start') return `opened the paper on page ${d.page}`;
-    if (d.method === 'restore') return `opened the paper again on page ${d.page}`;
-    if (d.method === 'search') return `jumped to page ${d.page} from a search`;
-    if ((d.distance ?? 0) < 0) return `turned back to page ${d.page}`;
-    if ((d.distance ?? 0) > 1) return `skipped ahead to page ${d.page}`;
-    return null;
-  }
-  if (e.type === 'focus') {      // only moves back within a page: re-reading
-    const d = e.data || {};
-    return d.via !== 'page' && d.dir === 'backward' ? `went back to ${e.block_name || 'an earlier passage'}` : null;
+    return d.via !== 'list' && d.dir === 'backward' ? `went back to ${e.block_name || 'an earlier passage'}` : null;
   }
   const t = describe(e, () => e.block_name, labelOf);
   return t ? t.charAt(0).toLowerCase() + t.slice(1) : null;

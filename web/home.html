@@ -53,7 +53,8 @@ const STEP = {
 };
 papers.forEach((a, i) => {
   const [what, action, kind] = STEP[a.status] || STEP.not_started;
-  const progress = a.status === 'finished' || a.status === 'marking' ? 1 : a.last_page && a.n_pages ? a.last_page / a.n_pages : 0;
+  // How far into the paper they have read (the passage last in focus).
+  const progress = a.status === 'finished' || a.status === 'marking' || a.reached_end ? 1 : a.last_index != null && a.n_blocks ? Math.min(1, (a.last_index + 1) / a.n_blocks) : 0;
   list.append(el('div', { class: `card paper ${a.status}` },
     el('div', { class: 'n' }, a.status === 'finished' ? '✓' : i + 1),
     el('div', { style: 'flex:1;min-width:200px' },

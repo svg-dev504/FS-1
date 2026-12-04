@@ -1,6 +1,7 @@
 // Stand-in for web/js/sb.js so the real reader runs without Supabase (tests only).
 //   ?status=not_started|reading|marking   ?reached_end=1   ?fam=none   ?last_page=N   ?last_block=ID   ?role=admin
 //   ?role=admin&of=T02 opens T02's annotated copy (participant T02 exists, with no marks; any other code does not)
+//   ?layout=one|two (the participant's layout; left out: not chosen yet, so the welcome asks)
 export { currentTheme } from '/web/js/theme.js';
 import { CONFIG } from '/web/config.js';
 export { CONFIG };
@@ -10,7 +11,7 @@ const status = qs.get('status') || 'reading';
 window.__rpc = [];
 window.__db = [];
 export const q = async (x) => { const r = await x; if (r.error) throw r.error; return r.data ?? []; };
-export async function requireRole() { return { id: 'u1', role: qs.get('role') || 'participant', profile: { phase: 'reading', code: 'T01' } }; }
+export async function requireRole() { return { id: 'u1', role: qs.get('role') || 'participant', profile: { phase: 'reading', code: 'T01', layout: qs.get('layout') || null } }; }
 export async function rpc(name, args = {}) {
   window.__rpc.push([name, args]);
   if (name === 'my_papers') return [{ paper_id: qs.get('paper'), title: 'Test paper', status, familiarity_paper: qs.get('fam') === 'none' ? null : 3,
@@ -29,7 +30,7 @@ let ids = 100;
 function chain(table, row = null, find = {}) {
   return new Proxy(function () {}, {
     get: (_t, k) => {
-      if (k === 'then') return (res) => res({ data: row ?? (table === 'labels' ? LABELS : table === 'participants' && find.code === 'T02' ? [{ user_id: 'u2' }] : []), error: null });
+      if (k === 'then') return (res) => res({ data: row ?? (table === 'labels' ? LABELS : table === 'participants' && find.code === 'T02' ? [{ user_id: 'u2', layout: qs.get('their_layout') || 'one' }] : []), error: null });
       return (...a) => {
         if (k === 'eq') find[a[0]] = a[1];
         if (k === 'insert') { row = { id: ++ids, ...a[0], created_at: new Date().toISOString() }; window.__db.push([table, 'insert', row]); }

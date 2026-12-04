@@ -167,7 +167,8 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
     const page = lastPage.has(v.session) ? lastPage.get(v.session) : null;
     const x = { n: out.length + 1, start: v.start, end: v.end, active_ms: pyRound(v.active_ms),
       sitting: sittingOf.has(v.session) ? sittingOf.get(v.session) : null, page, block: v.block, unit: u.name,
-      kind: u.kind, section: u.section, move: 'start', dir: null, distance: null, section_change: false, page_change: false, mentioned: null, figure: null };
+      kind: u.kind, section: u.section, move: 'start', dir: null, distance: null, section_change: false, page_change: false, mentioned: null, figure: null,
+      via: v.method === 'list' ? 'list' : null };
     if (prev !== null) {
       const pu = names.get(prev.block);
       x.distance = u.index - pu.index;
@@ -202,7 +203,8 @@ export function traversal(events, pi, pvisits, settleMs, sittingOf) {
 }
 
 // The moves as one line: units joined by arrows, [p.N] where a new page
-// starts, [sitting N] where the paper was opened again.
+// starts, [sitting N] where the paper was opened again, [list] where the
+// reader got there by picking a section in the list of sections.
 // The figure with the highest count in field (the first in the paper on a
 // tie), as { key: its name, key_n: the count, key_tied: how many figures share
 // that count }; null when every count is 0.
@@ -218,6 +220,7 @@ export function traversalText(moves) {
     const marks = [];
     if (x.move === 'resume') marks.push(`[sitting ${x.sitting}]`);
     if (x.page !== null && (x.move === 'start' || x.move === 'resume' || x.page_change)) marks.push(`[p.${x.page}]`);
+    if (x.via === 'list') marks.push('[list]');
     return [...marks, x.unit].join(' ');
   }).join(' → ');
 }
@@ -315,7 +318,7 @@ const isInteraction = (e) => !NON_INTERACTION.has(e.type) && e.type !== 'session
   && !(e.type === 'page' && AUTO.has((e.data || {}).method));
 
 // One sitting = one session: from opening the paper to closing it (or leaving the page).
-function sittingsOf(events, visits) {
+function sittingsOf(events, pvisits) {
   const by = new Map();
   let page = null;
   for (const e of events) {
@@ -335,7 +338,7 @@ function sittingsOf(events, visits) {
     }
     if (e.type === 'session_end') s.end_reason = d.reason ?? null;
   }
-  for (const v of visits) if (by.has(v.session)) by.get(v.session).active_ms += v.active_ms;
+  for (const v of pvisits) if (by.has(v.session)) by.get(v.session).active_ms += v.active_ms;
   const out = [...by.values()];
   out.forEach((s, k) => {
     s.n = k + 1;
@@ -364,7 +367,7 @@ function pausesOf(events, pauseMs) {
 // Time from opening the paper again (a new sitting) or coming back to the tab,
 // to the first action. The very first opening is not a resumption.
 function resumptionsOf(events) {
-  const backTimes = events.filter((e) => e.type === 'page' && !AUTO.has((e.data || {}).method) && (e.data || {}).dir === 'backward').map((e) => e.t_client);
+  const backTimes = events.filter((e) => (e.type === 'page' || e.type === 'section_jump') && !AUTO.has((e.data || {}).method) && (e.data || {}).dir === 'backward').map((e) => e.t_client);
   const out = [];
   let pending = null, first = true, page = null;
   for (const e of events) {
@@ -474,7 +477,28 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
 
   const dwellPage = new Counter();
   for (const v of visits) dwellPage.add(v.page, v.active_ms);
-  const activeMs = [...dwellPage.values()].reduce((a, b) => a + b, 0);
+  // Reading time: while a passage is in focus (and the paper is in view and in use).
+  const pvisits = buildPassageVisits(events);
+  const activeMs = pvisits.reduce((a, v) => a + v.active_ms, 0);
+  // Only the two-column layout (and the earlier page reader) has pages.
+  const paged = visits.length > 0;
+  const ifPaged = (v) => (paged ? v : null);
+
+  // A. the list of sections: every jump to a section picked there
+  const jumps = [];
+  for (const e of events) {
+    if (e.type !== 'section_jump') continue;
+    const d = e.data || {};
+    m.add('section_jumps');
+    if (d.dir === 'backward') m.add('section_jumps_back');
+    else if (d.dir === 'forward') m.add('section_jumps_ahead');
+    jumps.push({ t: e.t_client, block: e.block_id ?? null, from_section: d.from_section ?? null, to_section: d.to_section ?? null,
+      to_title: d.to_title ?? null, dir: d.dir ?? null, distance: isInt(d.distance) ? d.distance : null });
+  }
+  const jumpTo = new Counter();
+  for (const j of jumps) if (j.to_section !== null) jumpTo.add(j.to_section);
+  let topJump = null;
+  for (const [sid, k] of jumpTo) if (topJump === null || k > topJump[1]) topJump = [sid, k];
 
   // A. passages: moves of the focus, time on each passage, passages read again
   for (const e of events) {
@@ -482,9 +506,8 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     if (e.type !== 'focus' || !e.block_id || AUTO.has(d.method) || !d.from || d.from === e.block_id) continue;
     m.add('passage_moves');
     if (d.dir === 'backward') m.add('passage_back');
-    if (d.via !== 'page') m.add('within_page_moves');
+    if (d.via !== 'page' && d.via !== 'list' && d.method !== 'list') m.add('within_page_moves');
   }
-  const pvisits = buildPassageVisits(events);
   const psettled = settle(pvisits, P.settle_ms, 'block');
   const dwellBlock = new Counter();
   for (const v of pvisits) dwellBlock.add(v.block, v.active_ms);
@@ -500,7 +523,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     for (let i = Math.max(0, rg[0]); i <= Math.min(rg[1], pi.blocks.length - 1); i++) if (!pageOf.has(pi.blocks[i].id)) pageOf.set(pi.blocks[i].id, pg);
   }
   const secOf = new Map(pi.blocks.map((b) => [b.id, b.section ?? null]));
-  const sittingList = sittingsOf(events, visits);
+  const sittingList = sittingsOf(events, pvisits);
   const moves = traversal(events, pi, pvisits, P.settle_ms, new Map(sittingList.map((s) => [s.session, s.n])));
   const names = unitNames(pi);
   for (const x of moves) {
@@ -587,10 +610,13 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   const nonzero = [...dwellPage.values()].filter((v) => v > 0);
   const med = (xs) => { const v = median(xs); return v === null ? null : r1(v); };
   const summary = {
-    n_pages: nPages, pages_seen: seen.size, coverage: nPages ? r3(seen.size / nPages) : null,
-    page_turns: m.get('page_turns'), forward_turns: m.get('forward_turns'), backward_turns: m.get('backward_turns'),
-    page_jumps: m.get('page_jumps'), turns_per_min: activeMs ? r1(m.get('page_turns') / (activeMs / 60000)) : null,
-    settled_turns: m.get('settled_turns'), settled_backward: m.get('settled_backward'), page_revisits: m.get('page_revisits'),
+    layout: paged ? (events.some((e) => e.type === 'session_start' && (e.data || {}).layout === 'two') ? 'two' : 'pages') : 'one',
+    n_pages: ifPaged(nPages), pages_seen: ifPaged(seen.size), coverage: nPages ? r3(seen.size / nPages) : null,
+    page_turns: ifPaged(m.get('page_turns')), forward_turns: ifPaged(m.get('forward_turns')), backward_turns: ifPaged(m.get('backward_turns')),
+    page_jumps: ifPaged(m.get('page_jumps')), turns_per_min: paged && activeMs ? r1(m.get('page_turns') / (activeMs / 60000)) : null,
+    settled_turns: ifPaged(m.get('settled_turns')), settled_backward: ifPaged(m.get('settled_backward')), page_revisits: ifPaged(m.get('page_revisits')),
+    section_jumps: m.get('section_jumps'), section_jumps_back: m.get('section_jumps_back'), section_jumps_ahead: m.get('section_jumps_ahead'),
+    sections_jumped_to: jumpTo.size, most_jumped_section: topJump ? (pi.sections.get(topJump[0])?.title ?? topJump[0]) : null, most_jumped_section_n: topJump ? topJump[1] : 0,
     median_page_s: med(nonzero.map((v) => v / 1000)), scroll_px: pyRound(m.get('scroll_px')), wheel_px: pyRound(m.get('wheel_px')),
     passages_total: pi.blocks.length, passages_read: readCount.size,
     passage_moves: m.get('passage_moves'), passage_back: m.get('passage_back'), within_page_moves: m.get('within_page_moves'),
@@ -600,14 +626,14 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     zoom_ops_page: m.get('zoom_ops_page'), zoom_magnitude_page: r2(m.get('zoom_magnitude_page')),
     nav_button: m.get('via_button'), nav_key: m.get('via_key'), nav_wheel: m.get('via_wheel'), nav_swipe: m.get('via_swipe'),
     nav_search: m.get('via_search'), nav_marks: m.get('via_marks'), searches: m.get('searches'), ref_clicks: m.get('ref_clicks'),
-    figures_total: nVisual, figures_seen: figures.filter((f) => f.visits || f.viewer_opens).length,
-    figure_revisits: figures.reduce((s, f) => s + f.revisits, 0),
+    figures_total: nVisual, figures_seen: figures.filter((f) => f.visits || f.viewer_opens || f.focus_ms).length,
+    figure_revisits: ifPaged(figures.reduce((s, f) => s + f.revisits, 0)),
     ...topFigure(figures, names, 'viewer_opens', 'most_enlarged'),
     ...topFigure(figures, names, 'focus_returns', 'most_returned'),
     ...topFigure(figures, names, 'mentioned_moves', 'most_crossref'),
-    text_to_figure: m.get('text_to_figure'), figure_to_text: m.get('figure_to_text'),
-    crossref_pairs: crossrefs.length, crossref_returns: crossrefs.reduce((s, c) => s + c.returns, 0),
-    figure_screen_s: r1(figures.reduce((s, f) => s + f.screen_ms, 0) / 1000), figure_enlarged_s: r1(figures.reduce((s, f) => s + f.viewer_ms, 0) / 1000),
+    text_to_figure: ifPaged(m.get('text_to_figure')), figure_to_text: ifPaged(m.get('figure_to_text')),
+    crossref_pairs: ifPaged(crossrefs.length), crossref_returns: ifPaged(crossrefs.reduce((s, c) => s + c.returns, 0)),
+    figure_screen_s: ifPaged(r1(figures.reduce((s, f) => s + f.screen_ms, 0) / 1000)), figure_enlarged_s: r1(figures.reduce((s, f) => s + f.viewer_ms, 0) / 1000),
     figure_viewer_opens: m.get('figure_viewer_opens'), zoom_ops_figure: m.get('zoom_ops_figure'), zoom_magnitude_figure: r2(m.get('zoom_magnitude_figure')),
     sittings: sittings.length, days: days.size, same_day: days.size <= 1,
     active_min: r1(activeMs / 60000), sittings_min: r1(sittings.reduce((s, x) => s + (x.end - x.start), 0) / 60000),
@@ -637,6 +663,6 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     sittings: sittings.map((s) => pick(s, ['n', 'session', 'start', 'end', 'date', 'first_page', 'last_page', 'turns', 'active_ms', 'end_reason', 'break_before_ms'])),
     visits: visits.map((v) => pick(v, ['page', 'start', 'end', 'active_ms', 'method', 'session'])),
     settled: settled.map((v) => pick(v, ['page', 'start', 'end', 'active_ms', 'method'])),
-    pauses, resumptions, zooms, episodes, moves,
+    pauses, resumptions, zooms, episodes, moves, jumps,
   };
 }

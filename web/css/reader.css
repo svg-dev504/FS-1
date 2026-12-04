@@ -6,35 +6,69 @@ html, body { height: 100%; overflow: hidden; }
 .bar .zoom #zoom-reset { min-width: 4.2em; justify-content: center; }
 .phase.annotation { background: var(--phase-bg); color: var(--warn); border-color: var(--phase-line); }
 
-/* Pages. The paper is poured into fixed-size pages (the same size on every
-   screen, so a page means the same for everyone; its number is logged, not
-   shown); the page is shown
-   scaled to the window and zoom scales it further. Sizes come from
-   CONFIG.reader.page via the custom properties set in reader.js. */
+/* The paper fills the window, as arXiv's web version does: the list of
+   sections on the left, the paper beside it, one long page that scrolls.
+   One column (like arXiv's web page) or two columns on pages (like the PDF),
+   as the participant chose at the start. */
+:root { --toc-w: 270px; }
+.toc { position: fixed; top: 52px; bottom: 0; left: 0; width: var(--toc-w); box-sizing: border-box; overflow-y: auto; padding: 22px 10px 40px 14px;
+  background: var(--bg); border-right: 1px solid var(--line); z-index: 15; font-family: var(--sans); font-size: .9rem; }
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc li > ol { display: none; margin: 2px 0 4px 18px; font-size: .94em; }
+.toc li.open > ol { display: block; }
+.toc a { display: flex; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--ink-2); text-decoration: none; line-height: 1.3; cursor: pointer; }
+.toc a .n { flex: none; min-width: 1.6em; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.toc a:hover { background: var(--accent-soft); color: var(--ink); }
+.toc a.cur { color: var(--ink); font-weight: 650; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.toc a.cur .n { color: var(--accent); }
+.bar .toc-btn { display: none; flex: none; }
+/* The paper is centred in the window, as on arXiv; the list of sections sits
+   in the margin to its left (on a narrower window the paper moves right of it). */
 .stage { position: absolute; inset: 52px 0 0 0; overflow: auto; outline: none; background: var(--bg); }
-.sheet-wrap { min-height: 100%; min-width: max-content; display: flex; justify-content: center; align-items: flex-start; padding: 18px 16px 76px; box-sizing: border-box; }
-.sheet { position: relative; flex: none; perspective: 2600px; }
-.page { position: absolute; left: 0; top: 0; width: var(--pw); height: var(--ph); transform-origin: 0 0; transform: scale(var(--s, 1));
-  background: var(--paper, var(--surface)); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 8px 28px rgba(0,0,0,.10); border-radius: 2px; font-size: 16px; }
-.page { --bleed-x: 18px; --bleed-y: 14px; }
-/* The visible window onto the flowing text: the text column plus a little room
-   on each side, so a passage's card (padding, edge, shadow) is not cut off. The
-   next page's column starts a whole page margin further on, so it stays hidden. */
-.page .clip { position: absolute; left: calc(var(--pm) - var(--bleed-x)); top: calc(var(--pm) - var(--bleed-y));
-  width: calc(var(--cw) + 2 * var(--bleed-x)); height: calc(var(--ch) + 2 * var(--bleed-y)); overflow: hidden; }
-.flow { width: var(--cw); height: var(--ch); margin: var(--bleed-y) var(--bleed-x); column-width: var(--cw); column-gap: var(--gap); column-fill: auto; }
-.turn { position: absolute; left: 0; top: 0; transform-origin: 0 50%; pointer-events: none; z-index: 5; backface-visibility: hidden; will-change: transform; }
-.turn::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to left, rgba(0,0,0,.22), rgba(0,0,0,0) 55%); opacity: 0; animation: var(--shade) var(--turn-ms) ease-in-out forwards; }
-.turn.fwd { animation: turn-away var(--turn-ms) ease-in forwards; }
-.turn.back { animation: turn-in var(--turn-ms) ease-out forwards; }
-@keyframes turn-away { from { transform: rotateY(0deg); } to { transform: rotateY(-92deg); } }
-@keyframes turn-in { from { transform: rotateY(-92deg); } to { transform: rotateY(0deg); } }
-@keyframes shade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes shade-out { from { opacity: 1; } to { opacity: 0; } }
-/* Previous / Next in the top bar: always in view; the only way (with ← / →) to turn a page. */
-.bar .pager { display: flex; align-items: center; gap: 6px; flex: none; }
-@media (max-width: 760px) { .bar .pager .btn { padding-left: .5em; padding-right: .5em; } }
-/* How far through the paper: a thin bar along the bottom edge of the top bar (no page numbers). */
+.sheet-wrap { min-height: 100%; display: flex; justify-content: center; align-items: flex-start; box-sizing: border-box;
+  padding: 28px 28px 76px calc(var(--toc-w) + 28px); }
+@media (min-width: 1400px) { .sheet-wrap { padding-right: calc(var(--toc-w) + 28px); } }
+.sheet { position: relative; flex: none; width: min(100%, var(--col-w, 860px)); }
+.flow { color: var(--ink); }
+/* One column never scrolls sideways (a long formula is not worth a scrollbar); sticky notes only while marking. */
+body.one .stage { overflow-x: hidden; }
+body:not(.annotating) .notes { display: none; }
+/* Narrow windows: the section list opens from ☰ Sections. */
+@media (max-width: 900px) {
+  .bar .toc-btn { display: inline-flex; }
+  .toc { display: none; width: min(300px, 86vw); box-shadow: var(--shadow); z-index: 35; background: var(--surface); }
+  body.toc-open .toc { display: block; }
+  .sheet-wrap { padding-left: 16px; padding-right: 16px; }
+}
+
+/* Two columns: the paper on pages the size of a printed page, one under the
+   other; each page fills its two columns in turn, as in a PDF. The pages are
+   scaled to the width of the window (zoom scales them further). */
+body.two .sheet { width: auto; }
+body.two .flow { zoom: var(--s, 1); }
+.pg { position: relative; width: var(--pw); height: var(--ph); box-sizing: border-box; padding: var(--pm); margin: 0 auto 22px;
+  background: var(--paper, var(--surface)); box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 6px 22px rgba(0,0,0,.08); border-radius: 2px; font-size: var(--pf, 12px); }
+.pg-cols { height: 100%; column-count: 2; column-gap: var(--pgap); column-fill: auto; overflow: hidden; }
+body.two .doc-title, body.two .blk.span { column-span: all; }
+/* Two columns while reading: the paper's own PDF, a canvas per page, with a
+   clear box over each passage; the box of the passage in focus is the card. */
+.pg.pdf { padding: 0; background: #fff; overflow: hidden; }
+.pg.pdf canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pg.pdf .pdf-boxes { position: absolute; inset: 0; }
+.pg.pdf .blk.pdfbox { position: absolute; padding: 0; margin: 0; border: 0; border-radius: 4px; box-sizing: border-box; font-size: 0; line-height: 0; }
+.pg.pdf .blk.pdfbox[data-type=figure] { cursor: zoom-in; }
+body.focus-mode .pg.pdf .blk.pdfbox.focus { background: rgba(37, 99, 235, .10);
+  box-shadow: 0 0 0 2px #2563eb, 0 2px 12px rgba(0,0,0,.22); }
+.pdf-loading { padding: 40px; text-align: center; }
+body.two .blk { padding: 4px 6px; margin: 0 0 7px; line-height: 1.45; font-size: 1.04em; }
+body.two .blk[data-type=caption] { font-size: .94em; }
+body.two .sec-h { margin: 14px 0 6px; padding: 0; font-size: 1.05em; break-after: avoid; }
+body.two .sec-h.l1 { font-size: 1.12em; }
+body.two .doc-title { font-size: 1.7em; text-align: center; padding: 0; margin: 0 0 16px; }
+body.two .blk img { max-height: calc(var(--ph) * .55); }
+body.two .blk.span img { max-height: calc(var(--ph) * .42); }
+body.two .blk.cont { padding-top: 2px; }
+/* How far through the paper: a thin bar along the bottom edge of the top bar. */
 .bar .progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 4px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .bar .progress i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 0 2px 2px 0; transition: width .4s ease; }
 
@@ -62,7 +96,7 @@ html, body { height: 100%; overflow: hidden; }
 .blk .enlarge { position: absolute; top: 8px; right: 8px; display: none; font-family: var(--sans); z-index: 3; }
 .blk:hover .enlarge { display: inline-flex; }
 /* LaTeXML content */
-.blk img { max-width: 100%; max-height: calc(var(--ch) * .72); width: auto; height: auto; object-fit: contain; display: block; margin: 0 auto; background: var(--figure-bg); border-radius: 4px; }
+.blk img { max-width: 100%; max-height: 70vh; width: auto; height: auto; object-fit: contain; display: block; margin: 0 auto; background: var(--figure-bg); border-radius: 4px; }
 .blk[data-type=figure] img { cursor: zoom-in; }
 .blk figure { margin: 0; }
 .blk figcaption, .blk .ltx_caption { font-family: var(--sans); font-size: .92em; color: var(--ink); margin-top: 10px; line-height: 1.5; }
@@ -177,21 +211,16 @@ body.annotating[data-tool=note] :is(.blk, .sec-h):hover { background: color-mix(
   .bar .zoom { display: none; }
   .sheet-wrap { padding: 8px 4px 70px; }
 }
-@media (prefers-reduced-motion: reduce) { .turn { display: none; } }
 
-/* Reading phase: one passage in focus, the rest of the page blurred. Nothing
-   here changes the size of a passage, so the pages stay the same. */
-body.focus-mode .page { background: color-mix(in srgb, var(--bg) 75%, var(--surface)); }
-body.focus-mode .blk, body.focus-mode .sec-h { transition: filter .3s ease, opacity .3s ease, background .3s ease, box-shadow .3s ease, border-color .3s ease; }
-body.focus-mode .blk.on-page:not(.focus) { filter: blur(var(--blur, 4px)); opacity: .42; user-select: none; }
-/* Headings the reader has not reached yet are blurred too. */
-body.focus-mode .sec-h.on-page.ahead { filter: blur(var(--blur, 4px)); opacity: .42; user-select: none; }
+/* Reading phase: the passage being read (under the reading line) is shown as
+   a card; nothing is blurred. Nothing here changes the size of a passage, so
+   the layout never moves when the card moves. */
+body.focus-mode .blk { transition: background .25s ease, box-shadow .25s ease, border-color .25s ease; }
 body.focus-mode .blk.focus { background: var(--surface); box-shadow: var(--shadow); border-left-color: var(--accent); }
-/* Room above and below the page, so any passage can glide to the middle of the window. */
-body.focus-mode .sheet-wrap { padding-top: 38vh; padding-bottom: 52vh; }
-body.focus-mode .blk.on-page:not(.focus) * { pointer-events: none; }
-body.focus-mode .blk:not(.focus) .enlarge { display: none; }
-@media (prefers-reduced-motion: reduce) { body.focus-mode .blk, body.focus-mode .sec-h { transition: none; } }
+body.two.focus-mode .blk.focus { box-shadow: 0 1px 6px rgba(0,0,0,.14); }
+/* Room below the paper, so its last passage can reach the reading line. */
+body.focus-mode .sheet-wrap { padding-bottom: 62vh; }
+@media (prefers-reduced-motion: reduce) { body.focus-mode .blk { transition: none; } }
 
 /* ------------------------------------------------------------------ the two modes
    Step 1 (reading) is blue and calm; step 2 (marking) is amber, with the toolbox. */
@@ -204,7 +233,7 @@ body.mode-marking .bar { border-bottom: 3px solid var(--mark); }
 body.mode-marking .bar .progress { bottom: -3px; height: 5px; background: color-mix(in srgb, var(--mark) 30%, var(--surface)); }
 body.mode-marking .bar .progress i { background: var(--mark); }
 body.mode-marking .stage { top: 108px; background: color-mix(in srgb, var(--mark) 5%, var(--bg)); }
-body.mode-marking .drawer { top: 108px; }
+body.mode-marking .drawer, body.mode-marking .toc { top: 108px; }
 
 .toolbox { position: fixed; top: 55px; left: 0; right: 0; height: 53px; z-index: 19; display: flex; align-items: center; gap: 18px; padding: 0 18px;
   background: var(--mark-soft); border-bottom: 1px solid color-mix(in srgb, var(--mark) 30%, var(--line)); }
@@ -239,6 +268,14 @@ ol.howto li { counter-increment: h; display: grid; grid-template-columns: 26px 1
 ol.howto li::before { content: counter(h); grid-row: span 2; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: .82rem; display: grid; place-items: center; }
 ol.howto li span { color: var(--ink-2); font-size: .93rem; }
 .fam { border-top: 1px solid var(--line); padding-top: 12px; }
+/* the choice of layout in the welcome: two cards with a small picture of each */
+.layouts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.layouts label { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; border: 1px solid var(--line); border-radius: 10px; padding: 12px 10px; cursor: pointer; }
+.layouts label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.layouts input { margin: 0 0 4px; }
+.lay { display: grid; gap: 4px 6px; width: 54px; height: 66px; padding: 7px; box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 3px; align-content: start; }
+.lay i { display: block; height: 14px; background: color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 2px; }
+.lay.two { grid-template-columns: 1fr 1fr; } .lay.two i { height: 22px; }
 .tutorial .dots { display: flex; gap: 6px; justify-content: center; }
 .tutorial .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
 .tutorial .dots i.on { background: var(--mark); }

@@ -55,9 +55,10 @@ update public.study_settings set value = 'YOUR-LONG-RANDOM-TOPIC' where key = 'n
    list. Press **Preview** and check the figures. Papers that have no HTML
    version on arXiv cannot be assigned this way.
 4. Pilot: add a test participant, read for a few minutes in a private window,
-   turn pages back and forth, open a figure, **Close paper → Close for now**,
-   open it again (it continues on the same page as a new sitting), go on to the
-   last page, **Close paper → I have finished reading**, mark something in step 2
+   choose a layout, scroll back and forth, pick a section in the list, open a
+   figure, **Close paper → Close for now**, open it again (it continues at the
+   same passage as a new sitting), scroll to the end, **Close paper → I have
+   finished reading**, mark something in step 2
    (marking), and check the participant's Live, Sittings,
    Analysis, the annotated copy and a **Data → Download everything**. Delete the test participant
    afterwards.

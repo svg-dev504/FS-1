@@ -1,0 +1,49 @@
+// Stand-in for web/js/data.js on the dashboard test page: two participants
+// whose readings are event lists recorded with the test reader
+// (tests/reader/read.html) and saved in this browser's localStorage under
+// 'fs1_mock_events_one' and 'fs1_mock_events_two'. Nothing reaches a database.
+import { analyse } from '/web/js/analytics.js';
+import { sessionTimeline, blockNames } from '/web/js/timeline.js';
+import { loadPaper } from '/tests/reader/mock_paper.js';
+
+const PAPER = new URLSearchParams(location.search).get('paper') || '2312.00752';
+const stored = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) { return []; } };
+const people = [
+  { user_id: 'u1', code: 'T01', name: 'One column', layout: 'one', key: 'fs1_mock_events_one' },
+  { user_id: 'u2', code: 'T02', name: 'Two columns', layout: 'two', key: 'fs1_mock_events_two' },
+];
+const eventsOf = (pid) => stored(people.find((p) => p.user_id === pid).key).map((e, i) => ({ seq: i + 1, phase: 'reading', ...e }));
+
+export async function loadBase() {
+  const paper = await loadPaper(PAPER);
+  const participants = people.map((p) => ({ ...p, password: null, n_events: eventsOf(p.user_id).length, n_annotations: 0, last_visit: null,
+    assignments: [{ id: p.user_id, participant_id: p.user_id, paper_id: PAPER, title: paper.title, status: 'reading', condition: 'A', position: 0 }] }));
+  return { participants, papers: [{ id: PAPER, title: paper.title, sections: paper.sections }], labels: [], enroll: '', questions: [] };
+}
+export async function updateParticipant(pid, fields) { Object.assign(people.find((p) => p.user_id === pid), fields); }
+export async function activity() { return []; }
+
+export async function analysis(pid, paperId, params) {
+  const paper = await loadPaper(paperId);
+  const result = analyse(eventsOf(pid), paper, params, {}, []);
+  result.paper = { id: paperId, title: paper.title, sections: paper.sections,
+    blocks: paper.blocks.map((b) => ({ id: b.id, index: b.index, type: b.type, section: b.section, label: b.label || null, words: b.words, preview: (b.caption || b.text || '').slice(0, 160) })) };
+  result.annotations = []; result.agent_notes = [];
+  return result;
+}
+
+export async function sessionsFor(pid, paperId, { settleMs = 1500 } = {}) {
+  const paper = await loadPaper(paperId);
+  const names = blockNames(paper);
+  const ev = eventsOf(pid);
+  const ids = [...new Set(ev.map((e) => e.session_id))];
+  return { sessions: ids.map((id, k) => {
+    const es = ev.filter((e) => e.session_id === id);
+    return { id, n: k + 1, start: es[0].t_client, end: es[es.length - 1].t_client, events: es, timeline: sessionTimeline(es, names, { settleMs }) };
+  }) };
+}
+
+export async function compare(params) {
+  const paper = await loadPaper(PAPER);
+  return people.map((p) => ({ participant: p.user_id, code: p.code, paper_id: PAPER, condition: 'A', status: 'reading', ...analyse(eventsOf(p.user_id), paper, params, {}, []).summary }));
+}

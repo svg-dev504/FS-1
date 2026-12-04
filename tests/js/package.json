@@ -1,1 +1,1 @@
-{ "name": "parity-tests", "private": true, "type": "module", "dependencies": { "linkedom": "0.18.12" } }
+{"name":"parity-tests","private":true,"type":"module","dependencies":{"linkedom":"0.18.12","pdfjs-dist":"^6.5.438"}}

@@ -1,0 +1,70 @@
+// How well the units of a paper are found on its PDF pages (web/js/pdfmap.js).
+// Needs the arXiv web page in tests/js/arxiv_pages/<id>.html and the PDF in
+// tests/js/arxiv_pdfs/<id>.pdf (neither is committed). Run:
+//   node tests/js/pdfmap_check.mjs            every paper saved there
+//   node tests/js/pdfmap_check.mjs 2312.00752 --show
+import { readdirSync, readFileSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import { DOMParser } from 'linkedom';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { buildFromLatexml } from '../../web/js/arxiv.js';
+import { splitCaptions } from '../../web/js/captions.js';
+import { splitEquations } from '../../web/js/equations.js';
+import { fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from '../../web/js/pdfmap.js';
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+globalThis.DOMParser = class extends DOMParser {
+  parseFromString(h, t) { return super.parseFromString(/<html/i.test(h) ? h : `<!doctype html><html><body>${h}</body></html>`, t); }
+};
+
+const here = new URL('.', import.meta.url);
+const args = process.argv.slice(2);
+const show = args.includes('--show');
+const ids = args.filter((a) => !a.startsWith('--'));
+const all = readdirSync(new URL('arxiv_pdfs/', here)).filter((f) => f.endsWith('.pdf')).map((f) => f.slice(0, -4));
+let bad = 0;
+for (const id of ids.length ? ids : all) {
+  const html = readFileSync(new URL(`arxiv_pages/${id}.html`, here), 'utf8');
+  const { paper } = await buildFromLatexml(html, `https://arxiv.org/html/${id}`, id, { fetchAsset: async () => new Blob(['x']) });
+  splitEquations(splitCaptions(paper));
+  paper.blocks.forEach((b, i) => { b.index = i; });
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(new URL(`arxiv_pdfs/${id}.pdf`, here))), verbosity: 0 }).promise;
+  const pages = [], views = [];
+  for (let k = 1; k <= doc.numPages; k++) {
+    const page = await doc.getPage(k);
+    const vp = page.getViewport({ scale: 1 });
+    views.push([page, vp]);
+    pages.push(pageWords((await page.getTextContent()).items, (x, y) => vp.convertToViewportPoint(x, y), k - 1));
+  }
+  const t0 = Date.now();
+  const words = joinWords(pages);
+  const { regions, stats } = placeUnits(paper.blocks, words);
+  const ms = Date.now() - t0;
+  // figures narrowed to what their pages draw (as the reader does)
+  const graphics = new Map();
+  for (const k of new Set(paper.blocks.filter((b) => b.type === 'figure').flatMap((b) => (regions.get(b.index) || []).map((r) => r.page)))) {
+    const [page, vp] = views[k];
+    graphics.set(k, pageGraphics(await page.getOperatorList(), pdfjs.OPS, (x, y) => vp.convertToViewportPoint(x, y), k));
+  }
+  fitFigures(regions, paper.blocks, words, graphics);
+  const pct = (a, b) => `${Math.round((a / Math.max(1, b)) * 100)}%`;
+  console.log(`${id}: ${doc.numPages} pages · text units found ${stats.text_units_found}/${stats.text_units} (${pct(stats.text_units_found, stats.text_units)}) · words ${pct(stats.words_found, stats.words)} · figures ${stats.figures_found}/${stats.figures} · ${ms} ms`);
+  if (stats.text_units_found / stats.text_units < 0.85) bad++;
+  // order check: units should mostly go forward through the pages
+  let back = 0, prev = null;
+  for (const b of paper.blocks) {
+    const r = regions.get(b.index);
+    if (!r || r[0].guessed || b.type === 'figure') continue;
+    const at = r[0].page * 10000 + r[0].y0;
+    if (prev !== null && r[0].page < prev) back++;
+    prev = r[0].page;
+  }
+  console.log(`   units placed on an earlier page than the one before: ${back}`);
+  if (show) {
+    for (const b of paper.blocks) {
+      const r = regions.get(b.index) || [];
+      const where = r.map((x) => `p${x.page + 1} ${Math.round(x.x0)},${Math.round(x.y0)}–${Math.round(x.x1)},${Math.round(x.y1)}${x.guessed ? ' (guessed)' : ''}`).join(' | ');
+      console.log(`   ${String(b.index).padStart(3)} ${b.type.padEnd(10)} ${(b.label || (b.text || '').slice(0, 40)).replace(/\s+/g, ' ').padEnd(42)} ${where}`);
+    }
+  }
+}
+process.exit(bad ? 1 : 0);

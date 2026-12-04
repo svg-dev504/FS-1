@@ -122,6 +122,73 @@ def random_stream(seed):
     return events
 
 
+def random_scroll_stream(seed):
+    """The scrolling reader in one column: no pages; the focus follows the
+    scrolling, and now and then a section is picked in the list of sections."""
+    rng = random.Random(10_000 + seed)
+    t, seq, events = 1_700_000_000_000.0 + seed * 1e7, 0, []
+    blocks = RANDOM_PAPER['blocks']
+    order = [sec['id'] for sec in RANDOM_PAPER['sections']]
+    first_of = {}
+    for i, b in enumerate(blocks):
+        first_of.setdefault(b['section'], i)
+
+    def ev(typ, block=None, session='s1', **data):
+        nonlocal seq
+        seq += 1
+        events.append({'session_id': session, 'seq': seq, 't_client': t, 'type': typ, 'block_id': block, 'data': data})
+
+    focus = None
+
+    def set_focus(i, method, session, via=None):
+        nonlocal focus
+        frm = focus
+        if i == frm and method not in ('start', 'restore'):
+            return
+        b = blocks[i]
+        d = 0 if frm is None else i - frm
+        ev('focus', b['id'], session, method=method, via=via, distance=d, dir='forward' if d > 0 else 'backward' if d < 0 else 'none',
+           index=i, section=b['section'], page=None, **{'from': None if frm is None else blocks[frm]['id']})
+        focus = i
+    session = 's1'
+    ev('session_start', session=session, tz=rng.choice([0, 330]), layout='one', n_pages=None)
+    set_focus(0, 'start', session)
+    for _ in range(rng.randint(20, 120)):
+        t += rng.choice([200, 800, 1500, 3000, 9000, 20000, 45000, 90000])
+        r = rng.random()
+        if r < 0.6:
+            set_focus(max(0, min(len(blocks) - 1, focus + rng.choice([1, 1, 1, 2, -1, -2, 0]))), rng.choice(['wheel', 'key', 'touch', 'scroll']), session)
+        elif r < 0.72:
+            to = rng.choice(order)
+            if to not in first_of:
+                continue
+            frm = blocks[focus]['section']
+            d = order.index(to) - order.index(frm) if frm in order else None
+            ev('section_jump', blocks[first_of[to]]['id'], session, to_section=to, from_section=frm, method='click', distance=d,
+               dir=None if d is None else 'forward' if d > 0 else 'backward' if d < 0 else 'none')
+            set_focus(first_of[to], 'list', session, 'list')
+        elif r < 0.77:
+            ev('visibility', None, session, state='hidden')
+            t += rng.choice([5000, 70000, 200000])
+            ev('visibility', None, session, state='visible')
+        elif r < 0.82:
+            fig = next(b['id'] for b in blocks if b['type'] == 'figure')
+            ev('figure_open', fig, session)
+            t += rng.choice([1000, 5000])
+            ev('figure_close', fig, session)
+        elif r < 0.9:
+            ev('scroll', blocks[focus]['id'], session, dy=rng.randint(-300, 300), dist=rng.randint(0, 600), wheel_dy=rng.randint(-500, 500), wheel_n=3, n=2, page=None)
+        elif r < 0.93:
+            ev('reached_end', blocks[focus]['id'], session)
+        elif r < 0.96:
+            ev('session_end', None, session, reason='close')
+            session = f's{seq}'
+            t += rng.choice([600_000, 3_600_000])
+            ev('session_start', session=session, tz=0, layout='one')
+            set_focus(focus, 'restore', session)
+    return events
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--real', nargs=2, metavar=('EVENTS', 'PAPER'))
@@ -133,6 +200,9 @@ def main():
     for seed in range(200):
         params = None if seed % 2 else {'settle_ms': [0, 800, 3000][seed % 3], 'pause_s': [30, 60, 120][seed % 3], 'lookback_min_pages': [1, 2, 3][seed % 3]}
         cases.append({'name': f'random-{seed}', 'paper': RANDOM_PAPER, 'events': random_stream(seed), 'params': params})
+    for seed in range(60):
+        params = None if seed % 2 else {'settle_ms': [0, 800, 3000][seed % 3]}
+        cases.append({'name': f'scroll-{seed}', 'paper': RANDOM_PAPER, 'events': random_scroll_stream(seed), 'params': params})
     if args.real:
         cases.append({'name': 'real-recording', 'paper': json.loads(Path(args.real[1]).read_text(encoding='utf-8')),
                       'events': json.loads(Path(args.real[0]).read_text(encoding='utf-8')), 'params': None})

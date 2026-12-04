@@ -330,6 +330,21 @@ async function savePaper(paper, assets, onProgress = () => {}) {
   return { id, title: paper.title, blocks: paper.blocks.length, missing_assets: paper.missing_assets || [] };
 }
 
+// The paper's PDF from arXiv, kept with it (paper.pdf): a two-column reader is
+// shown the PDF. The same version as the web version the paper was made from.
+// Not needed to add the paper: without it the reader asks arXiv for the PDF.
+async function storePdf(id, ref) {
+  const res = await fetch(`https://arxiv.org/pdf/${ref || id}`);
+  if (!res.ok) throw new Error(`arXiv answered ${res.status}`);
+  const blob = new Blob([await res.arrayBuffer()], { type: 'application/pdf' });
+  const { error } = await sb.storage.from('papers').upload(`${id}/paper.pdf`, blob, { upsert: true, contentType: 'application/pdf' });
+  if (error) throw new Error(error.message);
+}
+async function hasPdf(id) {
+  const { data } = await sb.storage.from('papers').list(id, { limit: 100 });
+  return (data || []).some((f) => f.name === 'paper.pdf');
+}
+
 // Give a participant an arXiv paper by its ID. The paper is loaded from arXiv
 // the first time anyone gets it; after that the stored copy is used.
 // The paper list: every paper loaded so far (the papers table). A paper is
@@ -338,14 +353,20 @@ export async function addArxiv(ref, onProgress = () => {}) {
   const m = String(ref).match(ARXIV_ID);
   if (!m) throw new Error(`“${String(ref).trim()}” is not an arXiv ID. It looks like 2312.00752.`);
   const id = slug(m[1] + (m[2] || ''));
-  const have = await q(sb.from('papers').select('id, title, missing_assets').eq('id', id));
-  if (have.length) return { id, title: have[0].title, missing: have[0].missing_assets || [], added: false };
+  const have = await q(sb.from('papers').select('id, title, source_ref, missing_assets').eq('id', id));
+  if (have.length) {
+    // a paper added before PDFs were kept: keep its PDF now, without waiting for it
+    hasPdf(id).then((yes) => yes || storePdf(id, have[0].source_ref)).catch(() => {});
+    return { id, title: have[0].title, missing: have[0].missing_assets || [], added: false };
+  }
   onProgress(`Loading ${id} from arXiv…`);
   const { paper, assets } = await fetchArxiv(m[0]);
   paper.id = id;
   const problems = validateBundle(paper, new Set(assets.keys()));
   if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
   const r = await savePaper(paper, assets, onProgress);
+  onProgress('Saving the PDF…');
+  try { await storePdf(id, paper.source_ref); } catch (x) { console.warn('The PDF was not kept:', x); }
   return { id, title: r.title, missing: r.missing_assets, added: true };
 }
 
@@ -382,7 +403,7 @@ export async function deletePaper(id) {
   const ev = await sb.from('events').select('id', { count: 'exact', head: true }).eq('paper_id', id);
   if (ev.count) throw new Error('Participants have reading data for this paper; it cannot be deleted.');
   const assets = await q(sb.storage.from('papers').list(`${id}/assets`, { limit: 1000 }));
-  const paths = [`${id}/paper.json`, ...assets.map((f) => `${id}/assets/${f.name}`)];
+  const paths = [`${id}/paper.json`, `${id}/paper.pdf`, ...assets.map((f) => `${id}/assets/${f.name}`)];
   await q(sb.storage.from('papers').remove(paths));
   await q(sb.from('papers').delete().eq('id', id));
 }
@@ -436,7 +457,7 @@ const ACTIVITY_COLUMNS = ['time_utc', 'local_time', 'what', 'paper', 'unit', 'st
 export function activityCsv({ events, visits, marks, namesOf, labelOf }) {
   const nameIn = (paper, block) => (block ? namesOf(paper)?.get(block)?.name || block : '');
   const said = (e, nm) => activityText({ ...e, block_name: nm }, labelOf)
-    ?? (e.type === 'page' ? `turned to page ${e.data?.page ?? '?'}` : e.type === 'focus' ? `${nm || 'a passage'} in focus` : e.type.replace(/_/g, ' '));
+    ?? (e.type === 'page' ? `on page ${e.data?.page ?? '?'} (two columns)` : e.type === 'focus' ? `${nm || 'a passage'} in focus` : e.type.replace(/_/g, ' '));
   const rows = [
     ...events.filter((e) => !QUIET.has(e.type)).map((e) => {
       const nm = nameIn(e.paper_id, e.block_id);
@@ -490,10 +511,11 @@ export async function exportFile(kind, params, opts = {}) {
 // The plain-named measures, one row per participant x paper.
 function measureRows(rows) {
   return rows.map((r) => ({ participant: r.code, paper: r.paper_id, condition: r.condition, status: r.status,
+    layout: { one: 'one column', two: 'two columns', pages: 'pages (earlier reader)' }[r.layout] || '',
     ...Object.fromEntries(MEASURES.flatMap((m) => [[`${m.group}_${nameWithUnit(m, { csv: true })}`, m.unit === '%' && r[m.key] != null ? Math.round(r[m.key] * 1000) / 10 : r[m.key]],
       ...(m.unit === 'text' ? [[`${m.group}_${m.name} (count)`, r[`${m.key}_n`]], [`${m.group}_${m.name} (figures tied)`, r[`${m.key}_tied`]]] : [])])),
-    days: r.days, same_day: r.same_day, pages_read: r.pages_seen, n_pages: r.n_pages, passages_read: r.passages_read, passages_total: r.passages_total,
-    most_time_in: r.top_section, finished: r.finished, page_order: r.page_sequence }));
+    days: r.days, same_day: r.same_day, passages_read: r.passages_read, passages_total: r.passages_total,
+    most_time_in: r.top_section, finished: r.finished, path: r.traversal }));
 }
 
 // tables/, csv/, analysis/ and papers/ keep their earlier layout, so
@@ -548,15 +570,16 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
     '  summary.txt             the measures for each paper, in plain words\n' +
     '  marks.csv               every mark they made, with the passage and your codes\n' +
     '  <paper>/measures.json   the same measures for that paper (plain names)\n' +
-    '  <paper>/sittings.csv    each sitting: date, times, reading minutes, pages, break before\n' +
-    '  <paper>/page_order.csv  the pages in the order read\n' +
-    '  <paper>/pages.csv       time and visits per page\n' +
+    '  <paper>/sittings.csv    each sitting: date, times, reading minutes, break before\n' +
+    '  <paper>/jumps.csv       every jump made with the list of sections beside the paper: from, to, back or ahead\n' +
     '  <paper>/sections.csv    reading time per section, passages read, read again\n' +
-    '  <paper>/passages.csv    every passage they read: section, page, time, times read, read again\n' +
+    '  <paper>/passages.csv    every passage they read: section, page (two columns only, where it sits), time, times read, read again\n' +
     '  <paper>/passage_order.csv   the passages in the order read\n' +
-    '  <paper>/moves.csv       every move, like a game record: unit (§3.2 ¶4, Figure 2, Figure 2 caption), page, sitting, kind of move\n' +
-    '  <paper>/figures.csv     each figure: page, visits, time on the figure and on its caption, switches between them, return visits, moves with a passage that mentions it, times and time enlarged, zooms\n' +
-    '  <paper>/sitting_N_<date>/timeline.csv   what they did, step by step, with times\n\n' +
+    '  <paper>/moves.csv       every move, like a game record: unit (§3.2 ¶4, Figure 2, Figure 2 caption), sitting, kind of move, whether it was picked in the list of sections\n' +
+    '  <paper>/figures.csv     each figure: time on the figure and on its caption, switches between them, return visits, moves with a passage that mentions it, times and time enlarged, zooms\n' +
+    '  <paper>/sitting_N_<date>/timeline.csv   what they did, section by section, with times\n\n' +
+    'The reader is one scrolling page with the list of sections beside it, in one column (like arXiv\'s web page) or two (like the PDF), as each participant chose.\n' +
+    'Nothing is measured by page: in two columns a page number only says where something sits.\n\n' +
     'measures.csv: one row per participant x paper, every measure, plain names.\n\n' +
     'For your own analysis:\n' +
     'tables/: every database table as JSON (events.jsonl: one event per line; t_client is the reader clock in ms).\n' +
@@ -604,16 +627,11 @@ async function perParticipant(zip, tables, events, params, onProgress) {
       const hm = (t) => new Date(t).toISOString().slice(11, 16);
       const ENDED = { close: 'closed it (to continue later)', finish: 'finished reading', pagehide: 'left the page', phase_change: 'stage changed' };
       zip.file(`${pdir}/sittings.csv`, csv(R.sittings.map((x) => ({ sitting: x.n, date: x.date, start_utc: hm(x.start), end_utc: hm(x.end),
-        minutes_open: Math.round((x.end - x.start) / 6000) / 10, minutes_reading: Math.round(x.active_ms / 6000) / 10, first_page: x.first_page, last_page: x.last_page,
-        page_turns: x.turns, break_before_min: x.break_before_ms == null ? '' : Math.round(x.break_before_ms / 6000) / 10, ended: ENDED[x.end_reason] || x.end_reason || '' }))));
+        minutes_open: Math.round((x.end - x.start) / 6000) / 10, minutes_reading: Math.round(x.active_ms / 6000) / 10,
+        break_before_min: x.break_before_ms == null ? '' : Math.round(x.break_before_ms / 6000) / 10, ended: ENDED[x.end_reason] || x.end_reason || '' }))));
       const sitOf = (t) => (R.sittings.find((x) => t >= x.start && t <= x.end) || {}).n || '';
-      zip.file(`${pdir}/page_order.csv`, csv(R.settled.map((v, k) => ({ step: k + 1, page: v.page, sitting: sitOf(v.start), clock_utc: new Date(v.start).toISOString(),
-        seconds_on_page: Math.round(v.active_ms / 100) / 10, how: v.method || '' }))));
       const nameOf = (id) => blockNames(paper).get(id)?.name || id;
-      zip.file(`${pdir}/pages.csv`, csv(R.pages.map((x) => ({ page: x.page, seconds_reading: Math.round(x.active_ms / 100) / 10,
-        visits: R.settled.filter((v) => v.page === x.page).length, figures: x.figures.map(nameOf).join('; ') }))));
-      zip.file(`${pdir}/figures.csv`, csv(R.figures.map((f) => ({ figure: nameOf(f.block), block_id: f.block, type: f.type, on_pages: f.pages.join(' '),
-        mentioned_on_pages: f.cited_on.join(' '), visits: f.visits, revisits: f.revisits, seconds_on_screen: Math.round(f.screen_ms / 100) / 10,
+      zip.file(`${pdir}/figures.csv`, csv(R.figures.map((f) => ({ figure: nameOf(f.block), block_id: f.block, type: f.type, on_page: f.pages.join(' '),
         seconds_enlarged: Math.round(f.viewer_ms / 100) / 10, times_enlarged: f.viewer_opens, zoom_steps: f.zoom_ops,
         seconds_figure_in_focus: Math.round((f.focus_ms || 0) / 100) / 10, seconds_caption_in_focus: f.caption_ms == null ? '' : Math.round(f.caption_ms / 100) / 10,
         figure_caption_switches: f.caption_switches, return_visits_in_focus: f.focus_returns, moves_with_a_passage_that_mentions_it: f.mentioned_moves,
@@ -627,8 +645,13 @@ async function perParticipant(zip, tables, events, params, onProgress) {
       zip.file(`${pdir}/passage_order.csv`, csv(R.passage_visits.map((v, k) => ({ step: k + 1, passage: nameOf(v.block), block_id: v.block,
         section: secTitle.get(paper.blocks.find((b) => b.id === v.block)?.section) || '', sitting: sitOf(v.start), clock_utc: new Date(v.start).toISOString(),
         seconds: Math.round(v.active_ms / 100) / 10, how: v.method || '' }))));
-      zip.file(`${pdir}/moves.csv`, csv(R.moves.map((x) => ({ step: x.n, sitting: x.sitting ?? '', page: x.page ?? '', unit: x.unit, kind: x.kind,
-        section: secTitle.get(x.section) || '', move: x.move, direction: x.dir || '', distance: x.distance ?? '', new_section: x.section_change, new_page: x.page_change,
+      zip.file(`${pdir}/jumps.csv`, csv(R.jumps.map((j, k) => ({ jump: k + 1, sitting: sitOf(j.t), clock_utc: new Date(j.t).toISOString(),
+        from_section: secTitle.get(j.from_section) || j.from_section || '', to_section: j.to_title || secTitle.get(j.to_section) || j.to_section || '',
+        direction: j.dir === 'backward' ? 'back' : j.dir === 'forward' ? 'ahead' : 'same section', sections_apart: j.distance == null ? '' : Math.abs(j.distance) })),
+        ['jump', 'sitting', 'clock_utc', 'from_section', 'to_section', 'direction', 'sections_apart']));
+      zip.file(`${pdir}/moves.csv`, csv(R.moves.map((x) => ({ step: x.n, sitting: x.sitting ?? '', unit: x.unit, kind: x.kind,
+        section: secTitle.get(x.section) || '', move: x.move, direction: x.dir || '', distance: x.distance ?? '', new_section: x.section_change,
+        via_section_list: x.via === 'list',
         text_mentions_figure: x.mentioned == null ? '' : x.mentioned,
         clock_utc: new Date(x.start).toISOString(), seconds: Math.round(x.active_ms / 100) / 10, block_id: x.block }))));
       const plain = Object.fromEntries(MEASURES.map((m) => [m.name, { value: S[m.key], unit: m.unit || '', question: m.group, means: m.explain(params || {}) }]));
@@ -636,12 +659,12 @@ async function perParticipant(zip, tables, events, params, onProgress) {
       summary.push(`${a.paper} (condition ${a.condition}, ${a.status})`);
       summary.push(`  ${glance(S)}`);
       for (const m of MEASURES) summary.push(`  ${m.group} ${m.name}: ${fmtMeasure(m, S[m.key])}${m.noun ? ' ' + plural(m.noun, S[m.key] ?? 0) : ''}${m.more ? ` (${m.more(S, params || {})})` : ''}`);
-      summary.push(`  Pages in the order read: ${S.page_sequence || '–'}`);
+      summary.push(`  Path through the paper: ${S.traversal || '–'}`);
       const topSecs = [...R.sections].filter((x) => x.active_ms > 0).sort((x, y) => y.active_ms - x.active_ms).slice(0, 5);
       if (topSecs.length) summary.push(`  Most reading time: ${topSecs.map((x) => `${x.title || x.section} (${Math.round(x.active_ms / 6000) / 10} min)`).join('; ')}`);
       const again = R.passages.filter((x) => x.rereads > 0).sort((x, y) => y.rereads - x.rereads).slice(0, 8);
       if (again.length) summary.push(`  Read again: ${again.map((x) => `${nameOf(x.block)} (${x.rereads}×)`).join('; ')}`);
-      for (const x of R.sittings) summary.push(`  Sitting ${x.n}: ${x.date}, ${Math.round(x.active_ms / 60000)} min reading, pages ${x.first_page ?? '–'} to ${x.last_page ?? '–'}, ${x.turns} turns${x.break_before_ms != null ? `, after a break of ${Math.round(x.break_before_ms / 60000)} min` : ''}; ${ENDED[x.end_reason] || x.end_reason || 'still open'}`);
+      for (const x of R.sittings) summary.push(`  Sitting ${x.n}: ${x.date}, ${Math.round(x.active_ms / 60000)} min reading${x.break_before_ms != null ? `, after a break of ${Math.round(x.break_before_ms / 60000)} min` : ''}; ${ENDED[x.end_reason] || x.end_reason || 'still open'}`);
       summary.push('');
       const names = blockNames(paper);
       const sessionIds = [...new Set(all.map((e) => e.session_id))];

@@ -7,16 +7,23 @@ continuity. web/js/analytics.js is a line-by-line port (tests/js/parity.mjs
 checks both give the same results).
 
 Vocabulary
-    page            the reader shows the paper in fixed-size pages; every page
-                    event logs the page (1-based), where it came from, how
-                    (button, key, wheel, swipe, search, marks; start, restore
-                    and layout are automatic) and the range of blocks on it.
-    page turn       every non-automatic page change, quick flips included.
-    passage         a block (paragraph, figure, table, equation, ...). In the
-                    reading phase one passage on the page is in focus (the
-                    rest blurred); every focus event logs it, how the focus
-                    moved (wheel, key, click, swipe, search; via 'page' when a
-                    page turn moved it) and its section.
+    layout          the reader is one scrolling page with the paper's sections
+                    listed beside it. Each participant reads in one column
+                    (like arXiv's web page) or two columns on pages (like the
+                    PDF). Nothing is measured by page in the dashboard; the
+                    page fields below are kept for two-column readings and for
+                    readings made with the earlier page-turning reader, and are
+                    None for one column.
+    page            two columns only: the page under the reading line, logged
+                    when it changes (with the range of blocks on it).
+    section jump    picking a section in the list beside the paper; logged
+                    with where it went, where it came from, and the distance
+                    in sections (negative: back).
+    passage         a block (paragraph, figure, table, equation, ...). One
+                    passage is in focus (marked by a card): the one under the
+                    reading line. Every focus event logs it, how the focus
+                    moved (wheel, key, touch, scrollbar; 'list' with via
+                    'list' after a section jump) and its section.
     visit           a stretch of time one page is shown (page visit) or one
                     passage is in focus (passage visit).
     active time     time the reader is visible and not idle (the reader's own
@@ -207,7 +214,8 @@ def traversal(events, pi, pvisits, settle_ms, sitting_of):
         x = {'n': len(out) + 1, 'start': v['start'], 'end': v['end'], 'active_ms': round(v['active_ms']),
              'sitting': sitting_of.get(v['session']), 'page': page, 'block': v['block'], 'unit': u['name'],
              'kind': u['kind'], 'section': u['section'], 'move': 'start', 'dir': None, 'distance': None,
-             'section_change': False, 'page_change': False, 'mentioned': None, 'figure': None}
+             'section_change': False, 'page_change': False, 'mentioned': None, 'figure': None,
+             'via': 'list' if v.get('method') == 'list' else None}
         if prev is not None:
             pu = names[prev['block']]
             x['distance'] = u['index'] - pu['index']
@@ -255,7 +263,8 @@ def _top_figure(figures, names, field, key):
 
 def traversal_text(moves):
     """The moves as one line: units joined by arrows, [p.N] where a new page
-    starts, [sitting N] where the paper was opened again."""
+    starts, [sitting N] where the paper was opened again, [list] where the
+    reader got there by picking a section in the list of sections."""
     parts = []
     for x in moves:
         marks = []
@@ -263,6 +272,8 @@ def traversal_text(moves):
             marks.append(f"[sitting {x['sitting']}]")
         if x['page'] is not None and (x['move'] in ('start', 'resume') or x['page_change']):
             marks.append(f"[p.{x['page']}]")
+        if x.get('via') == 'list':
+            marks.append('[list]')
         parts.append(' '.join(marks + [x['unit']]))
     return ' → '.join(parts)
 
@@ -386,7 +397,7 @@ def _is_interaction(e):
             and not (e['type'] == 'page' and (e.get('data') or {}).get('method') in AUTO))
 
 
-def _sittings(events, visits):
+def _sittings(events, pvisits):
     """One sitting = one session: from opening the paper to closing it."""
     by = {}
     page = None
@@ -409,7 +420,7 @@ def _sittings(events, visits):
             page = d['page']
         if e['type'] == 'session_end':
             s['end_reason'] = d.get('reason')
-    for v in visits:
+    for v in pvisits:
         if v['session'] in by:
             by[v['session']]['active_ms'] += v['active_ms']
     out = list(by.values())
@@ -440,7 +451,7 @@ def _pauses(events, pause_ms):
 def _resumptions(events):
     """Time from opening the paper again (a new sitting) or coming back to the
     tab, to the first action. The very first opening is not a resumption."""
-    back_times = [e['t_client'] for e in events if e['type'] == 'page'
+    back_times = [e['t_client'] for e in events if e['type'] in ('page', 'section_jump')
                   and (e.get('data') or {}).get('method') not in AUTO and (e.get('data') or {}).get('dir') == 'backward']
     out = []
     pending, first, page = None, True, None
@@ -577,7 +588,34 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
     dwell_page = Counter()
     for v in visits:
         dwell_page[v['page']] += v['active_ms']
-    active_ms = sum(dwell_page.values())
+    # Reading time: while a passage is in focus (and the paper is in view and in use).
+    pvisits = build_passage_visits(events)
+    active_ms = sum(v['active_ms'] for v in pvisits)
+    # Only the two-column layout (and the earlier page reader) has pages.
+    paged = len(visits) > 0
+
+    def if_paged(v):
+        return v if paged else None
+
+    # A. the list of sections: every jump to a section picked there
+    jumps = []
+    for e in events:
+        if e['type'] != 'section_jump':
+            continue
+        d = e.get('data') or {}
+        m['section_jumps'] += 1
+        if d.get('dir') == 'backward':
+            m['section_jumps_back'] += 1
+        elif d.get('dir') == 'forward':
+            m['section_jumps_ahead'] += 1
+        jumps.append({'t': e['t_client'], 'block': e.get('block_id'), 'from_section': d.get('from_section'),
+                      'to_section': d.get('to_section'), 'to_title': d.get('to_title'), 'dir': d.get('dir'),
+                      'distance': d['distance'] if _is_int(d.get('distance')) else None})
+    jump_to = Counter(j['to_section'] for j in jumps if j['to_section'] is not None)
+    top_jump = None
+    for sid, k in jump_to.items():
+        if top_jump is None or k > top_jump[1]:
+            top_jump = (sid, k)
 
     # A. passages: moves of the focus, time on each passage, passages read again
     for e in events:
@@ -587,9 +625,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         m['passage_moves'] += 1
         if d.get('dir') == 'backward':
             m['passage_back'] += 1
-        if d.get('via') != 'page':
+        if d.get('via') not in ('page', 'list') and d.get('method') != 'list':
             m['within_page_moves'] += 1
-    pvisits = build_passage_visits(events)
     psettled = settle(pvisits, p['settle_ms'], 'block')
     dwell_block = Counter()
     for v in pvisits:
@@ -607,7 +644,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
             for i in range(max(0, rg[0]), min(rg[1], len(pi['blocks']) - 1) + 1):
                 page_of.setdefault(pi['blocks'][i]['id'], pg)
     sec_of = {b['id']: b.get('section') for b in pi['blocks']}
-    sitting_list = _sittings(events, visits)
+    sitting_list = _sittings(events, pvisits)
     moves = traversal(events, pi, pvisits, p['settle_ms'], {s['session']: s['n'] for s in sitting_list})
     names = unit_names(pi)
     for x in moves:
@@ -707,10 +744,16 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
     finished = any(e['type'] == 'paper_finish' for e in events)
     nonzero = [v for v in dwell_page.values() if v > 0]
     summary = {
-        'n_pages': n_pages, 'pages_seen': len(seen), 'coverage': round(len(seen) / n_pages, 3) if n_pages else None,
-        'page_turns': m['page_turns'], 'forward_turns': m['forward_turns'], 'backward_turns': m['backward_turns'],
-        'page_jumps': m['page_jumps'], 'turns_per_min': round(m['page_turns'] / (active_ms / 60000), 1) if active_ms else None,
-        'settled_turns': m['settled_turns'], 'settled_backward': m['settled_backward'], 'page_revisits': m['page_revisits'],
+        'layout': ('two' if any(e['type'] == 'session_start' and (e.get('data') or {}).get('layout') == 'two' for e in events)
+                   else 'pages') if paged else 'one',
+        'n_pages': if_paged(n_pages), 'pages_seen': if_paged(len(seen)), 'coverage': round(len(seen) / n_pages, 3) if n_pages else None,
+        'page_turns': if_paged(m['page_turns']), 'forward_turns': if_paged(m['forward_turns']), 'backward_turns': if_paged(m['backward_turns']),
+        'page_jumps': if_paged(m['page_jumps']), 'turns_per_min': round(m['page_turns'] / (active_ms / 60000), 1) if paged and active_ms else None,
+        'settled_turns': if_paged(m['settled_turns']), 'settled_backward': if_paged(m['settled_backward']), 'page_revisits': if_paged(m['page_revisits']),
+        'section_jumps': m['section_jumps'], 'section_jumps_back': m['section_jumps_back'], 'section_jumps_ahead': m['section_jumps_ahead'],
+        'sections_jumped_to': len(jump_to),
+        'most_jumped_section': (pi['sections'].get(top_jump[0], {}).get('title') or top_jump[0]) if top_jump else None,
+        'most_jumped_section_n': top_jump[1] if top_jump else 0,
         'median_page_s': _med([v / 1000 for v in nonzero]), 'scroll_px': round(m['scroll_px']), 'wheel_px': round(m['wheel_px']),
         'passages_total': len(pi['blocks']), 'passages_read': len(read_count),
         'passage_moves': m['passage_moves'], 'passage_back': m['passage_back'], 'within_page_moves': m['within_page_moves'],
@@ -720,14 +763,14 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'zoom_ops_page': m['zoom_ops_page'], 'zoom_magnitude_page': round(m['zoom_magnitude_page'], 2),
         'nav_button': m['via_button'], 'nav_key': m['via_key'], 'nav_wheel': m['via_wheel'], 'nav_swipe': m['via_swipe'],
         'nav_search': m['via_search'], 'nav_marks': m['via_marks'], 'searches': m['searches'], 'ref_clicks': m['ref_clicks'],
-        'figures_total': n_visual, 'figures_seen': sum(1 for f in figures if f['visits'] or f['viewer_opens']),
-        'figure_revisits': sum(f['revisits'] for f in figures),
+        'figures_total': n_visual, 'figures_seen': sum(1 for f in figures if f['visits'] or f['viewer_opens'] or f['focus_ms']),
+        'figure_revisits': if_paged(sum(f['revisits'] for f in figures)),
         **_top_figure(figures, names, 'viewer_opens', 'most_enlarged'),
         **_top_figure(figures, names, 'focus_returns', 'most_returned'),
         **_top_figure(figures, names, 'mentioned_moves', 'most_crossref'),
-        'text_to_figure': m['text_to_figure'], 'figure_to_text': m['figure_to_text'],
-        'crossref_pairs': len(crossrefs), 'crossref_returns': sum(c['returns'] for c in crossrefs),
-        'figure_screen_s': round(sum(f['screen_ms'] for f in figures) / 1000, 1),
+        'text_to_figure': if_paged(m['text_to_figure']), 'figure_to_text': if_paged(m['figure_to_text']),
+        'crossref_pairs': if_paged(len(crossrefs)), 'crossref_returns': if_paged(sum(c['returns'] for c in crossrefs)),
+        'figure_screen_s': if_paged(round(sum(f['screen_ms'] for f in figures) / 1000, 1)),
         'figure_enlarged_s': round(sum(f['viewer_ms'] for f in figures) / 1000, 1),
         'figure_viewer_opens': m['figure_viewer_opens'], 'zoom_ops_figure': m['zoom_ops_figure'],
         'zoom_magnitude_figure': round(m['zoom_magnitude_figure'], 2),
@@ -766,5 +809,5 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
                               'end_reason', 'break_before_ms']) for s in sittings],
         'visits': [pick(v, ['page', 'start', 'end', 'active_ms', 'method', 'session']) for v in visits],
         'settled': [pick(v, ['page', 'start', 'end', 'active_ms', 'method']) for v in settled],
-        'pauses': pauses, 'resumptions': resumptions, 'zooms': zooms, 'episodes': episodes, 'moves': moves,
+        'pauses': pauses, 'resumptions': resumptions, 'zooms': zooms, 'episodes': episodes, 'moves': moves, 'jumps': jumps,
     }

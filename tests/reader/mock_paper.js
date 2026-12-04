@@ -16,3 +16,8 @@ export async function loadPaper(paperId) {
 export function withAssets(html) {
   return (html || '').replace(/src="assets\/([^"]+)"/g, (_m, name) => `src="${urls.get(name) || ''}"`);
 }
+// The PDF saved in tests/js/arxiv_pdfs/<id>.pdf (not committed), else arXiv's.
+export async function pdfUrl(paperId) {
+  const local = `/tests/js/arxiv_pdfs/${paperId}.pdf`;
+  return (await fetch(local, { method: 'HEAD' })).ok ? local : `https://arxiv.org/pdf/${paperId}`;
+}

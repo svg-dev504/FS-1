@@ -151,6 +151,9 @@ await as('authenticated', u1.id, async () => {
   ok(await fails(`select public.start_session('gamma', '{}')`, [], /not assigned/), 'cannot start a session on an unassigned paper');
   await db.query(`select public.set_familiarity('alpha', 2, 4)`);
   ok(await fails(`select public.set_familiarity('alpha', 9, 4)`, [], /1-5/), 'familiarity range checked');
+  await db.query(`select public.set_layout('two')`);
+  ok((await rows(`select layout from public.participants`))[0].layout === 'two', 'participant saves their layout');
+  ok(await fails(`select public.set_layout('three')`, [], /one or two/), 'only one or two columns');
   ok((await rows(`update public.participants set phase = 'done' returning code`)).length === 0, 'participant cannot change own phase');
 });
 await as('authenticated', u2.id, async () => {
@@ -182,6 +185,8 @@ await as('authenticated', u1.id, async () => {
   ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('alpha', 'b1', 'block', 'x')`, [], /after finishing reading/), 'no marks while reading');
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 8, 1900, 'page', 'b0099', '{"page": 12, "n_pages": 12, "from": 11, "method": "key"}')`, [sid]);
   ok((await rows(`select reached_end from public.my_papers() where paper_id = 'alpha'`))[0].reached_end === true, 'the last page records that the end was reached');
+  await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 9, 1950, 'section_jump', 'b0050', '{"to_section": "S3", "dir": "forward"}')`, [sid]);
+  ok((await rows(`select count(*)::int n from public.events where type = 'section_jump'`))[0].n === 1, 'a jump from the list of sections is logged');
   await db.query(`insert into public.events (session_id, seq, t_client, type, data) values ($1, 6, 2000, 'session_end', '{"reason":"pagehide"}')`, [sid]);
   ok((await rows(`select end_reason from public.reading_sessions where id = $1`, [sid]))[0].end_reason === 'pagehide', 'session_end closes the session');
   await db.query(`select public.finish_reading('alpha')`);
@@ -274,7 +279,7 @@ await as('authenticated', adminUser, async () => {
 
 // ---------- admin powers
 await as('authenticated', adminUser, async () => {
-  ok((await rows(`select * from public.events`)).length === 6, 'admin reads all events');
+  ok((await rows(`select * from public.events`)).length === 7, 'admin reads all events');
   ok((await rows(`select value from public.study_settings`))[0].value === 'garden-42', 'admin reads the study code');
   await db.query(`insert into public.annotation_codes values ($1, '["terminology"]', 'ask about it')`, [globalThis.markId]);
   await db.query(`update public.participants set phase = 'annotation' where code = 'P01'`);
