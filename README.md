@@ -35,9 +35,9 @@ phase are filled in by the database from the session, never by the browser.
 
 | Plan measure | Event(s) | Computed (`web/js/analytics.js` = `app/analytics.py`) as |
 |---|---|---|
-| Section list | `section_jump` (`to_section`, `to_title`, `level`, `from_section`, `from_block`, `distance` in sections, `dir`), `toc_open` (narrow screens) | jumps; back / ahead; different sections picked; the section picked most. Dashboard: *Jumps with the list of sections*; export: `jumps.csv` |
+| Section list | `section_jump` (`to_section`, `to_title`, `level`, `from_section`, `from_block`, `distance` in sections, `dir`), `toc_open` (narrow screens) | jumps; back / ahead; different sections picked; the section picked most. Dashboard: *Jumps with the list of sections*; export: the jumps between sections are in `jumps.csv` and `section_order.csv` |
 | Scrolling, passage dwell, re-reading (one column) | `focus` (`from`, `method`: wheel, key, touch, scroll (scrollbar), list; `via: list` after a jump; `section`), `scroll` (`wheel_dy`) | passage changes by scrolling, moves back; active time per passage and per section; passages read again (a settled return to a passage already read); wheel movement |
-| What is on screen (both layouts; the only record of where they read in two columns) | `view` each time the screen stops moving (`y`, `h`: where the screen is in the paper and how much it shows, as fractions of its length; `units`: `[id, share of the unit on screen, share of the screen's height it takes]`; `page`; `focus`: the card's passage or null; `block_id`: the first non-empty passage starting on screen) | screens (a view held at least the settle time); moves of the screen and moves back up (more than a quarter of a screen); **going back**: a screen entirely above the furthest place read so far, until they return there (from and to which section, how many screens back, figures and tables it brought on screen, whether they came back); per figure and table: time on screen, back on screen, gone back to (a unit is on screen when at least half of it shows or it fills 40% of the screen's height); time on screen per section. Dashboard: *Going back*, *Every screen*; export: `screens.csv`, `going_back.csv` |
+| What is on screen (both layouts; the only record of where they read in two columns) | `view` each time the screen stops moving (`y`, `h`: where the screen is in the paper and how much it shows, as fractions of its length; `units`: `[id, share of the unit on screen, share of the screen's height it takes]`; `page`; `focus`: the card's passage or null; `block_id`: the first non-empty passage starting on screen) | screens (a view held at least the settle time); moves of the screen and moves back up (more than a quarter of a screen); **going back**: a screen entirely above the furthest place read so far, until they return there (from and to which section, how many screens back, figures and tables it brought on screen, whether they came back); per figure and table: time on screen, back on screen, gone back to (a unit is on screen when at least half of it shows or it fills 40% of the screen's height); time on screen per section. Dashboard: *Every screen*; export: `screens.csv` |
 | Reaching the end | `reached_end` | needed before *I have finished reading* |
 | Layout | `session_start` (`layout`: one / two; `n_units`), `page` (two columns only: the page under the reading line) | one or two columns. Pages only say where something sits; nothing is measured by page |
 | Zoom (page vs figure vs table) | `zoom` (`target` page / figure / table, `from`, `to`, `method`), `pan` | count and magnitude (Σ\|log2 ratio\|), separately for the page, figures and tables |
@@ -190,30 +190,39 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     *Annotated copy* (once they are marking) shows their marks on the paper.
   * *Sittings*: each time they opened a paper, told section by section (the
     passages and figures read in each, jumps with the section list).
-  * *Analysis*, in the order of the study plan, only what it asks for:
-    one line at a glance, then A how they moved through the paper (moves, moves
-    back, passages read again, jumps with the section list, scroll distance,
-    zooming the page; time per section, every jump, the passages read again),
+  * *Analysis*, one paper at a time: one line at a glance and a button that
+    downloads this paper's analysis (a .zip of CSV files), then
+    A the order of the sections: *read in order* (share of the changes of
+    section that went on to the next section not read yet), *jumps to another
+    section* (back, ahead past sections not read, on again to a section
+    already read; with the list of sections or by scrolling), *going back to a
+    section already read*, scroll distance; a chart of the order the sections
+    were read in, a table of the jumps (when, from, to, direction, how, times)
+    and the time in each section;
     B between the text, the figures and the tables (text → figure, figure →
     text, repeated cross-referencing, figures returned to, time on figures,
-    figures and tables enlarged; a table per figure, per passage–figure pair
-    and per table), C how continuous it was (reading time, sittings, breaks,
-    pauses, time to resume; the sittings), D what they marked as difficult (by
-    kind, by section, every mark); then the moments to ask about in the
-    interview and, folded, every move in order. Each measure has its value
-    with its unit and how it is counted. For a two-column reading (no card)
-    the measures of the card are replaced by those of what was on screen:
-    moves of the screen, going back (a table: when, from and to which section,
-    screens back, time, figures it brought on screen, whether they came back),
-    going back to a figure, repeated going back to a figure, figures back on
-    screen, time with figures on screen; time on screen per section; and,
-    folded, every screen in order. In the side-by-side table and the CSV a
-    measure that does not apply to the layout is a dash (blank in the CSV).
+    figures enlarged, zooming in on figures, tables enlarged; a table per
+    figure, per passage–figure pair and per table);
+    C how continuous it was (reading time over all sittings, average per
+    sitting, sittings, breaks, pauses, time to resume; a chart and a table of
+    the sittings); D what they marked (charts by kind and by section, and the
+    annotated copy); folded, every move (or screen) in order. Each measure has
+    its value with its unit and how it is counted.
+    A section counts as read once at least 1.5 s were spent in it: in one
+    column a passage of it under the card; in two columns (no card) a screen
+    it fills most of. The rest of B for two columns comes from what was on
+    screen (going back to a figure, figures back on screen, time with figures
+    on screen). Which one a reading has is decided by what was recorded, so
+    two-column readings made before 4 Dec 2026 (which had the card) are
+    analysed with the card. In the side-by-side table and the CSV a measure
+    that does not apply is a dash (blank in the CSV).
 * **Paper list**: every paper added so far, by arXiv ID, to assign from.
 * **Data**: download everything (one folder per participant, one per paper
-  inside it: a summary, sittings, jumps, passages, sections, moves, figures, marks,
-  and a folder per sitting with its timeline, plus the raw tables for `analysis/analyze.py`), and the
-  measures for everyone side by side.
+  inside it: the measures with how each is counted, the order of the sections,
+  the jumps, sittings, figures, tables, sections, passages or screens, and a
+  folder per sitting with its timeline, plus the raw tables for
+  `analysis/analyze.py`), and the measures for everyone side by side, for all
+  papers or one paper (as shown, or as CSV).
 
 ## Security
 Row-level security on every table: participants can read only their own data

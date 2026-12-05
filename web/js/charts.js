@@ -226,6 +226,63 @@ export function dwellStrip(root, { blocks, dwell, sections }) {
   root.append(svg);
 }
 
+// The order the sections were read in: x = minutes of reading (time away from
+// the paper left out, so a break between sittings does not stretch it),
+// y = the paper's sections in order (top = start of the paper). Each stretch in
+// a section is a bar on that section's row; the line between two stretches is
+// coloured by the kind of change (in order, back, ahead, on again). A dashed
+// line marks each new sitting. runs/changes: from the analysis (section_runs,
+// section_moves); sections: [{id, title}] in the paper's order.
+export const ORDER_KINDS = { next: 'in order', back: 'back', ahead: 'ahead, past sections not read', return: 'on again, to a section already read' };
+export function pathChart(root, { runs, changes, sections }) {
+  root.replaceChildren();
+  if (!runs.length) { root.append(Object.assign(document.createElement('p'), { className: 'muted small', textContent: 'No section was read long enough yet.' })); return; }
+  const row = sections.length > 30 ? 14 : 18;
+  const W = root.clientWidth || 800, lw = Math.min(250, W * 0.34), m = { l: lw, r: 14, t: 8, b: 34 };
+  const H = m.t + m.b + sections.length * row;
+  const rowOf = new Map(sections.map((x, i) => [x.id, i]));
+  const titleOf = new Map(sections.map((x) => [x.id, x.title || x.id]));
+  const cum = []; let total = 0;
+  for (const r of runs) { cum.push(total); total += r.active_ms; }
+  const x = (ms) => m.l + (ms / Math.max(1, total)) * (W - m.l - m.r);
+  const y = (sid) => m.t + (rowOf.get(sid) ?? 0) * row + row / 2;
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'viz path' });
+  sections.forEach((sec, i) => {
+    if (i % 2 === 0) svg.append(s('rect', { x: m.l, y: m.t + i * row, width: W - m.l - m.r, height: row, class: 'band' }));
+    const t = sec.title || sec.id;
+    svg.append(s('text', { x: m.l - 8, y: m.t + i * row + row / 2 + 4, class: 'axis-label', 'text-anchor': 'end' }, t.length > 38 ? `${t.slice(0, 37)}…` : t));
+  });
+  const minutes = total / 60000;
+  for (const v of ticks(minutes, 6)) {
+    const xv = m.l + (v / Math.max(minutes, 1e-9)) * (W - m.l - m.r);
+    svg.append(s('line', { x1: xv, x2: xv, y1: m.t, y2: H - m.b, class: 'grid' }));
+    svg.append(s('text', { x: xv, y: H - m.b + 14, class: 'axis-label', 'text-anchor': 'middle' }, +v.toFixed(2)));
+  }
+  svg.append(s('text', { x: m.l + (W - m.l - m.r) / 2, y: H - 4, class: 'axis-label', 'text-anchor': 'middle' }, 'minutes of reading'));
+  runs.forEach((r, k) => {
+    if (k) {
+      const c = changes[k - 1], a = runs[k - 1];
+      if (r.sitting !== a.sitting) {
+        svg.append(s('line', { x1: x(cum[k]), x2: x(cum[k]), y1: m.t, y2: H - m.b, class: 'break' }));
+        svg.append(s('text', { x: x(cum[k]) + 3, y: m.t + 9, class: 'axis-label' }, `sitting ${r.sitting}`));
+      }
+      const line = s('line', { x1: x(cum[k]), x2: x(cum[k]), y1: y(a.section), y2: y(r.section), class: `path-move ${c.kind}` });
+      line.addEventListener('mousemove', (e) => showTip(e, `<b>${esc(ORDER_KINDS[c.kind])}</b><br>${esc(titleOf.get(c.from))} → ${esc(titleOf.get(c.to))}${c.via === 'list' ? '<br>picked in the list of sections' : ''}`));
+      line.addEventListener('mouseleave', hideTip);
+      svg.append(line);
+    }
+    const seg = s('rect', { x: x(cum[k]), y: y(r.section) - 4, width: Math.max(2, x(cum[k] + r.active_ms) - x(cum[k])), height: 8, rx: 2, class: 'path-seg' });
+    seg.addEventListener('mousemove', (e) => showTip(e, `<b>${esc(titleOf.get(r.section))}</b><br>${fmtDur(r.active_ms)} of reading${r.sitting ? ` · sitting ${r.sitting}` : ''}`));
+    seg.addEventListener('mouseleave', hideTip);
+    svg.append(seg);
+  });
+  root.append(svg);
+  const legend = document.createElement('div');
+  legend.className = 'legend small';
+  legend.innerHTML = Object.entries(ORDER_KINDS).map(([k, t]) => `<span><i class="lg ${k}"></i>${esc(t)}</span>`).join('');
+  root.append(legend);
+}
+
 // Horizontal bars, one series. items: [{label, value, title?}]
 export function hbars(root, items, { format = (v) => v, height = 22 } = {}) {
   root.replaceChildren();

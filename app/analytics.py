@@ -503,6 +503,104 @@ def screens_of(events, pi, settle_ms, sitting_of):
             'on_screen': on_screen, 'sec_ms': sec_ms, 'seen': seen}
 
 
+def section_order(events, pi, moves, screens):
+    """The order the sections were read in.
+
+    A step is a stretch spent in one section: with the card, the passages held
+    in focus at least settle_ms; with no card (two columns), the screens held
+    at least settle_ms, each counted for the section that takes most of the
+    screen's height. Steps in a row in the same section are one. Only sections
+    with passages of their own count. Every change of section is one of:
+        next    on to a section not read yet, passing over no section left
+                unread (reading in order)
+        ahead   on to a section not read yet, passing over sections not read yet
+        back    to an earlier section (read_before: it had been read already)
+        return  on again to a later section that had been read already
+    A section is read once a step was spent in it (in two columns: once it was
+    on a screen held at least settle_ms). via: 'list' when a section was picked
+    in the list of sections between the two steps (from 1.5 s before the first
+    ends to 1 s after the second starts), otherwise 'scroll'.
+    """
+    order = {}
+    for b in pi['blocks']:
+        sid = b.get('section')
+        if sid is not None and sid not in order:
+            order[sid] = len(order)
+    lst = list(order)
+    sec_of = {b['id']: b.get('section') for b in pi['blocks']}
+    basis = 'card' if moves else 'screen' if screens else None
+    steps = []
+    if basis == 'card':
+        for x in moves:
+            steps.append({'section': x.get('section'), 'start': x['start'], 'end': x['end'], 'active_ms': x['active_ms'],
+                          'sitting': x.get('sitting'), 'seen': [x.get('section')]})
+    elif basis == 'screen':
+        for sc in screens:
+            by = {}
+            for uid, w in sc['weights']:
+                sid = sec_of.get(uid)
+                if sid in order:
+                    by[sid] = by.get(sid, 0) + w
+            top = None
+            for sid, w in by.items():
+                if top is None or w > by[top]:
+                    top = sid
+            steps.append({'section': top, 'start': sc['start'], 'end': sc['end'], 'active_ms': sc['active_ms'],
+                          'sitting': sc.get('sitting'), 'seen': [sec_of.get(uid) for uid in sc['units']]})
+    picks = [e['t_client'] for e in events if e['type'] == 'section_jump']
+    seen, runs, changes = set(), [], []
+    for st in steps:
+        if st['section'] not in order:
+            continue
+        last = runs[-1] if runs else None
+        if last is not None and last['section'] == st['section']:
+            last['end'] = st['end']
+            last['active_ms'] += st['active_ms']
+        else:
+            if last is not None:
+                oa, ob, before = order[last['section']], order[st['section']], st['section'] in seen
+                skipped = 0
+                if ob < oa:
+                    kind = 'back'
+                elif before:
+                    kind = 'return'
+                else:
+                    skipped = sum(1 for k in range(oa + 1, ob) if lst[k] not in seen)
+                    kind = 'ahead' if skipped else 'next'
+                via = 'list' if any(last['end'] - 1500 <= t <= st['start'] + 1000 for t in picks) else 'scroll'
+                changes.append({'t': st['start'], 'sitting': st['sitting'], 'from': last['section'], 'to': st['section'],
+                                'kind': kind, 'read_before': before, 'skipped': skipped, 'via': via})
+            runs.append({'section': st['section'], 'start': st['start'], 'end': st['end'], 'active_ms': st['active_ms'],
+                         'sitting': st['sitting']})
+        for sid in st['seen']:
+            if sid in order:
+                seen.add(sid)
+    for r in runs:
+        r['active_ms'] = round(r['active_ms'])
+    return {'basis': basis, 'runs': runs, 'changes': changes, 'n_sections': len(order)}
+
+
+def _order_summary(SO):
+    """The order measures, from section_order."""
+    ch = SO['changes']
+    jumps = [c for c in ch if c['kind'] != 'next']
+
+    def n(f):
+        return sum(1 for c in ch if f(c))
+    in_order = n(lambda c: c['kind'] == 'next')
+    return {
+        'reading_basis': SO['basis'], 'sections_total': SO['n_sections'], 'sections_read': len({r['section'] for r in SO['runs']}),
+        'section_moves': len(ch), 'in_order_moves': in_order, 'in_order_share': round(in_order / len(ch), 3) if ch else None,
+        'read_in_order': in_order == len(ch) if ch else None,
+        'jumps': len(jumps), 'jumps_back': n(lambda c: c['kind'] == 'back'), 'jumps_ahead': n(lambda c: c['kind'] == 'ahead'),
+        'jumps_return': n(lambda c: c['kind'] == 'return'),
+        'jumps_list': sum(1 for c in jumps if c['via'] == 'list'), 'jumps_scroll': sum(1 for c in jumps if c['via'] == 'scroll'),
+        'back_to_read': n(lambda c: c['kind'] == 'back' and c['read_before']),
+        'back_to_read_scroll': n(lambda c: c['kind'] == 'back' and c['read_before'] and c['via'] == 'scroll'),
+        'back_to_read_list': n(lambda c: c['kind'] == 'back' and c['read_before'] and c['via'] == 'list'),
+    }
+
+
 def _is_interaction(e):
     return (e['type'] not in NON_INTERACTION and e['type'] != 'session_start'
             and not (e['type'] == 'page' and (e.get('data') or {}).get('method') in AUTO))
@@ -682,6 +780,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
             m[f'zoom_magnitude_{target}'] += mag
             if target != 'page':
                 fig_zooms[e.get('block_id')] += 1
+            if target != 'page' and _is_num(d.get('from')) and _is_num(d.get('to')) and d['to'] > d['from']:
+                m[f'zoom_in_{target}'] += 1
             zooms.append({'t': e['t_client'], 'block': e.get('block_id'), 'target': target, 'from': frm, 'to': to})
         elif e['type'] == 'search_query':
             m['searches'] += 1
@@ -761,6 +861,7 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
     sitting_list = _sittings(events, time_visits)
     S = screens_of(events, pi, p['settle_ms'], {s['session']: s['n'] for s in sitting_list})
     moves = traversal(events, pi, pvisits, p['settle_ms'], {s['session']: s['n'] for s in sitting_list})
+    SO = section_order(events, pi, moves, S['screens'])
     names = unit_names(pi)
     for x in moves:
         if x['move'] in MOVE_COUNTS:
@@ -881,8 +982,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
     finished = any(e['type'] == 'paper_finish' for e in events)
     nonzero = [v for v in dwell_page.values() if v > 0]
     summary = {
-        'layout': ('two' if any(e['type'] == 'session_start' and (e.get('data') or {}).get('layout') == 'two' for e in events)
-                   else 'pages') if paged else 'one',
+        'layout': 'two' if any(e['type'] == 'session_start' and (e.get('data') or {}).get('layout') == 'two' for e in events)
+                  else 'pages' if paged else 'one',
         'n_pages': if_paged(n_pages), 'pages_seen': if_paged(len(seen)), 'coverage': round(len(seen) / n_pages, 3) if n_pages else None,
         'page_turns': if_paged(m['page_turns']), 'forward_turns': if_paged(m['forward_turns']), 'backward_turns': if_paged(m['backward_turns']),
         'page_jumps': if_paged(m['page_jumps']), 'turns_per_min': round(m['page_turns'] / (active_ms / 60000), 1) if paged and active_ms else None,
@@ -941,6 +1042,8 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'go_backs_to_figure': sum(1 for g in S['go_backs'] if g['figures']),
         'figures_gone_back_to': sum(1 for f in figures if f['go_backs']), 'repeated_figure_go_backs': sum(1 for f in figures if f['go_backs'] >= 2),
         'figure_view_s': round(sum(f['view_ms'] for f in figures) / 1000, 1), 'figure_view_returns': sum(f['view_returns'] for f in figures),
+        **_order_summary(SO), 'avg_sitting_min': round(active_ms / len(sittings) / 60000, 1) if sittings else None,
+        'figure_zoom_ins': m['zoom_in_figure'], 'table_zoom_ins': m['zoom_in_table'],
     }
     episodes = sorted(crossrefs + [dict(c) for c in cross_passage] + [dict(g) for g in S['go_backs']] + lbs + rereads + brks + long_pauses, key=lambda e: e.get('start') or 0)
     for i, e in enumerate(episodes):
@@ -966,4 +1069,5 @@ def analyse(events, paper, params=None, category_overrides=None, annotations=Non
         'pauses': pauses, 'resumptions': resumptions, 'zooms': zooms, 'episodes': episodes, 'moves': moves, 'jumps': jumps,
         'screens': [pick(s, ['start', 'end', 'active_ms', 'sitting', 'y', 'h', 'top', 'section', 'units', 'figures', 'tables']) for s in S['screens']],
         'go_backs': [dict(g) for g in S['go_backs']],
+        'section_runs': SO['runs'], 'section_moves': SO['changes'],
     }

@@ -106,6 +106,15 @@ table.data tr.click:hover td { background: var(--surface-2); }
 .viz .ep-hl { fill: var(--accent); opacity: .16; }
 .viz .bar { fill: var(--series-1); } .viz .bar.b { fill: var(--series-2); } .viz .bar.vis { fill: var(--series-2); }
 .viz .vis-mark { fill: var(--series-2); }
+/* the order the sections were read in */
+.viz .path-seg { fill: var(--series-1); }
+.viz .path-move { stroke-width: 2; }
+.viz .path-move.next { stroke: var(--series-1); opacity: .45; } .viz .path-move.back { stroke: var(--critical); stroke-width: 2.5; }
+.viz .path-move.ahead { stroke: var(--warning); stroke-width: 2.5; } .viz .path-move.return { stroke: var(--ink-3); stroke-dasharray: 3 2; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ink-2); margin-top: 4px; }
+.legend .lg { display: inline-block; width: 16px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
+.legend .lg.next { background: var(--series-1); opacity: .6; } .legend .lg.back { background: var(--critical); }
+.legend .lg.ahead { background: var(--warning); } .legend .lg.return { background: var(--ink-3); }
 .viz .spark-line { fill: none; stroke: var(--series-1); stroke-width: 1.5; } .viz .spark-dot { fill: var(--series-1); stroke: var(--surface); stroke-width: 2; }
 .viz-tip { position: fixed; z-index: 1000; background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 8px 10px; font-size: .82rem; max-width: 340px; pointer-events: none; }
 .viz-tip .tip-prev { color: var(--ink-2); margin-top: 4px; font-family: var(--serif); }
@@ -182,3 +191,7 @@ table.data.measures td:first-child { width: 24%; }
 table.data.measures td.num { width: 14%; white-space: nowrap; font-size: 1rem; }
 details.card > summary { cursor: pointer; }
 details.card[open] > summary { margin-bottom: 8px; }
+
+/* two charts side by side (marks by kind, by section), one under the other when narrow */
+.two-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px 28px; }
+.glance.row { align-items: center; gap: 12px; flex-wrap: wrap; }

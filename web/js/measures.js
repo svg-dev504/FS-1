@@ -19,68 +19,61 @@ const fmtPx = (v) => (v >= 10000 ? `${Math.round(v / 1000)}k px` : `${v ?? 0} px
 // key: field of the analysis summary; noun: what the number counts (shown
 // after it). explain(P): how it is counted (P: the analysis settings);
 // more(S, P): a second line from other fields of the same summary.
-// only: 'one' for measures of the card (one column), 'two' for measures of
-// what was on screen that stand in for them in two columns (no card).
+// only: 'card' for measures of the card (one column), 'screen' for measures of
+// what was on screen that stand in for them in two columns (no card). Which
+// one a reading has is decided by what was recorded (reading_basis): two-column
+// readings made before 4 Dec 2026 have the card.
 const n = (v) => v ?? 0;
 // "1 turn", "2 turns", "0 switches"
 export const plural = (word, v) => (v === 1 ? word : /(ch|sh|s|x)$/.test(word) ? `${word}es` : `${word}s`);
 const c = (v, word) => `${n(v)} ${plural(word, n(v))}`;
 const tie = (k) => (k > 1 ? ` (tied with ${k - 1} other ${plural('figure', k - 1)})` : '');
 export const MEASURES = [
-  // A. Document navigation and inspection
-  { key: 'moves', group: 'A', only: 'one', name: 'Moves between passages', noun: 'move',
-    explain: (P) => `Times the passage in focus changed to another one and stayed at least ${sec(P)} (scrolling past does not count). Figures, captions and tables count as passages here.`,
-    more: (S) => `${S.moves_per_min ?? '–'} per minute of reading · ${n(S.moves_next)} on to the next passage, ${n(S.moves_skip_ahead)} skipping ahead` },
-  { key: 'moves_back', group: 'A', only: 'one', name: 'Moves back', noun: 'move',
-    explain: () => 'Moves from a passage of text back to an earlier passage of text.',
-    more: (S) => `out of ${c(S.moves, 'move')}` },
-  { key: 'passage_rereads', group: 'A', only: 'one', name: 'Passages read again', noun: 'return visit',
-    explain: (P) => `Times they came back to a passage they had already read (each visit held at least ${sec(P)}).`,
-    more: (S) => `to ${n(S.passages_reread)} different ${plural('passage', n(S.passages_reread))} · passages read at all: ${n(S.passages_read)} of ${S.passages_total ?? '?'}` },
-  { key: 'screen_moves', group: 'A', only: 'two', name: 'Moves of the screen', noun: 'move',
-    explain: (P) => `Times the screen stopped at a new place and stayed there at least ${sec(P)}. Two columns have no card (which column is being read cannot be known), so moves are counted between screens.`,
-    more: (S) => `${S.screen_moves_per_min ?? '–'} per minute of reading · ${c(S.screen_moves_back, 'move')} back up the paper (more than a quarter of a screen) · passages on screen at all: ${n(S.passages_seen)} of ${S.passages_total ?? '?'}` },
-  { key: 'go_backs', group: 'A', name: 'Going back', noun: 'time',
-    explain: (P) => `Times they went back above the furthest place read so far, far enough that none of that screen was still in view, and stayed at least ${sec(P)} (by scrolling or with the list); it ends when they come back to that place.`,
-    more: (S) => (S.go_backs ? `${fmtDur((S.go_back_s || 0) * 1000)} in all · came back ${c(S.go_backs_returned, 'time')}` : '') },
-  { key: 'section_jumps', group: 'A', name: 'Jumps with the list of sections', noun: 'jump',
-    explain: () => 'Times they picked a section in the list beside the paper and went straight to it.',
-    more: (S) => (!S.section_jumps ? 'the list was not used' : `${n(S.section_jumps_back)} back to an earlier section, ${n(S.section_jumps_ahead)} ahead`) },
+  // A. Document navigation: the order of the sections
+  { key: 'in_order_share', group: 'A', name: 'Read in order', unit: '%',
+    explain: (P) => `Share of the changes of section that went on to the next section not read yet. A section counts as read once they spent at least ${sec(P)} in it (one column: a passage of it under the card; two columns: a screen it fills most of). 100% means read straight through.`,
+    more: (S) => (S.section_moves ? `${S.read_in_order ? 'yes, in order' : 'not in order'}: ${n(S.in_order_moves)} of ${c(S.section_moves, 'change')} of section · sections read: ${n(S.sections_read)} of ${S.sections_total ?? '?'}` : 'no change of section yet') },
+  { key: 'jumps', group: 'A', name: 'Jumps to another section', noun: 'jump',
+    explain: () => 'Changes of section that were not in order: back to an earlier section, ahead past sections not read yet, or on again to a section already read (after going back).',
+    more: (S) => (S.jumps ? `${n(S.jumps_back)} back · ${n(S.jumps_ahead)} ahead · ${n(S.jumps_return)} on again · ${n(S.jumps_list)} with the list of sections, ${n(S.jumps_scroll)} by scrolling` : '') },
+  { key: 'back_to_read', group: 'A', name: 'Going back to a section already read', noun: 'time',
+    explain: () => 'Jumps back to an earlier section they had already read.',
+    more: (S) => (S.back_to_read ? `${n(S.back_to_read_scroll)} by scrolling, ${n(S.back_to_read_list)} with the list of sections` : '') },
   { key: 'scroll_px', group: 'A', name: 'Scroll distance', unit: 'px',
     explain: () => 'How far the paper was scrolled, up and down added together (screen pixels).' },
-  { key: 'zoom_ops_page', group: 'A', name: 'Zooming the page', noun: 'zoom step',
-    explain: () => 'Times they made the whole paper larger or smaller (Ctrl + / −, Ctrl and the wheel, or the buttons).',
-    more: (S) => (S.zoom_ops_page ? `size changes added up: ${S.zoom_magnitude_page} (1 = twice or half the size)` : '') },
 
   // B. Text-figure navigation
-  { key: 'moves_to_figure', group: 'B', only: 'one', name: 'Text → figure', noun: 'move',
+  { key: 'moves_to_figure', group: 'B', only: 'card', name: 'Text → figure', noun: 'move',
     explain: () => 'Moves from a passage straight to a figure (or its caption).',
     more: (S) => `${n(S.moves_to_figure_mentioned)} of them from a passage that mentions that figure` },
-  { key: 'moves_to_text', group: 'B', only: 'one', name: 'Figure → text', noun: 'move',
+  { key: 'moves_to_text', group: 'B', only: 'card', name: 'Figure → text', noun: 'move',
     explain: () => 'Moves from a figure (or its caption) straight to a passage.',
     more: (S) => `${n(S.moves_to_text_mentioned)} of them to a passage that mentions that figure` },
-  { key: 'repeated_crossrefs', group: 'B', only: 'one', name: 'Repeated cross-referencing', noun: 'passage–figure pair',
+  { key: 'repeated_crossrefs', group: 'B', only: 'card', name: 'Repeated cross-referencing', noun: 'passage–figure pair',
     explain: () => 'Pairs of one passage and one figure they moved between, one straight after the other, at least twice (either way).',
     more: (S) => (S.repeated_crossrefs ? `${c(S.repeated_crossref_moves, 'move')} between them in all` : '') },
-  { key: 'go_backs_to_figure', group: 'B', only: 'two', name: 'Going back to a figure', noun: 'time',
-    explain: () => 'Times going back (above) brought a figure on screen that was not on the furthest screen read so far.',
+  { key: 'go_backs_to_figure', group: 'B', only: 'screen', name: 'Going back to a figure', noun: 'time',
+    explain: () => 'Times they scrolled back up above the furthest place read so far and that brought on screen a figure that was not on the furthest screen.',
     more: (S) => (S.go_backs_to_figure ? `to ${c(S.figures_gone_back_to, 'different figure')}` : '') },
-  { key: 'repeated_figure_go_backs', group: 'B', only: 'two', name: 'Repeated going back to a figure', noun: 'figure',
+  { key: 'repeated_figure_go_backs', group: 'B', only: 'screen', name: 'Repeated going back to a figure', noun: 'figure',
     explain: () => 'Figures they went back to at least twice: the two-column form of repeated cross-referencing.' },
-  { key: 'figure_view_returns', group: 'B', only: 'two', name: 'Figures back on screen', noun: 'return',
+  { key: 'figure_view_returns', group: 'B', only: 'screen', name: 'Figures back on screen', noun: 'return',
     explain: (P) => `Times a figure came on screen again after it had left it (at least half of it in view, each screen held at least ${sec(P)}).` },
-  { key: 'figure_view_s', group: 'B', only: 'two', name: 'Time with figures on screen', unit: 'dur',
+  { key: 'figure_view_s', group: 'B', only: 'screen', name: 'Time with figures on screen', unit: 'dur',
     explain: () => 'Time a figure was on screen (at least half of it in view), all figures together; time in the large viewer is counted below.',
     more: (S) => `figures on screen at all: ${n(S.figures_seen)} of ${n(S.figures_total)}` },
-  { key: 'figure_returns', group: 'B', only: 'one', name: 'Figures returned to', noun: 'return visit',
+  { key: 'figure_returns', group: 'B', only: 'card', name: 'Figures returned to', noun: 'return visit',
     explain: (P) => `Times a figure came into focus again after its first visit (each visit held at least ${sec(P)}).`,
     more: (S) => (S.most_returned ? `most: ${S.most_returned}, ${c(S.most_returned_n, 'return visit')}${tie(S.most_returned_tied)}` : '') },
-  { key: 'figure_focus_s', group: 'B', only: 'one', name: 'Time on figures', unit: 'dur',
+  { key: 'figure_focus_s', group: 'B', only: 'card', name: 'Time on figures', unit: 'dur',
     explain: () => 'Time with a figure (or its caption) in focus while reading, all figures together; time in the large viewer is counted below.',
     more: (S) => `figures read: ${n(S.figures_seen)} of ${n(S.figures_total)}` },
   { key: 'figure_viewer_opens', group: 'B', name: 'Figures enlarged', noun: 'enlargement',
     explain: () => 'Times they opened a figure in the large viewer to inspect it.',
     more: (S) => (S.figure_viewer_opens ? `${c(S.figures_enlarged, 'figure')} · ${fmtDur((S.figure_enlarged_s || 0) * 1000)} in the viewer · ${c(S.zoom_ops_figure, 'zoom step')} there` : '') },
+  { key: 'figure_zoom_ins', group: 'B', name: 'Zooming in on figures', noun: 'zoom-in',
+    explain: () => 'Times they made a figure larger in the large viewer (one pinch, wheel turn or button press, ending larger, counts once).',
+    more: (S) => (S.figure_zoom_ins ? `${c(S.zoom_ops_figure, 'zoom step')} in all, in and out` : '') },
   { key: 'table_viewer_opens', group: 'B', name: 'Tables enlarged', noun: 'enlargement',
     explain: () => 'Times they opened a table in the large viewer to inspect it.',
     more: (S) => (S.table_viewer_opens ? `${n(S.tables_enlarged)} of ${c(S.tables_total, 'table')} · ${fmtDur((S.table_enlarged_s || 0) * 1000)} in the viewer · ${c(S.zoom_ops_table, 'zoom step')} there` : `${c(S.tables_total, 'table')} in the paper`) },
@@ -89,6 +82,9 @@ export const MEASURES = [
   { key: 'active_min', group: 'C', name: 'Reading time', unit: 'min',
     explain: () => 'Time the paper was open, in view and in use, over all sittings. Time in other tabs, long spells without input, and quick scrolling past (screens held less than the settle time) are left out.',
     more: (S) => `paper open: ${n(S.sittings_min)} min in all` },
+  { key: 'avg_sitting_min', group: 'C', name: 'Reading time per sitting (average)', unit: 'min',
+    explain: () => 'Reading time divided by the number of sittings.',
+    more: (S) => (S.sittings > 1 ? `over ${c(S.sittings, 'sitting')}` : 'one sitting: the same as the reading time') },
   { key: 'sittings', group: 'C', name: 'Sittings', noun: 'sitting',
     explain: () => 'Separate times they opened the paper (closing it ends a sitting).',
     more: (S) => (S.sittings > 1 ? (S.same_day ? 'all on one day' : `over ${S.days} days`) : '') },
@@ -116,11 +112,13 @@ export function nameWithUnit(m, { csv = false } = {}) {
   return m.name.endsWith(')') ? `${m.name.slice(0, -1)}, ${u})` : `${m.name} (${u})`;   // "Time to resume (median, s)"
 }
 
-// Whether a measure applies to a reading in this layout.
-export const forLayout = (m, layout) => !m.only || (m.only === 'two' ? layout === 'two' : layout !== 'two');
+// Whether a reading has the card ('card') or only what was on screen ('screen').
+export const basisOf = (S) => S.reading_basis || (S.layout === 'two' ? 'screen' : 'card');
+// Whether a measure applies to a reading (S: its summary).
+export const applies = (m, S) => !m.only || m.only === basisOf(S);
 
 // A cell of the side-by-side table.
-export function fmtCell(m, S) { return forLayout(m, S.layout) ? fmtMeasure(m, S[m.key]) : "–"; }
+export function fmtCell(m, S) { return applies(m, S) ? fmtMeasure(m, S[m.key]) : "–"; }
 
 export function fmtMeasure(m, v) {
   if (v == null || Number.isNaN(v)) return '–';
@@ -138,7 +136,7 @@ export function glance(S) {
   const k = S.sittings || 0;
   return [S.layout === 'two' ? 'two columns' : S.layout === 'one' ? 'one column' : 'pages (earlier reader)',
     `${S.active_min ?? 0} min of reading in ${k} ${plural('sitting', k)}${k > 1 ? (S.same_day ? ' on one day' : ` over ${S.days} days`) : ''}`,
-    S.layout === 'two' ? `${S.passages_seen ?? 0} of ${S.passages_total ?? '?'} passages on screen` : `read ${S.passages_read ?? 0} of ${S.passages_total ?? '?'} passages`,
-    S.finished ? 'finished reading' : S.passages_read || S.passages_seen ? 'still reading' : 'not started',
+    `read ${S.sections_read ?? 0} of ${S.sections_total ?? '?'} sections`,
+    S.finished ? 'finished reading' : S.sections_read ? 'still reading' : 'not started',
     `${S.annotations ?? 0} ${plural('mark', S.annotations ?? 0)}`].join(' · ');
 }

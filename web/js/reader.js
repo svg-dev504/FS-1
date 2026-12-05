@@ -946,14 +946,14 @@ function fitViewer(logIt = true) {
 }
 // Continuous zoom gestures are logged as one operation (from -> to) after a pause.
 function zoomEvent(from, to, method, immediate = false) {
-  if (immediate) { logger?.log('zoom', V.block, { target: V.type, from: +(from / V.base).toFixed(3), to: +(to / V.base).toFixed(3), method }); return; }
+  if (immediate) { logger?.log('zoom', V.block, { target: V.type, from: +(from / (V.base || 1)).toFixed(3), to: +(to / (V.base || 1)).toFixed(3), method }); return; }
   if (V.zoomFrom === null) V.zoomFrom = from;
   V.zoomMethod = method;
   clearTimeout(V.zoomTimer);
   V.zoomTimer = setTimeout(flushZoom, 450);
 }
 function flushZoom() {
-  if (V && V.zoomFrom !== null && Math.abs(V.zoomFrom - V.scale) > 1e-3) logger?.log('zoom', V.block, { target: V.type, from: +(V.zoomFrom / V.base).toFixed(3), to: +(V.scale / V.base).toFixed(3), method: V.zoomMethod });
+  if (V && V.zoomFrom !== null && Math.abs(V.zoomFrom - V.scale) > 1e-3) logger?.log('zoom', V.block, { target: V.type, from: +(V.zoomFrom / (V.base || 1)).toFixed(3), to: +(V.scale / (V.base || 1)).toFixed(3), method: V.zoomMethod });
   if (V) V.zoomFrom = null;
 }
 function zoomAt(factor, cx, cy, method) {

@@ -393,6 +393,67 @@ export function screensOf(events, pi, settleMs, sittingOf) {
   return { vvisits, screens, moves, back, goBacks, onScreen, secMs, seen };
 }
 
+// The order the sections were read in. A step is a stretch spent in one
+// section: with the card, the passages held in focus at least settle_ms; with
+// no card (two columns), the screens held at least settle_ms, each counted for
+// the section that takes most of the screen's height. Steps in a row in the
+// same section are one. Only sections with passages of their own count.
+// Every change of section is one of:
+//   next    on to a section not read yet, passing over no section left unread
+//           (reading in order)
+//   ahead   on to a section not read yet, passing over sections not read yet
+//   back    to an earlier section (read_before: it had been read already)
+//   return  on again to a later section that had been read already
+// A section is read once a step was spent in it (in two columns: once it was
+// on a screen held at least settle_ms). via: 'list' when a section was picked
+// in the list of sections between the two steps (from 1.5 s before the first
+// ends to 1 s after the second starts), otherwise 'scroll'.
+export function sectionOrder(events, pi, moves, screens) {
+  const order = new Map();
+  for (const b of pi.blocks) { const sid = b.section ?? null; if (sid !== null && !order.has(sid)) order.set(sid, order.size); }
+  const list = [...order.keys()];
+  const secOf = new Map(pi.blocks.map((b) => [b.id, b.section ?? null]));
+  const basis = moves.length ? 'card' : screens.length ? 'screen' : null;
+  const steps = [];
+  if (basis === 'card') {
+    for (const x of moves) steps.push({ section: x.section ?? null, start: x.start, end: x.end, active_ms: x.active_ms, sitting: x.sitting, seen: [x.section ?? null] });
+  } else if (basis === 'screen') {
+    for (const sc of screens) {
+      const by = new Map();
+      for (const [id, w] of sc.weights) { const sid = secOf.get(id) ?? null; if (order.has(sid)) by.set(sid, (by.get(sid) || 0) + w); }
+      let top = null;
+      for (const [sid, w] of by) if (top === null || w > by.get(top)) top = sid;
+      steps.push({ section: top, start: sc.start, end: sc.end, active_ms: sc.active_ms, sitting: sc.sitting, seen: sc.units.map((id) => secOf.get(id) ?? null) });
+    }
+  }
+  const picks = events.filter((e) => e.type === 'section_jump').map((e) => e.t_client);
+  const seen = new Set(), runs = [], changes = [];
+  for (const st of steps) {
+    if (!order.has(st.section)) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.section === st.section) {
+      last.end = st.end; last.active_ms += st.active_ms;
+    } else {
+      if (last) {
+        const oa = order.get(last.section), ob = order.get(st.section), before = seen.has(st.section);
+        let kind, skipped = 0;
+        if (ob < oa) kind = 'back';
+        else if (before) kind = 'return';
+        else {
+          for (let k = oa + 1; k < ob; k++) if (!seen.has(list[k])) skipped += 1;
+          kind = skipped ? 'ahead' : 'next';
+        }
+        const via = picks.some((t) => t >= last.end - 1500 && t <= st.start + 1000) ? 'list' : 'scroll';
+        changes.push({ t: st.start, sitting: st.sitting, from: last.section, to: st.section, kind, read_before: before, skipped, via });
+      }
+      runs.push({ section: st.section, start: st.start, end: st.end, active_ms: st.active_ms, sitting: st.sitting });
+    }
+    for (const sid of st.seen) if (order.has(sid)) seen.add(sid);
+  }
+  for (const r of runs) r.active_ms = pyRound(r.active_ms);
+  return { basis, runs, changes, n_sections: order.size };
+}
+
 const isInteraction = (e) => !NON_INTERACTION.has(e.type) && e.type !== 'session_start'
   && !(e.type === 'page' && AUTO.has((e.data || {}).method));
 
@@ -547,6 +608,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
       const target = d.target === 'figure' || d.target === 'table' ? d.target : 'page';
       m.add(`zoom_ops_${target}`); m.add(`zoom_magnitude_${target}`, mag);
       if (target !== 'page') figZooms.add(e.block_id);
+      if (target !== 'page' && Number.isFinite(d.from) && Number.isFinite(d.to) && d.to > d.from) m.add(`zoom_in_${target}`);
       zooms.push({ t: e.t_client, block: e.block_id ?? null, target, from: frm, to });
     } else if (e.type === 'search_query') m.add('searches');
     else if (e.type === 'ref_click') m.add('ref_clicks');
@@ -608,6 +670,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   const sittingList = sittingsOf(events, timeVisits);
   const S = screensOf(events, pi, P.settle_ms, new Map(sittingList.map((s) => [s.session, s.n])));
   const moves = traversal(events, pi, pvisits, P.settle_ms, new Map(sittingList.map((s) => [s.session, s.n])));
+  const SO = sectionOrder(events, pi, moves, S.screens);
   const names = unitNames(pi);
   for (const x of moves) {
     if (MOVE_COUNTS[x.move]) m.add(MOVE_COUNTS[x.move]);
@@ -712,7 +775,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   const nonzero = [...dwellPage.values()].filter((v) => v > 0);
   const med = (xs) => { const v = median(xs); return v === null ? null : r1(v); };
   const summary = {
-    layout: paged ? (events.some((e) => e.type === 'session_start' && (e.data || {}).layout === 'two') ? 'two' : 'pages') : 'one',
+    layout: events.some((e) => e.type === 'session_start' && (e.data || {}).layout === 'two') ? 'two' : paged ? 'pages' : 'one',
     n_pages: ifPaged(nPages), pages_seen: ifPaged(seen.size), coverage: nPages ? r3(seen.size / nPages) : null,
     page_turns: ifPaged(m.get('page_turns')), forward_turns: ifPaged(m.get('forward_turns')), backward_turns: ifPaged(m.get('backward_turns')),
     page_jumps: ifPaged(m.get('page_jumps')), turns_per_min: paged && activeMs ? r1(m.get('page_turns') / (activeMs / 60000)) : null,
@@ -763,6 +826,8 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     go_backs_to_figure: S.goBacks.filter((g) => g.figures.length).length,
     figures_gone_back_to: figures.filter((f) => f.go_backs).length, repeated_figure_go_backs: figures.filter((f) => f.go_backs >= 2).length,
     figure_view_s: r1(figures.reduce((t, f) => t + f.view_ms, 0) / 1000), figure_view_returns: figures.reduce((t, f) => t + f.view_returns, 0),
+    ...orderSummary(SO), avg_sitting_min: sittings.length ? r1(activeMs / sittings.length / 60000) : null,
+    figure_zoom_ins: m.get('zoom_in_figure'), table_zoom_ins: m.get('zoom_in_table'),
   };
   const round = (c) => Object.fromEntries([...c].map(([k, v]) => [String(k), pyRound(v)]));
   const episodes = [...crossrefs, ...crossPassage.map((c) => ({ ...c })), ...S.goBacks.map((g) => ({ ...g })), ...lbs, ...rereads, ...brks, ...longPauses].sort((a, b) => (a.start || 0) - (b.start || 0));
@@ -780,5 +845,23 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     pauses, resumptions, zooms, episodes, moves, jumps,
     screens: S.screens.map((s) => pick(s, ['start', 'end', 'active_ms', 'sitting', 'y', 'h', 'top', 'section', 'units', 'figures', 'tables'])),
     go_backs: S.goBacks.map((g) => ({ ...g })),
+    section_runs: SO.runs, section_moves: SO.changes,
+  };
+}
+
+// The order measures, from sectionOrder.
+function orderSummary(SO) {
+  const ch = SO.changes, jumps = ch.filter((c) => c.kind !== 'next');
+  const n = (f) => ch.filter(f).length;
+  const inOrder = n((c) => c.kind === 'next');
+  return {
+    reading_basis: SO.basis, sections_total: SO.n_sections, sections_read: new Set(SO.runs.map((r) => r.section)).size,
+    section_moves: ch.length, in_order_moves: inOrder, in_order_share: ch.length ? r3(inOrder / ch.length) : null,
+    read_in_order: ch.length ? inOrder === ch.length : null,
+    jumps: jumps.length, jumps_back: n((c) => c.kind === 'back'), jumps_ahead: n((c) => c.kind === 'ahead'), jumps_return: n((c) => c.kind === 'return'),
+    jumps_list: jumps.filter((c) => c.via === 'list').length, jumps_scroll: jumps.filter((c) => c.via === 'scroll').length,
+    back_to_read: n((c) => c.kind === 'back' && c.read_before),
+    back_to_read_scroll: n((c) => c.kind === 'back' && c.read_before && c.via === 'scroll'),
+    back_to_read_list: n((c) => c.kind === 'back' && c.read_before && c.via === 'list'),
   };
 }

@@ -47,3 +47,16 @@ export async function compare(params) {
   const paper = await loadPaper(PAPER);
   return people.map((p) => ({ participant: p.user_id, code: p.code, paper_id: PAPER, condition: 'A', status: 'reading', ...analyse(eventsOf(p.user_id), paper, params, {}, []).summary }));
 }
+
+// The per-paper download builds the same files as the real one; here they are
+// kept in window.__paperExport (name -> text) instead of being saved.
+export async function exportPaperAnalysis(pid, paperId, params) {
+  const { paperFiles } = await import('/web/js/exportfiles.js');
+  const paper = await loadPaper(paperId);
+  const ev = eventsOf(pid);
+  const R = analyse(ev, paper, params, {}, []);
+  const names = blockNames(paper);
+  const out = paperFiles({ R, paper, all: ev.map((e) => ({ paper_id: paperId, t_server: new Date(e.t_client).toISOString(), ...e })), marks: [], namesOf: () => names, labelOf: () => null, params });
+  window.__paperExport = Object.fromEntries([...out.files, ['summary.txt', out.lines.join('\n')]]);
+  return Object.keys(window.__paperExport);
+}
