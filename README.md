@@ -83,10 +83,15 @@ first part keeps the block's id.
   PDF) one under
   the other, scaled to the window. Every passage, caption, table, equation and
   figure of the web version is found on the PDF's pages by its words
-  (`web/js/pdfmap.js`; a figure is the picture above or below its caption;
-  a display equation, whose symbols the PDF spells otherwise, is what the
-  page prints between the passage before it and the passage after it, and
-  equations in a row are told apart by the widest gaps between their lines), so
+  (`web/js/pdfmap.js`), and then fitted to what the page actually prints and
+  draws (`fitPrinted`): a table is one box around all of it (its rules and
+  every cell, the caption included); a figure is the pictures, plot lines and
+  labels the page draws next to its caption, in the caption's column or across
+  the page when the caption is (cut to what is visible of each picture); a
+  display equation, whose symbols the PDF spells otherwise, is the printed
+  lines between the passage before it and the passage after it that are not
+  lines of text, one box per printed line, and equations in a row are told
+  apart by their numbers (else by the widest gaps between their lines), so
   marks can be made on it and a click on a figure opens the viewer. The PDF is kept with the paper when it is added
   (`paper.pdf`; papers added before this are given theirs the next time they
   are added to someone, and until then the reader takes it from arXiv). If the
@@ -121,21 +126,27 @@ first part keeps the block's id.
   opens step 2, marking: the same paper in the same layout, with an orange frame,
   a toolbox at the top in two groups — **Mark**: *Words* (select words or lines),
   *Whole passage* (click a paragraph, an equation or a table), *Part of a figure*
-  (draw a box), *Whole figure* (click it; clicking a figure with *Words* or
-  *Part of a figure* also offers *Mark the whole figure*); **Note**: *On words*
+  (draw a box on a figure, a table or an equation), *Whole figure* (click it;
+  clicking a figure with *Words* or *Part of a figure* also offers *Mark the
+  whole figure*); **Note**: *On words*
   (select words, then write) and *On a passage* (click it) — and a tutorial with
   a step for every tool, which can be skipped. Each mark gets a kind of
   difficulty (hard to understand, too dense, …). A highlight is drawn as boxes
   behind the lines it covers, between the lines of text, never inside the
   words, so inline symbols and names keep their layout. An equation on a line
   of its own is marked whole, never word by word (its text cannot be
-  selected; clicking it with *Words* offers *Mark the whole equation*). What
+  selected; clicking it with *Words* offers *Mark the whole equation*). In a
+  table, *Words* and *On words* take a box dragged over the cells meant (a row,
+  a column or a block of them): the words and symbols inside it are marked,
+  one box per cell line, and the box is kept with the mark. What
   each mark says is written in a margin to the right of the page, level with
   the mark, with the sticky notes; nothing is written on the text. Hovering a
   label outlines its mark; clicking it opens the mark's menu. The progress bar stays at the top. Clicking
   a mark offers **Adjust** (drag the ends of a highlight; move or resize a box —
-  a whole figure or table becomes a box that can be shrunk; move a whole-passage
-  mark to another passage), **Change what it says** and **Delete**. An adjusted
+  a whole figure, table or equation becomes a box that can be shrunk, and on
+  the PDF pages grown past it up to the edge of the page; a mark on table cells
+  moves or resizes its box and takes the cells now inside it; move a
+  whole-passage mark to another passage), **Change what it says** and **Delete**. An adjusted
   mark is saved anew and the old one kept as deleted. Nothing is
   logged while marking — only the marks are saved. *I have finished marking*
   ends the paper. The researcher sees the marks on the **annotated copy**:
@@ -205,7 +216,8 @@ cd tests\js; npm install; node pdfmap_check.mjs                    # passages fo
 ```
 `pdfmap_check.mjs` needs arXiv's web page in `tests/js/arxiv_pages/<id>.html`
 and the PDF in `tests/js/arxiv_pdfs/<id>.pdf` (not committed); with `--show` it
-lists where every unit was placed. The test reader uses a PDF saved there, else
+lists where every unit was placed. It fails if a table, figure or equation
+lies on top of another unit. The test reader uses a PDF saved there, else
 arXiv's.
 The reader can be tried without signing in: run `.venv\Scripts\python.exe scripts\dev_server.py 8767 .`
 and open `http://localhost:8767/tests/reader/read.html?paper=2312.00752` (add

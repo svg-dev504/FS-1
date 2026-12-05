@@ -175,6 +175,8 @@ body.annotating .blk { isolation: isolate; }
 .ann-hl.adjusting { background: color-mix(in srgb, var(--mark) 35%, transparent); box-shadow: none; }
 /* the PDF while marking: its words as clear text over the page, the marks under them */
 .pg.pdf .pdf-marks { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
+.pg.pdf .pdf-eqframe { position: absolute; pointer-events: none; box-sizing: border-box; }
+.pg.pdf .pdf-eqframe > .ann-region, .pg.pdf .pdf-eqframe > .adj-box { pointer-events: auto; }
 .pg.pdf .pdf-marks .ann-hl { z-index: auto; }
 .pg.pdf .tl { position: absolute; inset: 0; z-index: 2; line-height: 1; }
 .pg.pdf .tl span { position: absolute; white-space: pre; color: transparent; transform-origin: 0 0; font-family: sans-serif; cursor: text; }
@@ -183,6 +185,7 @@ body.annotating .blk[data-type=equation], body.annotating .blk[data-type=equatio
 body.annotating[data-tool=text] .blk[data-type=equation], body.annotating[data-tool=noteword] .blk[data-type=equation] { cursor: pointer; }
 .pg.pdf .tl span::selection { background: rgba(47, 93, 138, .32); color: transparent; }
 body.annotating:not([data-tool=text]):not([data-tool=noteword]):not([data-tool=adjust]) .pg.pdf .tl { pointer-events: none; }
+body[data-adjust=box] .pg.pdf .tl { pointer-events: none; }
 .pg.pdf .blk.pdfbox.ann-block { background: color-mix(in srgb, var(--c) 22%, transparent); box-shadow: inset 3px 0 0 var(--c); mix-blend-mode: multiply; }
 .ann-region { position: absolute; border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); border-radius: 3px; cursor: pointer; z-index: 2; }
 .blk.ann-block { background: color-mix(in srgb, var(--c) 12%, transparent); border-left-color: var(--c) !important; }
@@ -208,14 +211,15 @@ body[data-tool=adjust] .blk { cursor: pointer; }
 .blk.adj-target { outline: 3px solid var(--mark); outline-offset: 2px; }
 .region-draw { position: absolute; border: 2px dashed var(--accent); background: rgba(47,93,138,.12); pointer-events: none; z-index: 5; }
 body.annotating[data-tool=region] .blk :is(img, svg, .ltx_tabular, table) { cursor: crosshair; }
+body.annotating:is([data-tool=text], [data-tool=noteword]) .blk[data-type=table] :is(.ltx_tabular, table) { cursor: crosshair; -webkit-user-select: none; user-select: none; }
 body.annotating[data-tool=region] .blk :is(img, svg, .ltx_tabular, table):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
 /* what each tool works on, when the pointer is over it */
 body.annotating[data-tool=passage] .blk { cursor: pointer; }
 body.annotating[data-tool=passage] .blk:hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
 body.annotating[data-tool=figure] .blk:is([data-type=figure], [data-type=table], [data-type=algorithm]) { cursor: pointer; }
 body.annotating[data-tool=figure] .blk:is([data-type=figure], [data-type=table], [data-type=algorithm]):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
-body.annotating[data-tool=region] .pdfbox:is([data-type=figure], [data-type=table], [data-type=algorithm]) { cursor: crosshair; }
-body.annotating[data-tool=region] .pdfbox:is([data-type=figure], [data-type=table], [data-type=algorithm]):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
+body.annotating[data-tool=region] .pdfbox:is([data-type=figure], [data-type=table], [data-type=algorithm], [data-type=equation]) { cursor: crosshair; }
+body.annotating[data-tool=region] .pdfbox:is([data-type=figure], [data-type=table], [data-type=algorithm], [data-type=equation]):hover { outline: 2px dashed var(--mark); outline-offset: 2px; }
 body.annotating[data-tool=text] .blk[data-type=figure] img { cursor: pointer; }
 body.annotating[data-tool=note] .blk, body.annotating[data-tool=note] .sec-h { cursor: copy; }
 body.annotating[data-tool=note] :is(.blk, .sec-h):hover { background: color-mix(in srgb, var(--note) 22%, transparent); }

@@ -6,13 +6,13 @@
 // it was typeset. Its words are matched to each unit's words: a unit is placed
 // where runs of four of its words in a row appear in the PDF, in reading
 // order, so text that the PDF puts elsewhere (a figure placed at the top of the
-// next page, a footnote) does not break a passage. A figure is the space just
-// above its caption, narrowed to what the page draws there (fitFigures). A
-// display equation is not placed by its words (its symbols are spelled
-// otherwise in the PDF): it is what the page prints between the passage
-// before it and the passage after it (fitEquations). A unit whose words are
-// not found gets a thin place right after the unit before it, so it can still
-// be reached.
+// next page, a footnote) does not break a passage. Then what the page prints
+// decides the rest (fitPrinted): a table is one box around all of it, a
+// figure is what is drawn next to its caption, and a display equation (whose
+// symbols the PDF spells otherwise) is the printed lines between the passage
+// before it and the passage after it that are not lines of text. A unit whose
+// words are not found gets a thin place right after the unit before it, so it
+// can still be reached.
 // Nothing here draws or fetches: it runs in the browser and in the tests.
 
 // A word as it is compared: letters and digits only, lower case
@@ -90,207 +90,472 @@ export function columnsOf(pagesWords, widths) {
 }
 
 // What a PDF page draws besides text (pictures, and the lines and shapes of
-// plots and diagrams), as boxes in the same pixels as pageWords.
+// plots and diagrams), as boxes in the same pixels as pageWords, each cut to
+// what is visible of it (a picture larger than its frame is clipped by it).
+// Paths that only clip are not drawn and are left out.
 // fnArray/argsArray: page.getOperatorList(); OPS: the library's operator codes.
 export function pageGraphics({ fnArray, argsArray }, OPS, toView, page) {
   const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3],
     m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
-  let ctm = [1, 0, 0, 1, 0, 0];
+  let ctm = [1, 0, 0, 1, 0, 0], clip = null, clipNext = false, lastPath = null;
   const stack = [], out = [];
-  const add = (x0, y0, x1, y1) => {
+  const boxOf = (x0, y0, x1, y1) => {
     const pts = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => toView(ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]));
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    out.push({ page, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+    const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
   };
+  const cut = (b, c) => (c ? { x0: Math.max(b.x0, c.x0), y0: Math.max(b.y0, c.y0), x1: Math.min(b.x1, c.x1), y1: Math.min(b.y1, c.y1) } : b);
+  const add = (b) => { const v = cut(b, clip); if (v.x1 >= v.x0 && v.y1 >= v.y0) out.push({ page, ...v }); };
+  const PAINTS = [OPS.stroke, OPS.closeStroke, OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke];
   for (let i = 0; i < fnArray.length; i++) {
     const f = fnArray[i], a = argsArray[i];
-    if (f === OPS.save) stack.push(ctm);
-    else if (f === OPS.restore) ctm = stack.pop() || ctm;
+    if (f === OPS.save) stack.push([ctm, clip]);
+    else if (f === OPS.restore) [ctm, clip] = stack.pop() || [ctm, clip];
     else if (f === OPS.transform) ctm = mul(ctm, a);
-    else if (f === OPS.paintFormXObjectBegin) { stack.push(ctm); if (a?.[0]) ctm = mul(ctm, a[0]); }
-    else if (f === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
-    else if (f === OPS.paintImageXObject || f === OPS.paintInlineImageXObject || f === OPS.paintImageMaskXObject
-      || f === OPS.paintImageXObjectRepeat || f === OPS.paintSolidColorImageMask) add(0, 0, 1, 1);
+    else if (f === OPS.paintFormXObjectBegin) {
+      stack.push([ctm, clip]);
+      if (a?.[0]) ctm = mul(ctm, a[0]);
+      const bb = a?.[1];
+      if (bb && bb.length === 4) clip = cut(boxOf(bb[0], bb[1], bb[2], bb[3]), clip);
+    } else if (f === OPS.paintFormXObjectEnd) [ctm, clip] = stack.pop() || [ctm, clip];
+    else if (f === OPS.clip || f === OPS.eoClip) {
+      // the clipping path comes just before (older versions) or just after
+      if (lastPath === i - 1 && argsArray[i - 1]) { const mm = argsArray[i - 1][argsArray[i - 1].length - 1]; if (mm?.length === 4) clip = cut(boxOf(mm[0], mm[1], mm[2], mm[3]), clip); }
+      else clipNext = true;
+    } else if (f === OPS.paintImageXObject || f === OPS.paintInlineImageXObject || f === OPS.paintImageMaskXObject
+      || f === OPS.paintImageXObjectRepeat || f === OPS.paintSolidColorImageMask) add(boxOf(0, 0, 1, 1));
     else if (f === OPS.constructPath) {
       const mm = a?.[a.length - 1];
-      if (mm && mm.length === 4 && Number.isFinite(mm[0]) && mm[2] >= mm[0]) add(mm[0], mm[1], mm[2], mm[3]);
+      const ok = mm && mm.length === 4 && Number.isFinite(mm[0]) && mm[2] >= mm[0];
+      if (ok && clipNext) clip = cut(boxOf(mm[0], mm[1], mm[2], mm[3]), clip);
+      // painted, not only a clipping path (the painting operator is its first argument in newer versions)
+      const paints = typeof a?.[0] === 'number' ? PAINTS.includes(a[0]) : fnArray[i + 1] !== OPS.clip && fnArray[i + 1] !== OPS.eoClip && fnArray[i + 1] !== OPS.endPath;
+      if (ok && paints && !clipNext) add(boxOf(mm[0], mm[1], mm[2], mm[3]));
+      clipNext = false;
+      lastPath = i;
     }
   }
   return out;
 }
 
-// A figure's place is first the whole space next to its caption (placeUnits).
-// With what the page draws (pageGraphics, Map page -> boxes), it is narrowed to
-// the pictures and lines in that space and the labels just around them, so it
-// leaves out text that is not the figure (a paper's title and authors above a
-// figure on the first page).
-export function fitFigures(regions, units, words, graphics) {
-  const capOf = new Map(units.filter((u) => u.type === 'caption' && u.of).map((u) => [u.of, u]));
-  const wordBoxes = words.flatMap((x) => x.boxes);
-  for (const u of units) {
-    if (u.type !== 'figure') continue;
-    const r = regions.get(u.index)?.[0];
-    const cap = capOf.get(u.id) && regions.get(capOf.get(u.id).index)?.find((x) => x.page === r?.page);
-    if (!r || r.guessed || !cap) continue;
-    const inside = (b) => b.page === r.page && b.x0 >= r.x0 - 3 && b.x1 <= r.x1 + 3 && b.y0 >= r.y0 - 3 && b.y1 <= r.y1 + 3 && (b.x1 - b.x0 > 1 || b.y1 - b.y0 > 1);
-    const g = (graphics.get(r.page) || []).filter(inside);
-    if (!g.length) continue;
-    const near = wordBoxes.filter(inside);
-    let top = Math.min(...g.map((b) => b.y0)), bottom = Math.max(...g.map((b) => b.y1));
-    // labels above or below the drawing (a heading over a column of pictures)
-    for (let moved = true; moved;) {
-      moved = false;
-      for (const b of near) {
-        if (b.y0 < top && b.y1 >= top - 8) { top = b.y0; moved = true; }
-        if (b.y1 > bottom && b.y0 <= bottom + 8) { bottom = b.y1; moved = true; }
-      }
-    }
-    // only the side away from the caption moves: the figure still reaches its caption
-    const above = r.y1 <= cap.y0 + 1;
-    regions.set(u.index, [{ ...r, ...(above ? { y0: Math.max(r.y0, top - 3) } : { y1: Math.min(r.y1, bottom + 3) }) }]);
-  }
+// What the page prints decides where tables, figures and display equations
+// are; their words alone do not. Run after placeUnits, with every page's
+// glyphs (pageWords(...) of each page, symbols too) and what each page draws
+// (Map page -> pageGraphics(...)):
+//   tables: one box around the whole table (its rules and every cell);
+//   figures: the pictures, lines and labels drawn next to their caption, in
+//     the caption's column (or across the page when the caption is);
+//   display equations: the printed lines that are not lines of text, between
+//     the passage before and the passage after, one box per printed line.
+// Words printed inside one of these then belong to it (owner), and a passage
+// that had taken a few of them gets its boxes again without them.
+export function fitPrinted(regions, units, words, owner, pagesWords, graphics = new Map()) {
+  const P = paperFrame(pagesWords);
+  fitTables(regions, units, words, owner, P, graphics);
+  fitFigures(regions, units, words, owner, P, graphics);
+  fitEquations(regions, units, words, owner, P, graphics);
   return regions;
 }
 
-// Display equations. Each run of equations in a row is placed on what the
-// page prints (every glyph, and the strokes of fraction bars and roots when
-// graphics are given) between the passage before it and the passage after it,
-// in their column; when those two are in different columns or pages, below
-// the one and above the other. What belongs to another unit (a figure, a
-// caption) is left out. The printed lines are told apart into the equations
-// of the run by the widest gaps between them. Words inside an equation then
-// belong to it (owner), so they can be selected and marked.
-// pagesWords: pageWords(...) of each page (all glyphs, symbols too);
-// graphics: Map page -> pageGraphics(...), optional.
-export function fitEquations(regions, units, words, owner, pagesWords, graphics = new Map()) {
-  const isEq = (u) => u.type === 'equation';
-  const solid = (r) => r && !r.guessed && !r.estimated && !r.fitted;
-  const pageInfo = pagesWords.map((ws) => {
+const FLOAT = new Set(['figure', 'caption', 'table', 'algorithm']);
+const solid = (r) => r && !r.guessed && !r.estimated;
+const mid = (b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+const within = (b, r, pad = 0) => { const [x, y] = mid(b); return b.page === r.page && x >= r.x0 - pad && x <= r.x1 + pad && y >= r.y0 - pad && y <= r.y1 + pad; };
+const union = (bs, page) => ({ page, x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)) });
+
+// Each page's text area and middle, and whether the paper is in two columns.
+// Left and right are the paper's usual ones (a page that holds only a figure
+// has a narrow caption, not narrow margins).
+function paperFrame(pagesWords) {
+  const ext = pagesWords.map((ws) => (ws.length ? { x0: Math.min(...ws.map((w) => w.x0)), x1: Math.max(...ws.map((w) => w.x1)) } : null)).filter(Boolean);
+  const median = (xs) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+  const X0 = median(ext.map((e) => e.x0)), X1 = median(ext.map((e) => e.x1));
+  const pages = pagesWords.map((ws) => {
     if (!ws.length) return null;
-    const x0 = Math.min(...ws.map((w) => w.x0)), x1 = Math.max(...ws.map((w) => w.x1));
-    return { x0, x1, mid: (x0 + x1) / 2, y0: Math.min(...ws.map((w) => w.y0)), y1: Math.max(...ws.map((w) => w.y1)) };
+    const x0 = Math.min(X0, ...ws.map((w) => w.x0)), x1 = Math.max(X1, ...ws.map((w) => w.x1));
+    return { x0, x1, mid: (X0 + X1) / 2, y0: Math.min(...ws.map((w) => w.y0)), y1: Math.max(...ws.map((w) => w.y1)) };
   });
-  // the column a box is in: left, right, or across the page
-  const colOf = (r) => {
-    const P = pageInfo[r.page];
-    if (!P) return { x0: r.x0, x1: r.x1 };
-    if (r.x1 <= P.mid + 6) return { x0: P.x0 - 2, x1: P.mid };
-    if (r.x0 >= P.mid - 6) return { x0: P.mid, x1: P.x1 + 2 };
-    return { x0: P.x0 - 2, x1: P.x1 + 2 };
+  const two = columnsOf(pagesWords, pages.map((f) => (f ? f.x0 + f.x1 : 612))) === 2;
+  return { pages, two, glyphs: pagesWords };
+}
+
+// The column a box is in on its page: left, right, or the whole width (a
+// box across the middle, or any box of a paper in one column).
+function columnOf(P, r) {
+  const F = P.pages[r.page];
+  if (!F) return { x0: r.x0, x1: r.x1 };
+  if (P.two && r.x1 <= F.mid + 6) return { x0: F.x0 - 4, x1: F.mid };
+  if (P.two && r.x0 >= F.mid - 6) return { x0: F.mid, x1: F.x1 + 4 };
+  return { x0: F.x0 - 4, x1: F.x1 + 4 };
+}
+
+// A passage's boxes again, from the words it still has.
+function reboxTextUnits(regions, units, words, owner, changed) {
+  for (const ui of changed) {
+    const u = units.find((x) => x.index === ui);
+    if (!u || FLOAT.has(u.type) || u.type === 'equation') continue;
+    const mine = [];
+    owner.forEach((o, p) => { if (o === ui) mine.push(...words[p].boxes); });
+    if (mine.length) regions.set(ui, boxesOf(mine));
+  }
+}
+
+// The words printed inside a unit's boxes are its words.
+function claimWords(regions, units, words, owner, ui, boxes, keep = () => false) {
+  const changed = new Set();
+  words.forEach((w, p) => {
+    if (owner[p] === ui || !w.boxes.every((b) => boxes.some((r) => within(b, r, 1)))) return;
+    if (owner[p] >= 0 && keep(owner[p])) return;
+    if (owner[p] >= 0) changed.add(owner[p]);
+    owner[p] = ui;
+  });
+  reboxTextUnits(regions, units, words, owner, changed);
+}
+
+// A table: its words are placed by placeUnits, a box per run of lines (the
+// heading row, the body, the caption). It is one box: around all of them on
+// the page that holds most of it, the rules drawn along it, and whatever else
+// is printed inside.
+function fitTables(regions, units, words, owner, P, graphics) {
+  for (const u of units) {
+    if (u.type !== 'table' && u.type !== 'algorithm') continue;
+    const rs = (regions.get(u.index) || []).filter(solid);
+    if (!rs.length) continue;
+    const byPage = new Map();
+    for (const r of rs) byPage.set(r.page, [...(byPage.get(r.page) || []), r]);
+    const size = (xs) => xs.reduce((s, r) => s + (r.x1 - r.x0) * (r.y1 - r.y0), 0);
+    const [page, onPage] = [...byPage].reduce((x, y) => (size(y[1]) > size(x[1]) ? y : x));
+    // the boxes that lie together (a stray match further down the page is not the table)
+    onPage.sort((x, y) => x.y0 - y.y0);
+    const runs = [[onPage[0]]];
+    for (const r of onPage.slice(1)) { const g = runs[runs.length - 1]; if (r.y0 - Math.max(...g.map((q) => q.y1)) < 40) g.push(r); else runs.push([r]); }
+    let box = union(runs.reduce((x, y) => (size(y) > size(x) ? y : x)), page);
+    const col = columnOf(P, box);
+    const others = [];
+    for (const [ui, xs] of regions) if (ui !== u.index) for (const r of xs) if (solid(r) && r.page === page && r.x1 - r.x0 > 0.25 * (col.x1 - col.x0)) others.push(r);
+    const free = (b) => !others.some((r) => within(b, r));
+    const drawn = (graphics.get(page) || []).filter((g) => g.x1 - g.x0 <= col.x1 - col.x0 + 8 && g.y1 - g.y0 < 0.8 * (P.pages[page]?.y1 || 800) && free(g));
+    const glyphs = (P.glyphs[page] || []).filter(free);
+    // grow by the rules along it and the cells printed next to it
+    for (let grown = true; grown;) {
+      grown = false;
+      for (const b of [...drawn, ...glyphs]) {
+        const [x] = mid(b);
+        if (x < col.x0 || x > col.x1 || within(b, box)) continue;
+        const across = Math.min(b.x1, box.x1) - Math.max(b.x0, box.x0) > 0.5 * Math.min(b.x1 - b.x0, box.x1 - box.x0);
+        const near = b.y1 >= box.y0 - 6 && b.y0 <= box.y1 + 6;
+        if (across && near) { box = union([box, b], page); grown = true; }
+      }
+    }
+    const fitted = { ...box, fitted: true };
+    regions.set(u.index, [fitted]);
+    claimWords(regions, units, words, owner, u.index, [fitted], (o) => FLOAT.has(units.find((x) => x.index === o)?.type));
+  }
+}
+
+// A figure: what the page draws next to its caption (pictures, the lines of
+// plots and diagrams, and the labels among them), in the caption's column or
+// across the page when the caption is across it; above the caption, or below
+// it when nothing is drawn above. Passages and other floats bound it.
+function fitFigures(regions, units, words, owner, P, graphics) {
+  const capOf = new Map(units.filter((u) => u.type === 'caption' && u.of).map((u) => [u.of, u]));
+  const top = textTop(words), bottom = textBottom(words);
+  for (const u of units) {
+    if (u.type !== 'figure') continue;
+    const cu = capOf.get(u.id);
+    const capRs = cu ? (regions.get(cu.index) || []).filter(solid) : [];
+    if (!capRs.length) continue;
+    const page = capRs[0].page;
+    const cap = union(capRs.filter((r) => r.page === page), page);
+    const F = P.pages[page];
+    if (!F) continue;
+    const area = columnOf(P, cap);
+    // what bounds it: other units' boxes (not figures, whose places are not
+    // known yet), and captions beside this one (panels side by side)
+    const stops = [];
+    for (const v of units) {
+      if (v === u || v === cu || v.type === 'figure' || v.type === 'equation') continue;
+      for (const r of regions.get(v.index) || []) {
+        if (!solid(r) || r.page !== page) continue;
+        const beside = Math.min(r.y1, cap.y1) - Math.max(r.y0, cap.y0) > 0;
+        if (v.type === 'caption' && beside) { if (r.x0 >= cap.x1) area.x1 = Math.min(area.x1, (cap.x1 + r.x0) / 2); else if (r.x1 <= cap.x0) area.x0 = Math.max(area.x0, (r.x1 + cap.x0) / 2); continue; }
+        const over = Math.min(r.x1, area.x1) - Math.max(r.x0, area.x0);
+        if (over > 0.5 * Math.min(r.x1 - r.x0, area.x1 - area.x0) && r.x1 - r.x0 > 0.25 * (area.x1 - area.x0)) stops.push(r);
+      }
+    }
+    const inArea = (b) => { const [x] = mid(b); return x >= area.x0 && x <= area.x1 && b.x1 - b.x0 <= (area.x1 - area.x0) * 1.15; };
+    const blocked = (b) => stops.some((r) => within(b, r));
+    const drawnIn = (y0, y1) => {
+      const inBand = (b) => { const [, y] = mid(b); return y >= y0 && y <= y1 && b.y1 - b.y0 <= y1 - y0 + 10; };
+      const g = (graphics.get(page) || []).filter((b) => (b.x1 - b.x0 > 0.5 || b.y1 - b.y0 > 0.5) && inArea(b) && inBand(b) && !blocked(b));
+      const t = (P.glyphs[page] || []).filter((b) => inArea(b) && inBand(b) && !blocked(b));
+      if (!g.length) return t.length >= 3 ? union(t, page) : null;      // a figure made of text
+      // the drawing, and the labels printed next to it (text that a picture's
+      // frame hides is in the PDF too, but away from what is shown)
+      let box = union(g, page);
+      for (let grown = true; grown;) {
+        grown = false;
+        for (const b of t) {
+          if (within(b, box)) continue;
+          const touch = b.x1 >= box.x0 - 8 && b.x0 <= box.x1 + 8 && b.y1 >= box.y0 - 8 && b.y0 <= box.y1 + 8;
+          if (touch) { box = union([box, b], page); grown = true; }
+        }
+      }
+      return box;
+    };
+    let y0 = Math.min(top, F.y0) - 4;
+    for (const r of stops) if (r.y1 <= cap.y0 + 1) y0 = Math.max(y0, r.y1);
+    let found = cap.y0 - y0 >= 12 ? drawnIn(y0, cap.y0 - 1) : null;
+    if (!found) {
+      let y1 = Math.max(bottom, F.y1) + 4;
+      for (const r of stops) if (r.y0 >= cap.y1 - 1) y1 = Math.min(y1, r.y0);
+      if (y1 - cap.y1 >= 12) found = drawnIn(cap.y1 + 1, y1);
+    }
+    if (!found) continue;
+    const box = { page, x0: found.x0 - 2, y0: found.y0 - 2, x1: found.x1 + 2, y1: found.y1 + 2, fitted: true };
+    regions.set(u.index, [box]);
+    claimWords(regions, units, words, owner, u.index, [box], (o) => FLOAT.has(units.find((x) => x.index === o)?.type));
+  }
+}
+
+// A printed line split where its baselines are a line apart: more than 1.35
+// times the size of its glyphs (the lines of an equation are a line and a gap
+// apart; the parts of a fraction are closer). A glyph's baseline and size come
+// from its box (pageWords: from 0.8 size above the baseline to 0.22 below).
+// Only glyphs of the line's main size count (not scripts or limits, not big
+// operators, not brackets, whose big forms are drawn from pieces above and
+// below the line, not equation numbers, which can sit between two lines);
+// every glyph then goes to the line whose height it is in (else the nearest),
+// and two lines that still touch meet half way. A line of text (most of its
+// glyphs are a passage's: isText) is a line of its own even when an equation
+// right after it touches it.
+function splitRows(l, isText) {
+  const sizeOf = (b) => (b.y1 - b.y0) / 1.02;
+  const baseOf = (b) => b.y1 - 0.22 * sizeOf(b);
+  const plain = l.glyphs.filter((b) => !/[\u0000-\u001f\uE000-\uF8FF]/.test(b.raw) && !/^[()\[\]{}|‖⟨⟩⌈⌉⌊⌋]+$/.test(b.raw) && !/^\(\w+(\.\w+)?\)$/.test(b.raw));
+  if (plain.length < 2) return [l];
+  const sizes = plain.filter((b) => !/^[∑∏∐∫∬∭∮⋃⋂⨁⨂⋁⋀]+$/.test(b.raw)).map(sizeOf).sort((a, b) => a - b);
+  if (!sizes.length) return [l];
+  const body = sizes[Math.floor((sizes.length - 1) * 0.9)];
+  const main = plain.filter((b) => sizeOf(b) >= 0.85 * body && sizeOf(b) <= 1.3 * body).sort((a, b) => baseOf(a) - baseOf(b));
+  // glyphs on one baseline (or half a line apart: a raised symbol), then, when
+  // neither is a line of text, baselines a fraction apart
+  const textual = (bs) => bs.filter(isText).length * 2 > bs.length;
+  const same = [];
+  for (const b of main) { const g = same[same.length - 1]; if (g && baseOf(b) - g.last <= 0.3 * body) { g.last = baseOf(b); g.bs.push(b); } else same.push({ last: baseOf(b), bs: [b] }); }
+  const rows = [];
+  for (const g of same) {
+    const r = rows[rows.length - 1], d = r ? baseOf(g.bs[0]) - r.last : Infinity;
+    if (d <= 0.5 * body || (d <= 1.35 * body && !textual(r.bs) && !textual(g.bs))) { r.last = g.last; r.bs.push(...g.bs); } else rows.push({ last: g.last, bs: [...g.bs] });
+  }
+  // one symbol alone (a sum sign in a line of text) is not a line
+  for (let k = 0; k < rows.length && rows.length > 1; k++) {
+    if (rows[k].bs.length > 1 || isText(rows[k].bs[0])) continue;
+    const y = rows[k].last, up = rows[k - 1], down = rows[k + 1];
+    const to = !up ? down : !down ? up : y - up.last <= baseOf(down.bs[0]) - y ? up : down;
+    to.bs.push(...rows[k].bs);
+    to.bs.sort((a, b) => baseOf(a) - baseOf(b));
+    to.last = baseOf(to.bs[to.bs.length - 1]);
+    rows.splice(k, 1); k--;
+  }
+  if (rows.length < 2) return [l];
+  const span = rows.map((r) => [baseOf(r.bs[0]) - 0.8 * body, r.last + 0.22 * body]);
+  const at = span.map(([a, b]) => (a + b) / 2);
+  const out = at.map(() => ({ page: l.page, side: l.side, x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, glyphs: [], strokes: [] }));
+  const put = (b, list) => {
+    const y = (b.y0 + b.y1) / 2;
+    const fits = span.map(([a, c], n) => (y >= a && y <= c ? n : -1)).filter((n) => n >= 0);
+    const near = (best, v, n) => (Math.abs(v - y) < Math.abs(at[best] - y) ? n : best);
+    const k = fits.length ? fits.reduce((best, n) => near(best, at[n], n), fits[0]) : at.reduce(near, 0);
+    const o = out[k];
+    o.x0 = Math.min(o.x0, b.x0); o.x1 = Math.max(o.x1, b.x1); o.y0 = Math.min(o.y0, b.y0); o.y1 = Math.max(o.y1, b.y1);
+    o[list].push(b);
   };
-  const unitIndexAt = new Map(units.map((u, k) => [u.index, k]));
-  // A unit's boxes that reach the left edge of their column: every box of a
-  // passage has a line starting there. A box that does not is a few symbols of
-  // an equation matched to a passage that quotes them, and must not decide
-  // where the equation is.
-  const centre = (b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
-  const inside = (b, r) => { const [x, y] = centre(b); return b.page === r.page && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; };
-  const firmBoxes = (ui) => {
-    const rs = (regions.get(ui) || []).filter(solid);
-    const firm = rs.filter((r) => { const col = colOf(r); return r.x0 - col.x0 <= 0.2 * (col.x1 - col.x0); });
-    return firm.length ? firm : rs;
-  };
+  l.glyphs.forEach((b) => put(b, 'glyphs'));
+  l.strokes.forEach((b) => put(b, 'strokes'));
+  const kept = out.filter((o) => o.glyphs.length);
+  for (let k = 1; k < kept.length; k++) {
+    if (kept[k].y0 < kept[k - 1].y1) { const m = (kept[k].y0 + kept[k - 1].y1) / 2; kept[k - 1].y1 = m; kept[k].y0 = m; }
+  }
+  return kept;
+}
+
+// Display equations. A printed line is a line of text when most of its words
+// belong to passages (placeUnits); an equation is made of the other printed
+// lines (glyphs, and the strokes of fraction bars and roots) between the last
+// line of text of the passage before it and the first line of text of the
+// passage after it: in their column, or, when those two are in different
+// columns or pages, the lines just below the one and just above the other.
+// What is inside a table or figure is left out. Each printed line of an
+// equation is a box of its own; equations in a row are told apart by their
+// numbers, else by the widest gaps between their lines.
+function fitEquations(regions, units, words, owner, P, graphics) {
+  const isEq = (u) => u?.type === 'equation';
+  const unitAt = new Map(units.map((u) => [u.index, u]));
+  const jOf = new Map();
+  words.forEach((w, j) => w.boxes.forEach((b) => jOf.set(b, j)));
+  const textGlyph = (b) => { const j = jOf.get(b); const u = j != null && owner[j] >= 0 ? unitAt.get(owner[j]) : null; return !!u && !isEq(u) && u.type !== 'figure'; };
+  const floats = [];
+  for (const u of units) if (FLOAT.has(u.type)) for (const r of regions.get(u.index) || []) if (solid(r)) floats.push(r);
+  const inFloat = (b) => floats.some((r) => within(b, r, 1));
+  // printed lines, page by page and column by column, in reading order
+  const lines = [];
+  P.glyphs.forEach((ws, page) => {
+    const F = P.pages[page];
+    if (!F) return;
+    const side = (b) => (P.two && mid(b)[0] >= F.mid ? 1 : 0);
+    const strokes = (graphics.get(page) || []).filter((g) => g.y1 - g.y0 < 40 && g.x1 - g.x0 > 1 && g.x1 - g.x0 < (P.two ? F.mid - F.x0 : F.x1 - F.x0) + 4);
+    const items = [...ws.map((b) => ({ b, glyph: true })), ...strokes.map((b) => ({ b, glyph: false }))].filter((x) => !inFloat(x.b));
+    for (const s of [0, 1]) {
+      const own = [];
+      for (const { b, glyph } of items.filter((x) => side(x.b) === s).sort((x, y) => x.b.y0 - y.b.y0)) {
+        const l = own.find((q) => Math.min(q.y1, b.y1) - Math.max(q.y0, b.y0) > 0);
+        if (l) { l.x0 = Math.min(l.x0, b.x0); l.x1 = Math.max(l.x1, b.x1); l.y0 = Math.min(l.y0, b.y0); l.y1 = Math.max(l.y1, b.y1); (glyph ? l.glyphs : l.strokes).push(b); }
+        else own.push({ page, side: s, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, glyphs: glyph ? [b] : [], strokes: glyph ? [] : [b] });
+      }
+      // lines that came to overlap after growing are one line
+      own.sort((x, y) => x.y0 - y.y0);
+      const merged = [];
+      for (const l of own) {
+        const m = merged[merged.length - 1];
+        if (m && l.y0 < m.y1 - 0.5) { m.x0 = Math.min(m.x0, l.x0); m.x1 = Math.max(m.x1, l.x1); m.y1 = Math.max(m.y1, l.y1); m.glyphs.push(...l.glyphs); m.strokes.push(...l.strokes); }
+        else merged.push(l);
+      }
+      // a stroke alone between two lines close to it (a fraction bar) joins them
+      for (let k = 1; k < merged.length - 1; k++) {
+        const [a, s2, c] = [merged[k - 1], merged[k], merged[k + 1]];
+        if (s2.glyphs.length || s2.y0 - a.y1 > 4 || c.y0 - s2.y1 > 4) continue;
+        a.x0 = Math.min(a.x0, s2.x0, c.x0); a.x1 = Math.max(a.x1, s2.x1, c.x1); a.y1 = c.y1; a.glyphs.push(...c.glyphs); a.strokes.push(...s2.strokes, ...c.strokes);
+        merged.splice(k, 2); k--;
+      }
+      // lines whose tall symbols (big brackets) or scripts touch are still
+      // separate lines when their baselines are a line apart
+      const rows = merged.filter((l) => l.glyphs.length).flatMap((l) => splitRows(l, textGlyph));
+      // a line of small glyphs just above or below a line (the limits of a sum)
+      // is part of it
+      const sizeOf = (l) => { const z = l.glyphs.map((b) => (b.y1 - b.y0) / 1.02).sort((x, y) => x - y); return { max: z[z.length - 1], mid: z[Math.floor(z.length / 2)] }; };
+      for (let k = 0; k < rows.length; k++) {
+        const l = rows[k], up = rows[k - 1], down = rows[k + 1];
+        const into = [up, down].filter((o) => o && sizeOf(l).max < 0.8 * sizeOf(o).mid && Math.max(o.y0 - l.y1, l.y0 - o.y1) <= 4)
+          .sort((x, y) => Math.max(x.y0 - l.y1, l.y0 - x.y1) - Math.max(y.y0 - l.y1, l.y0 - y.y1))[0];
+        if (!into) continue;
+        into.x0 = Math.min(into.x0, l.x0); into.x1 = Math.max(into.x1, l.x1); into.y0 = Math.min(into.y0, l.y0); into.y1 = Math.max(into.y1, l.y1);
+        into.glyphs.push(...l.glyphs); into.strokes.push(...l.strokes);
+        rows.splice(k, 1); k--;
+      }
+      lines.push(...rows);
+      // the page number at the foot of the page is not part of anything
+      const last = lines.filter((l) => l.page === page).sort((x, y) => y.y1 - x.y1)[0];
+      if (last && /^[0-9ivxlc]{1,4}$/i.test(last.glyphs.map((b) => b.raw).join('')) && last.y0 > F.y1 - 30) lines.splice(lines.indexOf(last), 1);
+    }
+  });
+  // which lines are text, and whose
+  for (const l of lines) {
+    const js = [...new Set(l.glyphs.map((b) => jOf.get(b)).filter((j) => j != null))];
+    const mine = js.filter((j) => owner[j] >= 0 && !isEq(unitAt.get(owner[j])) && unitAt.get(owner[j])?.type !== 'figure');
+    l.units = new Set(mine.map((j) => owner[j]));
+    const raw = l.glyphs.map((b) => b.raw);
+    const plain = raw.filter((w) => /^[A-Za-z][a-z]{2,}[,.;:]?$/.test(w)).length;
+    // most of its words are a passage's, or it reads as plain prose (a footnote)
+    l.text = (mine.length * 2 > js.length && mine.length >= 1) || (raw.length >= 6 && plain >= 0.6 * raw.length);
+    l.number = raw.join('').replace(/\s+/g, '');
+  }
+  const order = (l) => l.page * 4 + l.side;
+  lines.sort((x, y) => order(x) - order(y) || x.y0 - y.y0);
+  lines.forEach((l, k) => { l.k = k; });
+  const anchor = (u) => u && !FLOAT.has(u.type) && !isEq(u);
+  const textLinesOf = (ui) => lines.filter((l) => l.text && l.units.has(ui));
+  const far = (x, y) => y.y0 - x.y1 > 3 * Math.max(10, Math.min(x.y1 - x.y0, y.y1 - y.y0));
   for (let i = 0; i < units.length;) {
     if (!isEq(units[i])) { i++; continue; }
     let j = i;
     while (j < units.length && isEq(units[j])) j++;
     const run = units.slice(i, j);
     let a = null, c = null;
-    for (let k = i - 1; k >= 0 && !a; k--) { const r = firmBoxes(units[k].index); if (r.length) a = r[r.length - 1]; }
-    for (let k = j; k < units.length && !c; k++) { const r = firmBoxes(units[k].index); if (r.length) c = r[0]; }
-    const bands = [];
-    if (a && c && a.page === c.page && c.y0 > a.y1 - 2) {
-      const ca = colOf(a), cc = colOf(c);
-      if (Math.min(ca.x1, cc.x1) - Math.max(ca.x0, cc.x0) > 0) bands.push({ page: a.page, x0: Math.min(ca.x0, cc.x0), x1: Math.max(ca.x1, cc.x1), y0: a.y1, y1: c.y0, from: 'both' });
-    }
-    if (!bands.length) {
-      if (a && pageInfo[a.page]) bands.push({ page: a.page, ...colOf(a), y0: a.y1, y1: pageInfo[a.page].y1 + 1, from: 'top' });
-      if (c && pageInfo[c.page]) bands.push({ page: c.page, ...colOf(c), y0: pageInfo[c.page].y0 - 1, y1: c.y0, from: 'bottom' });
-    }
-    // what is printed in each band, as lines
-    const perBand = [];
-    for (const band of bands) {
-      const others = [];
-      for (const [ui, rs] of regions) {
-        const u = units[unitIndexAt.get(ui)];
-        if (!u || run.includes(u)) continue;
-        for (const r of isEq(u) ? rs.filter((x) => x.fitted) : firmBoxes(ui)) if (r.page === band.page) others.push(r);
-      }
-      const taken = (b) => { const x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2; return others.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1); };
-      const inBand = (b) => b.x0 >= band.x0 && b.x1 <= band.x1 && b.y0 >= band.y0 - 1 && b.y1 <= band.y1 + 1;    // wholly between the two passages
-      const glyphs = (pagesWords[band.page] || []).filter((b) => inBand(b) && !taken(b));
-      const strokes = (graphics.get(band.page) || []).filter((b) => inBand(b) && !taken(b) && b.y1 - b.y0 < 40 && b.x1 - b.x0 < band.x1 - band.x0 + 4);
-      const lines = [];
-      for (const b of [...glyphs, ...strokes].sort((x, y) => x.y0 - y.y0)) {
-        const l = lines.find((q) => Math.min(q.y1, b.y1) - Math.max(q.y0, b.y0) > 0);
-        if (l) { l.x0 = Math.min(l.x0, b.x0); l.x1 = Math.max(l.x1, b.x1); l.y0 = Math.min(l.y0, b.y0); l.y1 = Math.max(l.y1, b.y1); }
-        else lines.push({ page: band.page, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, glyph: glyphs.includes(b) });
-      }
-      // lines that came to overlap after growing are one line
-      lines.sort((x, y) => x.y0 - y.y0);
-      const merged = [];
-      for (const l of lines) {
-        const m = merged[merged.length - 1];
-        if (m && l.y0 < m.y1 - 0.5) { m.x0 = Math.min(m.x0, l.x0); m.x1 = Math.max(m.x1, l.x1); m.y1 = Math.max(m.y1, l.y1); m.glyph = m.glyph || l.glyph; }
-        else merged.push({ ...l });
-      }
-      let keep = merged.filter((l) => l.glyph);     // a stroke alone (a rule between sections) is not an equation
-      // below the passage before, or above the passage after: only what is close
-      // to it (not a footnote or page number further on)
-      const far = (x, y) => y.y0 - x.y1 > 3 * Math.max(10, Math.min(x.y1 - x.y0, y.y1 - y.y0));
-      if (band.from === 'top') {
-        if (keep.length && far({ y0: a.y1 - 10, y1: a.y1 }, keep[0])) keep = [];
-        const k = keep.findIndex((l, n) => n > 0 && far(keep[n - 1], l)); if (k > 0) keep = keep.slice(0, k);
-      }
-      if (band.from === 'bottom') {
-        if (keep.length && far(keep[keep.length - 1], { y0: c.y0, y1: c.y0 + 10 })) keep = [];
-        let k = keep.length - 1; while (k > 0 && !far(keep[k - 1], keep[k])) k--; if (k > 0) keep = keep.slice(k);
-      }
-      // how far it is from the passage it follows (or precedes)
-      const dist = !keep.length ? Infinity : band.from === 'bottom' ? c.y0 - keep[keep.length - 1].y1 : keep[0].y0 - a.y1;
-      perBand.push({ keep, dist });
-    }
-    // one equation is in one place: below the passage before it or above the one after it, whichever is nearer
-    const usable = perBand.filter((x) => x.keep.length);
-    const rows = (run.length === 1 && usable.length > 1 ? [usable.reduce((x, y) => (y.dist < x.dist ? y : x))] : usable).flatMap((x) => x.keep);
-    if (!rows.length) { i = j; continue; }
-    // the run's equations: split at the widest gaps between lines
-    const cuts = rows.slice(1).map((l, k) => ({ k: k + 1, gap: l.page !== rows[k].page || l.y0 < rows[k].y0 ? Infinity : l.y0 - rows[k].y1 }))
-      .sort((x, y) => y.gap - x.gap).slice(0, run.length - 1).map((x) => x.k).sort((x, y) => x - y);
+    for (let k = i - 1; k >= 0 && !a; k--) if (anchor(units[k])) { const t = textLinesOf(units[k].index); if (t.length) a = t[t.length - 1]; }
+    for (let k = j; k < units.length && !c; k++) if (anchor(units[k])) { const t = textLinesOf(units[k].index); if (t.length) c = t[0]; }
+    i = j;
     const groups = [];
+    const same = a && c && order(a) === order(c);
+    if (same && c.k > a.k) groups.push({ rows: lines.slice(a.k + 1, c.k).filter((l) => !l.text), dist: 0 });
+    else {
+      if (a && (!c || c.k > a.k)) {     // just below the passage before, down to a line of text or a wide gap
+        const rows = [];
+        for (let k = a.k + 1, prev = a; k < lines.length && order(lines[k]) === order(a); k++) {
+          const l = lines[k];
+          if (l.text || far(prev, l)) break;
+          rows.push(l); prev = l;
+        }
+        if (rows.length) groups.push({ rows, dist: rows[0].y0 - a.y1 });
+      }
+      if (c && (!a || c.k > a.k)) {     // just above the passage after, up to a line of text or a wide gap
+        const rows = [];
+        for (let k = c.k - 1, next = c; k >= 0 && order(lines[k]) === order(c); k--) {
+          const l = lines[k];
+          if (l.text || far(l, next)) break;
+          rows.unshift(l); next = l;
+        }
+        if (rows.length) groups.push({ rows, dist: c.y0 - rows[rows.length - 1].y1 });
+      }
+    }
+    // one equation is in one place: whichever of the two is nearer its passage
+    const picked = run.length === 1 && groups.length > 1 ? [groups.reduce((x, y) => (y.dist < x.dist ? y : x))] : groups;
+    let rows = picked.flatMap((g) => g.rows);
+    if (!rows.length) continue;
+    // an equation number on a line of its own belongs to the line nearest it
+    rows = rows.filter((l, k) => {
+      if (!/^\(\w+(\.\w+)?\)$/.test(l.number)) return true;
+      const near = [rows[k - 1], rows[k + 1]].filter((x) => x && x.page === l.page && x.side === l.side)
+        .sort((x, y) => Math.min(Math.abs(x.y1 - l.y0), Math.abs(l.y1 - x.y0)) - Math.min(Math.abs(y.y1 - l.y0), Math.abs(l.y1 - y.y0)))[0];
+      if (!near) return true;
+      near.x0 = Math.min(near.x0, l.x0); near.x1 = Math.max(near.x1, l.x1); near.y0 = Math.min(near.y0, l.y0); near.y1 = Math.max(near.y1, l.y1); near.number += l.number;
+      return false;
+    });
+    // the run's equations: rows between one equation's last number and the
+    // next one's first, cut at the widest gap; without numbers, the widest gaps
+    const gap = (k) => (rows[k].page !== rows[k - 1].page || rows[k].side !== rows[k - 1].side ? Infinity : rows[k].y0 - rows[k - 1].y1);
+    const tags = run.map((u) => [...String(u.label || '').matchAll(/\(([^()]+)\)/g)].map((m) => `(${m[1]})`));
+    const rowOf = (t) => rows.findIndex((l) => l.number.includes(t));
+    let cuts = null;
+    if (run.length > 1 && tags.every((t) => t.length)) {
+      cuts = [];
+      for (let n = 0; n + 1 < run.length && cuts; n++) {
+        const last = rowOf(tags[n][tags[n].length - 1]), hi = rowOf(tags[n + 1][0]);
+        const lo = Math.max(last + 1, (cuts[cuts.length - 1] || 0) + 1);
+        if (last < 0 || hi < lo) { cuts = null; break; }
+        let best = lo;
+        for (let k = lo; k <= hi; k++) if (gap(k) > gap(best)) best = k;
+        cuts.push(best);
+      }
+    }
+    if (!cuts) cuts = rows.slice(1).map((_, k) => k + 1).sort((x, y) => gap(y) - gap(x)).slice(0, run.length - 1).sort((x, y) => x - y);
     let from = 0;
-    for (const k of [...cuts, rows.length]) { groups.push(rows.slice(from, k)); from = k; }
     run.forEach((u, n) => {
-      const g = groups[n];
-      if (!g || !g.length) {
-        const prev = n > 0 ? regions.get(run[n - 1].index)?.[0] : null;
+      const to = n < cuts.length ? cuts[n] : rows.length;
+      const g = rows.slice(from, to);
+      from = to;
+      if (!g.length) {
+        const prev = n > 0 ? regions.get(run[n - 1].index)?.at(-1) : null;
         if (prev) regions.set(u.index, [{ page: prev.page, x0: prev.x0, x1: prev.x1, y0: prev.y1, y1: prev.y1 + 6, guessed: true }]);
         return;
       }
-      const boxes = [];
-      for (const l of g) {
-        const o = boxes[boxes.length - 1];
-        if (o && o.page === l.page && Math.min(o.x1, l.x1) > Math.max(o.x0, l.x0)) { o.x0 = Math.min(o.x0, l.x0); o.x1 = Math.max(o.x1, l.x1); o.y0 = Math.min(o.y0, l.y0); o.y1 = Math.max(o.y1, l.y1); }
-        else boxes.push({ page: l.page, x0: l.x0, x1: l.x1, y0: l.y0, y1: l.y1, fitted: true });
-      }
-      regions.set(u.index, boxes);
-      // the words printed inside it are its words, and a few of them that a
-      // passage had taken (a box of a passage inside the equation) go back to it
-      words.forEach((w, p) => {
-        if (owner[p] === u.index || !w.boxes.every((b) => boxes.some((r) => inside(b, r)))) return;
-        const o = owner[p];
-        if (o >= 0 && firmBoxes(o).some((r) => w.boxes.some((b) => inside(b, r)))) return;
-        owner[p] = u.index;
+      // how high a line is: from its glyphs that have characters of their own
+      // (pieces of big brackets are placed by the PDF away from where they show)
+      const boxes = g.map((l) => {
+        const sure = [...l.glyphs.filter((b) => !/[\u0000-\u001f\uE000-\uF8FF]/.test(b.raw)), ...l.strokes];
+        const y0 = sure.length ? Math.max(l.y0, Math.min(...sure.map((b) => b.y0))) : l.y0, y1 = sure.length ? Math.min(l.y1, Math.max(...sure.map((b) => b.y1))) : l.y1;
+        return { page: l.page, x0: l.x0, x1: l.x1, y0, y1, fitted: true };
       });
+      regions.set(u.index, boxes);
+      claimWords(regions, units, words, owner, u.index, boxes, (o) => isEq(unitAt.get(o)) || FLOAT.has(unitAt.get(o)?.type));
+      // a box of a passage that is wholly inside the equation goes
       for (const [ui, rs] of regions) {
-        if (ui === u.index || isEq(units[unitIndexAt.get(ui)] || {})) continue;
-        const kept = rs.filter((r) => !boxes.some((q) => inside(r, q)));
+        if (ui === u.index || isEq(unitAt.get(ui))) continue;
+        const kept = rs.filter((r) => !boxes.some((q) => within(r, q)));
         if (kept.length && kept.length < rs.length) regions.set(ui, kept);
       }
     });
-    i = j;
   }
-  return regions;
 }
 
 const GRAM = 4;

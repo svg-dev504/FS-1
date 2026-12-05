@@ -10,7 +10,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { buildFromLatexml } from '../../web/js/arxiv.js';
 import { splitCaptions } from '../../web/js/captions.js';
 import { splitEquations } from '../../web/js/equations.js';
-import { columnsOf, fitEquations, fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from '../../web/js/pdfmap.js';
+import { columnsOf, fitPrinted, joinWords, pageGraphics, pageWords, placeUnits } from '../../web/js/pdfmap.js';
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 globalThis.DOMParser = class extends DOMParser {
   parseFromString(h, t) { return super.parseFromString(/<html/i.test(h) ? h : `<!doctype html><html><body>${h}</body></html>`, t); }
@@ -41,14 +41,16 @@ for (const id of ids.length ? ids : all) {
   const words = joinWords(pages);
   const { regions, owner, stats } = placeUnits(paper.blocks, words);
   const ms = Date.now() - t0;
-  // figures narrowed to what their pages draw (as the reader does)
+  // tables, figures and equations on what the pages print (as the reader does)
+  const t1 = Date.now();
   const graphics = new Map();
-  for (const k of new Set(paper.blocks.filter((b) => b.type === 'figure').flatMap((b) => (regions.get(b.index) || []).map((r) => r.page)))) {
+  for (let k = 0; k < views.length; k++) {
     const [page, vp] = views[k];
     graphics.set(k, pageGraphics(await page.getOperatorList(), pdfjs.OPS, (x, y) => vp.convertToViewportPoint(x, y), k));
   }
-  fitFigures(regions, paper.blocks, words, graphics);
-  fitEquations(regions, paper.blocks, words, owner, pages, graphics);
+  const t2 = Date.now();
+  fitPrinted(regions, paper.blocks, words, owner, pages, graphics);
+  console.log(`   drawings read in ${t2 - t1} ms · fitted in ${Date.now() - t2} ms`);
   const cols = columnsOf(pages, views.map(([, vp]) => vp.width));
   console.log(`${id}: printed in ${cols} column${cols === 1 ? '' : 's'}${expectCols[id] && expectCols[id] !== cols ? `  <-- expected ${expectCols[id]}` : ''}`);
   if (expectCols[id] && expectCols[id] !== cols) bad++;
@@ -80,6 +82,19 @@ for (const id of ids.length ? ids : all) {
   }
   console.log(`   equations placed on what is printed: ${placed.length}/${eqs.length} · overlapping another unit: ${clash}`);
   if (clash) bad++;
+  // tables and figures: one box each, on what is printed, on top of no other unit
+  const floats = paper.blocks.filter((b) => b.type === 'table' || b.type === 'figure');
+  const fitted = floats.filter((b) => regions.get(b.index)?.length === 1 && regions.get(b.index)[0].fitted);
+  let over = 0;
+  for (const f of fitted) {
+    const r = regions.get(f.index)[0];
+    for (const b of paper.blocks) {
+      if (b === f) continue;
+      if ((regions.get(b.index) || []).some((q) => !q.guessed && !q.estimated && overlaps(r, q))) { over++; if (show) console.log(`   ${f.type} ${f.label || f.index} overlaps ${b.type} ${b.label || b.index}`); }
+    }
+  }
+  console.log(`   tables and figures as one box on what is printed: ${fitted.length}/${floats.length} · overlapping another unit: ${over}`);
+  if (over) bad++;
   if (show) {
     for (const b of paper.blocks) {
       const r = regions.get(b.index) || [];
