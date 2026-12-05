@@ -32,7 +32,7 @@ import { el, toast } from './ui.js';
 import { Logger } from './logger.js';
 import { loadPaper, pdfUrl, withAssets } from './paper.js';
 import { openPdf, pdfOps } from './pdf.js';
-import { columnsOf, fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from './pdfmap.js';
+import { columnsOf, fitEquations, fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from './pdfmap.js';
 
 const paperId = new URLSearchParams(location.search).get('paper') || '';
 const $ = (id) => document.getElementById(id);
@@ -249,6 +249,7 @@ function fitTables(root = flow) {
 // One column: the paper at a readable width; zoom makes it larger.
 // Two columns: printed-size pages scaled to the width of the window.
 function fit() {
+  if (layout === 'two' && !PG) return;      // a resize while the pages are still loading: they are fitted once they are
   const wrap = sheet.parentElement, cs = getComputedStyle(wrap);
   const room = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);     // the width the paper has, beside the list of sections
   base = layout === 'two' ? Math.max(0.4, Math.min(room / PG.w, PG.max_scale)) : 1;
@@ -430,6 +431,8 @@ async function buildPdf() {
       graphics.set(k, pageGraphics(await pdfPages[k].getOperatorList(), pdfOps(), toView[k], k));
     }
     fitFigures(regions, units, words, graphics);
+    // display equations: what the page prints between the passages around them
+    fitEquations(regions, units, words, owner, pageW, graphics);
     pdfInfo = { pdf: true, n_pages: pdf.numPages, ...stats, ms: Date.now() - t0 };
     if (stats.text_units_found < stats.text_units * 0.6) throw new Error(`only ${stats.text_units_found} of ${stats.text_units} passages were found in the PDF`);
     flow.replaceChildren();
@@ -437,10 +440,13 @@ async function buildPdf() {
     // marking) its words as clear text over it, so they can be selected
     const jOf = new Map();
     words.forEach((w, j) => w.boxes.forEach((x) => jOf.set(x, j)));
+    // an equation is marked whole, never word by word: its glyphs get no selectable text
+    const eqBoxes = units.filter((u) => u.type === 'equation').flatMap((u) => (regions.get(u.index) || []).filter((r) => !r.guessed));
+    const inEquation = (w) => eqBoxes.some((r) => r.page === w.page && (w.x0 + w.x1) / 2 >= r.x0 - 1 && (w.x0 + w.x1) / 2 <= r.x1 + 1 && (w.y0 + w.y1) / 2 >= r.y0 - 1 && (w.y0 + w.y1) / 2 <= r.y1 + 1);
     pages = sizes.map((z, k) => {
       const pg = el('div', { class: 'pg pdf', 'data-page': String(k + 1), style: { width: `${z.w}px`, height: `${z.h}px` } },
         el('canvas', { 'aria-hidden': 'true' }), el('div', { class: 'pdf-boxes' }), el('div', { class: 'pdf-marks' }),
-        annotating ? textLayer(pageW[k], jOf) : null);
+        annotating ? textLayer(pageW[k].filter((w) => !inEquation(w)), jOf) : null);
       flow.append(pg);
       return pg;
     });
@@ -1047,11 +1053,11 @@ $('btn-close').onclick = () => {
 // tools but save nothing.
 let tool = 'text';
 const TOOL_HINT = {
-  text: 'Select words with the mouse, then press “Mark selection”.',
+  text: 'Select words with the mouse, then press “Mark selection”. Click an equation or a figure to mark all of it.',
   passage: 'Click a passage, an equation or a table to mark all of it.',
   region: 'Drag a box over the part of a figure or table that was hard. Click without dragging to mark the whole figure.',
   figure: 'Click a figure or a table to mark all of it.',
-  noteword: 'Select words with the mouse, then press “Add a note”.',
+  noteword: 'Select words with the mouse, then press “Add a note”. Click an equation for a note on all of it.',
   note: 'Click a passage or heading to leave a note beside it.',
 };
 const VISUAL_UNIT = new Set(['figure', 'table', 'algorithm']);
@@ -1229,11 +1235,22 @@ function htmlLines(b, s0, s1) {
 // PDF: the boxes of the words, joined line by line, in the page's own pixels.
 function pdfLines(u, j0, j1) {
   const boxes = pdfWordsOf(u).filter((j) => j >= j0 && j <= j1).flatMap((j) => pdfMap.words[j].boxes);
+  // a word joins the line it overlaps in the same column: a raised or lowered
+  // symbol (an index, an exponent) stays on its line instead of making one,
+  // and the symbols between words (=, braces) are covered with them
+  const side = (b) => ((b.x0 + b.x1) / 2 < parseFloat(pages[b.page].style.width) / 2 ? 0 : 1);
   const lines = [];
   for (const w of boxes) {
-    const l = lines[lines.length - 1];
-    if (l && l.page === w.page && w.x0 >= l.x1 - 2 && Math.abs(w.y0 - l.y0) < (l.y1 - l.y0) * 0.6) { l.x1 = Math.max(l.x1, w.x1); l.y0 = Math.min(l.y0, w.y0); l.y1 = Math.max(l.y1, w.y1); }
+    const l = lines.find((q) => q.page === w.page && side(q) === side(w) && Math.min(q.y1, w.y1) - Math.max(q.y0, w.y0) > 0.3 * Math.min(q.y1 - q.y0, w.y1 - w.y0));
+    if (l) { l.x0 = Math.min(l.x0, w.x0); l.x1 = Math.max(l.x1, w.x1); l.y0 = Math.min(l.y0, w.y0); l.y1 = Math.max(l.y1, w.y1); }
     else lines.push({ page: w.page, x0: w.x0, x1: w.x1, y0: w.y0, y1: w.y1 });
+  }
+  // lines of one column that would overlap meet half way
+  lines.sort((a, b) => a.page - b.page || a.y0 - b.y0);
+  for (let i = 1; i < lines.length; i++) {
+    const l = lines[i];
+    const p = lines.slice(0, i).reverse().find((q) => q.page === l.page && Math.min(q.x1, l.x1) > Math.max(q.x0, l.x0));
+    if (p && l.y0 < p.y1 && l.y0 > p.y0) { const m = (l.y0 + p.y1) / 2; p.y1 = m; l.y0 = m; }
   }
   return lines.map((l) => ({ host: pages[l.page].querySelector('.pdf-marks'), x: l.x0 - 1.5, y: l.y0 - 1.5, w: l.x1 - l.x0 + 3, h: l.y1 - l.y0 + 3 }));
 }
@@ -1288,7 +1305,7 @@ function figurePop(b, e) {
   const pop = el('div', { class: 'mark-menu', id: 'fig-pop', role: 'menu' },
     el('div', { class: 'mm-head small' }, what),
     el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeFigPop(); annotateDialog({ block_id: b.id, kind: 'block' }); } }, `▣ Mark the whole ${b.type === 'paragraph' ? 'passage' : b.type}`),
-    tool !== 'region' ? el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeFigPop(); setTool('region'); } }, '⬚ Draw a box on part of it') : null);
+    tool !== 'region' && VISUAL_UNIT.has(b.type) ? el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeFigPop(); setTool('region'); } }, '⬚ Draw a box on part of it') : null);
   document.body.append(pop);
   pop.style.left = `${Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, e.clientX - pop.offsetWidth / 2))}px`;
   pop.style.top = `${e.clientY + 12 + pop.offsetHeight < innerHeight ? e.clientY + 12 : Math.max(8, e.clientY - pop.offsetHeight - 12)}px`;
@@ -1361,11 +1378,7 @@ function paintAnnotations() {
     if (a.kind === 'text') drawBoxes(wordBoxes(a, b), a);
     if (a.kind === 'note') { if (a.quote) drawBoxes(wordBoxes(a, b), a, ' note'); continue; }     // a note sits in the margin
     if (a.kind === 'block') partsOf(b).forEach((x) => { x.classList.add('ann-block'); x.style.setProperty('--c', colorOf(a)); });
-    const host = partsOf(b)[0];
-    let chips = host.querySelector(':scope > .ann-chips');
-    if (!chips) { chips = el('div', { class: 'ann-chips' }); host.append(chips); }
-    chips.append(el('span', { class: 'ann-chip', style: { '--c': colorOf(a) }, title: a.note || '', onclick: (e) => { e.stopPropagation(); markMenu(a, e); } }, nameOf(a)));
-  }
+  }     // what each mark says is written in the margin beside it (layoutNotes), never on the text
   drawRegions();
   layoutNotes();
   renderMarksList();
@@ -1377,7 +1390,7 @@ function drawRegions() {
     const b = byId[a.block_id]; const media = b && mediaOf(b)[a.region.media || 0]; if (!media) continue;
     const host = media.closest('.blk');
     const box = boxIn(media, host);
-    const r = el('div', { class: 'ann-region', title: nameOf(a), style: { '--c': colorOf(a), left: `${box.x + a.region.x * box.w}px`, top: `${box.y + a.region.y * box.h}px`, width: `${a.region.w * box.w}px`, height: `${a.region.h * box.h}px` } });
+    const r = el('div', { class: 'ann-region', 'data-ann': String(a.id ?? ''), title: nameOf(a), style: { '--c': colorOf(a), left: `${box.x + a.region.x * box.w}px`, top: `${box.y + a.region.y * box.h}px`, width: `${a.region.w * box.w}px`, height: `${a.region.h * box.h}px` } });
     r.addEventListener('click', (e) => { e.stopPropagation(); markMenu(a, e); });
     host.append(r);
   }
@@ -1391,7 +1404,7 @@ function boxIn(node, container) {
 // and note tools, the unit clicked; with the words or box tool, a figure
 // clicked offers to mark it whole.
 doc.addEventListener('click', (e) => {
-  if (!annotating || adjusting || e.target.closest('.ann-chip, .ann-region, .sticky, #note-edit, .enlarge, #mark-pop, #fig-pop, button, a[href]')) return;
+  if (!annotating || adjusting || e.target.closest('.mlabel, .ann-region, .sticky, #note-edit, .enlarge, #mark-pop, #fig-pop, button, a[href]')) return;
   if (getSelection() && !getSelection().isCollapsed) return;
   const hit = markAtPoint(e.clientX, e.clientY);
   if (hit) { e.preventDefault(); e.stopPropagation(); markMenu(hit, e); return; }
@@ -1404,7 +1417,8 @@ doc.addEventListener('click', (e) => {
     if (!VISUAL_UNIT.has(b.type)) { showHelp('This tool marks figures and tables. Click a figure or a table.', 4000); return; }
     annotateDialog({ block_id: b.id, kind: 'block' });
   } else if (tool === 'note') noteEditor(b, null);
-  else if (tool === 'text' && VISUAL_UNIT.has(b.type)) figurePop(b, e);
+  else if (tool === 'text' && (VISUAL_UNIT.has(b.type) || b.type === 'equation')) figurePop(b, e);
+  else if (tool === 'noteword' && b.type === 'equation') noteEditor(b, null);    // an equation takes notes whole
   else return;
   e.preventDefault(); e.stopPropagation();
 }, true);
@@ -1626,7 +1640,7 @@ function mediaAt(e) {
   return m ? { b, m, mIndex: media.indexOf(m) } : null;
 }
 doc.addEventListener('pointerdown', (e) => {
-  if (!annotating || viewOf || tool !== 'region' || e.button !== 0 || e.target.closest('.ann-region, .ann-chip, #mark-menu, #fig-pop')) return;
+  if (!annotating || viewOf || tool !== 'region' || e.button !== 0 || e.target.closest('.ann-region, .mlabel, #mark-menu, #fig-pop')) return;
   const hit = mediaAt(e);
   if (!hit) { if (blkAt(e)) showHelp('Boxes are drawn on figures and tables. For text, use “Words” or a note.', 4000); return; }
   e.preventDefault(); e.stopPropagation();
@@ -1651,8 +1665,10 @@ doc.addEventListener('pointerdown', (e) => {
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 }, true);
 
-// Sticky notes sit in the margin to the right of the page, level with the
-// passage (or the words) they are about.
+// The margin to the right of the page, while marking and in the annotated
+// copy: what each mark says (its label), and the sticky notes, each level with
+// the passage, words, box or figure it is about. Nothing is written on the
+// text itself.
 function noteTop(b, a = null) {
   const hl = a?.id != null && document.querySelector(`.ann-hl[data-id="${a.id}"]`);
   const top = hl ? hl.getBoundingClientRect().top : fragment(b)?.top;
@@ -1685,21 +1701,40 @@ function noteEditor(b, existing, words = null) {
   layoutNotes();
   text.focus();
 }
+// Where a mark is drawn: its first highlight or box, else its passage.
+function markShown(a) {
+  return (a.id != null && document.querySelector(`.ann-hl[data-id="${a.id}"], .ann-region[data-ann="${a.id}"]`)) || partsOf(byId[a.block_id])?.[0] || null;
+}
+function markNodes(a) {
+  const list = a.id != null ? [...document.querySelectorAll(`.ann-hl[data-id="${a.id}"], .ann-region[data-ann="${a.id}"]`)] : [];
+  return a.kind === 'block' || !list.length ? [...list, ...partsOf(byId[a.block_id])] : list;
+}
+function markLabel(a) {
+  const hot = (on) => markNodes(a).forEach((n) => n.classList.toggle('hot', on));
+  return el('div', { class: 'mlabel', style: { '--c': colorOf(a) }, title: 'Click to change or delete',
+    onclick: (e) => { e.stopPropagation(); markMenu(a, e); }, onmouseenter: () => hot(true), onmouseleave: () => hot(false) },
+  el('b', {}, nameOf(a)), a.note ? el('div', { class: 'small' }, a.note.length > 90 ? `${a.note.slice(0, 90)}…` : a.note) : null);
+}
 function layoutNotes() {
   const layer = $('notes'); if (!layer || !annotating) return;
-  layer.querySelectorAll('.sticky:not(.editing)').forEach((n) => n.remove());
+  layer.querySelectorAll('.sticky:not(.editing), .mlabel').forEach((n) => n.remove());
   const room = doc.clientWidth - sheet.getBoundingClientRect().right;
   layer.classList.toggle('narrow', room < 220);
-  const items = annotations.filter((a) => a.kind === 'note' && byId[a.block_id]).map((a) => ({ a, top: noteTop(byId[a.block_id], a) })).filter((x) => x.top != null);
+  const sheetTop = sheet.getBoundingClientRect().top;
+  const items = annotations.filter((a) => byId[a.block_id] && a !== adjusting).map((a) => {
+    if (a.kind === 'note') return { a, top: noteTop(byId[a.block_id], a) };
+    const n = markShown(a);
+    return { a, label: true, top: n ? n.getBoundingClientRect().top - sheetTop : null };
+  }).filter((x) => x.top != null);
   const edit = $('note-edit');
   if (edit) items.push({ edit, top: noteTop(byId[edit.dataset.block]) ?? 0 });
   items.sort((x, y) => x.top - y.top);
   let bottom = -Infinity;
   for (const it of items) {
-    const n = it.edit || el('div', { class: `sticky${it.a.quote ? ' on-words' : ''}`, title: 'Click to edit', onclick: () => noteEditor(byId[it.a.block_id], it.a) },
-      it.a.quote ? el('div', { class: 'small muted' }, `“${it.a.quote.slice(0, 50)}${it.a.quote.length > 50 ? '…' : ''}”`) : null, it.a.note);
+    const n = it.edit || (it.label ? markLabel(it.a) : el('div', { class: `sticky${it.a.quote ? ' on-words' : ''}`, title: 'Click to edit', onclick: () => noteEditor(byId[it.a.block_id], it.a) },
+      it.a.quote ? el('div', { class: 'small muted' }, `“${it.a.quote.slice(0, 50)}${it.a.quote.length > 50 ? '…' : ''}”`) : null, it.a.note));
     if (!it.edit) layer.append(n);
-    const top = Math.max(it.top, bottom + 8);
+    const top = Math.max(it.top, bottom + 6);
     n.style.top = `${top}px`;
     bottom = top + n.offsetHeight;
   }
@@ -1725,7 +1760,7 @@ $('btn-marks').onclick = () => { $('marks').hidden = !$('marks').hidden; };
 // The tutorial: shown the first time someone marks, skippable, and again from the ? button.
 const TUTORIAL = [
   { tool: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved. The toolbox at the top has two groups: four ways to mark what was hard, and two ways to leave a note.' },
-  { tool: 'text', title: 'Mark: Words', body: 'Select words with the mouse (a phrase, a line, a name or a formula) and press “Mark selection”. Then choose what made them difficult, or write it in your own words.' },
+  { tool: 'text', title: 'Mark: Words', body: 'Select words with the mouse (a phrase, a line, a name) and press “Mark selection”. Then choose what made them difficult, or write it in your own words. An equation on a line of its own is marked whole: click it.' },
   { tool: 'passage', title: 'Mark: Whole passage', body: 'Click a passage, an equation or a table to mark all of it at once.' },
   { tool: 'region', title: 'Mark: Part of a figure', body: 'Drag a box over the part of a figure or table that was hard to understand, or too dense and full of elements. Click a figure without dragging to mark the whole figure instead.' },
   { tool: 'figure', title: 'Mark: Whole figure', body: 'Click a figure or a table to mark all of it, for example a figure you kept coming back to. (Clicking a figure with “Words” or “Part of a figure” offers this too.)' },

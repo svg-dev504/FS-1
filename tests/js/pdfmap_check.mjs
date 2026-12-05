@@ -10,7 +10,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { buildFromLatexml } from '../../web/js/arxiv.js';
 import { splitCaptions } from '../../web/js/captions.js';
 import { splitEquations } from '../../web/js/equations.js';
-import { columnsOf, fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from '../../web/js/pdfmap.js';
+import { columnsOf, fitEquations, fitFigures, joinWords, pageGraphics, pageWords, placeUnits } from '../../web/js/pdfmap.js';
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 globalThis.DOMParser = class extends DOMParser {
   parseFromString(h, t) { return super.parseFromString(/<html/i.test(h) ? h : `<!doctype html><html><body>${h}</body></html>`, t); }
@@ -39,7 +39,7 @@ for (const id of ids.length ? ids : all) {
   }
   const t0 = Date.now();
   const words = joinWords(pages);
-  const { regions, stats } = placeUnits(paper.blocks, words);
+  const { regions, owner, stats } = placeUnits(paper.blocks, words);
   const ms = Date.now() - t0;
   // figures narrowed to what their pages draw (as the reader does)
   const graphics = new Map();
@@ -48,6 +48,7 @@ for (const id of ids.length ? ids : all) {
     graphics.set(k, pageGraphics(await page.getOperatorList(), pdfjs.OPS, (x, y) => vp.convertToViewportPoint(x, y), k));
   }
   fitFigures(regions, paper.blocks, words, graphics);
+  fitEquations(regions, paper.blocks, words, owner, pages, graphics);
   const cols = columnsOf(pages, views.map(([, vp]) => vp.width));
   console.log(`${id}: printed in ${cols} column${cols === 1 ? '' : 's'}${expectCols[id] && expectCols[id] !== cols ? `  <-- expected ${expectCols[id]}` : ''}`);
   if (expectCols[id] && expectCols[id] !== cols) bad++;
@@ -64,10 +65,25 @@ for (const id of ids.length ? ids : all) {
     prev = r[0].page;
   }
   console.log(`   units placed on an earlier page than the one before: ${back}`);
+  // equations: each on what is printed, none on top of another unit or of another equation
+  const eqs = paper.blocks.filter((b) => b.type === 'equation');
+  const placed = eqs.filter((b) => regions.get(b.index)?.some((r) => r.fitted));
+  const overlaps = (r, q) => r.page === q.page && Math.min(r.x1, q.x1) - Math.max(r.x0, q.x0) > 2 && Math.min(r.y1, q.y1) - Math.max(r.y0, q.y0) > 2;
+  let clash = 0;
+  for (const e of placed) {
+    for (const r of regions.get(e.index)) {
+      for (const b of paper.blocks) {
+        if (b === e || b.type === 'figure') continue;
+        if ((regions.get(b.index) || []).some((q) => !q.guessed && !q.estimated && overlaps(r, q))) { clash++; if (show) console.log(`   equation ${e.label || e.index} overlaps ${b.type} ${b.label || b.index}`); }
+      }
+    }
+  }
+  console.log(`   equations placed on what is printed: ${placed.length}/${eqs.length} · overlapping another unit: ${clash}`);
+  if (clash) bad++;
   if (show) {
     for (const b of paper.blocks) {
       const r = regions.get(b.index) || [];
-      const where = r.map((x) => `p${x.page + 1} ${Math.round(x.x0)},${Math.round(x.y0)}–${Math.round(x.x1)},${Math.round(x.y1)}${x.guessed ? ' (guessed)' : ''}`).join(' | ');
+      const where = r.map((x) => `p${x.page + 1} ${Math.round(x.x0)},${Math.round(x.y0)}–${Math.round(x.x1)},${Math.round(x.y1)}${x.guessed ? ' (guessed)' : x.fitted ? ' (printed)' : ''}`).join(' | ');
       console.log(`   ${String(b.index).padStart(3)} ${b.type.padEnd(10)} ${(b.label || (b.text || '').slice(0, 40)).replace(/\s+/g, ' ').padEnd(42)} ${where}`);
     }
   }

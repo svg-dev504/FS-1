@@ -83,7 +83,10 @@ first part keeps the block's id.
   PDF) one under
   the other, scaled to the window. Every passage, caption, table, equation and
   figure of the web version is found on the PDF's pages by its words
-  (`web/js/pdfmap.js`; a figure is the picture above or below its caption), so
+  (`web/js/pdfmap.js`; a figure is the picture above or below its caption;
+  a display equation, whose symbols the PDF spells otherwise, is what the
+  page prints between the passage before it and the passage after it, and
+  equations in a row are told apart by the widest gaps between their lines), so
   marks can be made on it and a click on a figure opens the viewer. The PDF is kept with the paper when it is added
   (`paper.pdf`; papers added before this are given theirs the next time they
   are added to someone, and until then the reader takes it from arXiv). If the
@@ -124,7 +127,12 @@ first part keeps the block's id.
   a step for every tool, which can be skipped. Each mark gets a kind of
   difficulty (hard to understand, too dense, …). A highlight is drawn as boxes
   behind the lines it covers, between the lines of text, never inside the
-  words, so equations and names keep their layout. The progress bar stays at the top. Clicking
+  words, so inline symbols and names keep their layout. An equation on a line
+  of its own is marked whole, never word by word (its text cannot be
+  selected; clicking it with *Words* offers *Mark the whole equation*). What
+  each mark says is written in a margin to the right of the page, level with
+  the mark, with the sticky notes; nothing is written on the text. Hovering a
+  label outlines its mark; clicking it opens the mark's menu. The progress bar stays at the top. Clicking
   a mark offers **Adjust** (drag the ends of a highlight; move or resize a box —
   a whole figure or table becomes a box that can be shrunk; move a whole-passage
   mark to another passage), **Change what it says** and **Delete**. An adjusted
