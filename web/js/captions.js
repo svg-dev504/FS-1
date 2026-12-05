@@ -4,7 +4,7 @@
 // read as text.
 //
 // A float with no caption of its own that holds several captioned panels side
-// by side (two figures, or a figure and a table) is split into those panels,
+// by side (two figures, two tables, or a figure and a table) is split into those panels,
 // each a unit of its own; a figure panel gets its caption split off too. The
 // first panel keeps the float's id; the others get `<id>:p2`, `<id>:p3`.
 //
@@ -20,7 +20,17 @@ function textOf(node) {
 }
 const ownCaption = (fig) => [...fig.children].find((c) => c.tagName === 'FIGCAPTION') || null;
 const tagOf = (cap) => { const t = cap && cap.querySelector('.ltx_tag'); return t ? textOf(t).replace(/[:.]+$/, '').trim() || null : null; };
-const kindOf = (fig) => (fig.classList.contains('ltx_table') ? 'table' : fig.classList.contains('ltx_float_algorithm') ? 'algorithm' : 'figure');
+// A panel's kind: from its class, else from its caption ("Table 3: …"), else a
+// panel of a table float that holds a table and no picture is a table.
+const kindOf = (fig, inTable = false) => {
+  if (fig.classList.contains('ltx_table')) return 'table';
+  if (fig.classList.contains('ltx_float_algorithm')) return 'algorithm';
+  const tag = tagOf(ownCaption(fig)) || '';
+  if (/^table/i.test(tag)) return 'table';
+  if (/^algorithm/i.test(tag)) return 'algorithm';
+  if (inTable && fig.querySelector('.ltx_tabular, table') && !fig.querySelector('img, svg')) return 'table';
+  return 'figure';
+};
 const wordsOf = (text) => (text ? text.split(' ').length : 0);
 
 // A figure and, after it, its caption as a unit of its own.
@@ -43,11 +53,12 @@ export function splitCaptions(paper) {
   const out = [];
   const moved = new Map();     // anchor inside a panel -> the panel's id
   for (const b of paper.blocks) {
-    if (b.type !== 'figure' || !b.html) { out.push(b); continue; }
+    if ((b.type !== 'figure' && b.type !== 'table') || !b.html) { out.push(b); continue; }
     const root = new DOMParser().parseFromString(b.html, 'text/html').body.firstElementChild;
     if (!root) { out.push(b); continue; }
     const cap = ownCaption(root);
     const panels = cap ? [] : [...root.querySelectorAll('figure')].filter((f) => ownCaption(f) && f.parentElement.closest('figure') === root);
+    if (b.type === 'table' && panels.length < 2) { out.push(b); continue; }     // a table keeps its caption
     if (cap || !panels.length) {
       out.push(...figureAndCaption(b, root, b.id, tagOf(cap) || b.label));
       continue;
@@ -57,8 +68,9 @@ export function splitCaptions(paper) {
       for (const n of [f, ...f.querySelectorAll('[id]')]) if (n.id) moved.set(n.id, id);
       const label = tagOf(ownCaption(f)) || b.label;
       const base = { ...b, refs: k ? [] : b.refs };
-      if (kindOf(f) === 'figure') out.push(...figureAndCaption(base, f, id, label));
-      else out.push({ ...base, id, type: kindOf(f), label, html: f.outerHTML, text: textOf(f), caption: textOf(ownCaption(f)), words: wordsOf(textOf(f)) });
+      const kind = kindOf(f, b.type === 'table');
+      if (kind === 'figure') out.push(...figureAndCaption(base, f, id, label));
+      else out.push({ ...base, id, type: kind, label, html: f.outerHTML, text: textOf(f), caption: textOf(ownCaption(f)), words: wordsOf(textOf(f)) });
     });
   }
   // References to a panel now point at the panel, not the float that held it.

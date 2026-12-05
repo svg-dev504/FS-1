@@ -471,9 +471,18 @@ function fitEquations(regions, units, words, owner, P, graphics) {
     let j = i;
     while (j < units.length && isEq(units[j])) j++;
     const run = units.slice(i, j);
-    let a = null, c = null;
-    for (let k = i - 1; k >= 0 && !a; k--) if (anchor(units[k])) { const t = textLinesOf(units[k].index); if (t.length) a = t[t.length - 1]; }
-    for (let k = j; k < units.length && !c; k++) if (anchor(units[k])) { const t = textLinesOf(units[k].index); if (t.length) c = t[0]; }
+    let tA = [], tC = [];
+    for (let k = i - 1; k >= 0 && !tA.length; k--) if (anchor(units[k])) tA = textLinesOf(units[k].index);
+    for (let k = j; k < units.length && !tC.length; k++) if (anchor(units[k])) tC = textLinesOf(units[k].index);
+    // the passage before ends just before the passage after begins: of their
+    // lines, the nearest pair in that order (a sentence that the page prints
+    // twice must not move either end)
+    let a = tA[tA.length - 1] || null, c = tC[0] || null;
+    if (a && c && c.k <= a.k) {
+      let best = null;
+      for (const x of tA) for (const y of tC) if (y.k > x.k && (!best || y.k - x.k < best[1].k - best[0].k)) best = [x, y];
+      if (best) [a, c] = best;
+    }
     i = j;
     const groups = [];
     const same = a && c && order(a) === order(c);

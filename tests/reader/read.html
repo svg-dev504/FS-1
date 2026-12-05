@@ -37,22 +37,15 @@
 
 <!-- Step 2 only: the marking tools. -->
 <div class="toolbox" id="toolbox" role="toolbar" aria-label="Marking tools" hidden>
-  <div class="tb-tools">
-    <div class="tb-group" role="group" aria-label="Mark what was hard">
-      <span class="tb-label">Mark</span>
-      <button class="tool on" type="button" data-tool="text" title="Select words (a phrase, a line, a name), then mark them; click an equation to mark all of it"><span class="ic" aria-hidden="true">🖍</span>Words</button>
-      <button class="tool" type="button" data-tool="passage" title="Click a passage, equation or table to mark all of it"><span class="ic" aria-hidden="true">¶</span>Whole passage</button>
-      <button class="tool" type="button" data-tool="region" title="Draw a box on part of a figure, table or equation"><span class="ic" aria-hidden="true">⬚</span>Part of a figure</button>
-      <button class="tool" type="button" data-tool="figure" title="Click a figure or table to mark all of it"><span class="ic" aria-hidden="true">▣</span>Whole figure</button>
-    </div>
-    <div class="tb-group" role="group" aria-label="Leave a note">
-      <span class="tb-label">Note</span>
-      <button class="tool" type="button" data-tool="noteword" title="Select words, then write a note about them"><span class="ic" aria-hidden="true">💬</span>On words</button>
-      <button class="tool" type="button" data-tool="note" title="Click a passage or heading to leave a note beside it"><span class="ic" aria-hidden="true">🗒</span>On a passage</button>
-    </div>
+  <div class="tb-tabs" id="tb-tabs" role="tablist" aria-label="What you are marking">
+    <button class="tb-tab on" type="button" role="tab" data-tab="text" aria-selected="true">Text</button>
+    <button class="tb-tab" type="button" role="tab" data-tab="equation" aria-selected="false">Equation</button>
+    <button class="tb-tab" type="button" role="tab" data-tab="table" aria-selected="false">Table</button>
+    <button class="tb-tab" type="button" role="tab" data-tab="figure" aria-selected="false">Figure</button>
   </div>
-  <div class="tb-hint small" id="tool-hint"></div>
+  <div class="tb-tools" id="tb-tools" role="group" aria-label="Tools"></div>
   <button class="btn small" type="button" id="btn-marks" title="Everything you have marked">My marks · <span id="marks-n">0</span></button>
+  <div class="tb-hint small" id="tool-hint"></div>
 </div>
 
 <!-- The paper's sections, as on arXiv: clicking one goes straight to it (logged). -->

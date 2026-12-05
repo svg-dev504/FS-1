@@ -19,11 +19,16 @@ export async function rpc(name, args = {}) {
   if (name === 'start_session') return { session_id: 'sess-1', phase: status === 'marking' ? 'annotation' : 'reading' };
   return null;
 }
+// as supabase/update_mark_kinds.sql leaves them
 const LABELS = [
-  { id: 1, name: 'Difficult to follow', description: 'A passage that was hard to follow.', color: '#d1495b', scope: 'text' },
-  { id: 2, name: 'Hard to interpret visual', description: 'A figure or part of one that was hard to make sense of.', color: '#00798c', scope: 'figure' },
-  { id: 3, name: 'Too dense / cluttered', description: 'Too many elements to take in.', color: '#b5651d', scope: 'figure' },
-  { id: 4, name: 'Terminology unclear', description: 'A name or symbol that was unclear.', color: '#2e7d32', scope: 'any' },
+  { id: 1, name: 'Difficult to follow', description: 'Text, an equation or a table that was hard to follow.', color: '#d1495b', scope: 'text', applies: ['words', 'passage', 'equation', 'table', 'cells'] },
+  { id: 5, name: 'Hard to locate in figure', description: 'Could not find the visual element the text was describing.', color: '#edae49', scope: 'any', applies: ['words', 'passage', 'equation'] },
+  { id: 4, name: 'Terminology unclear', description: 'A name or symbol that was unclear.', color: '#2e7d32', scope: 'any', applies: ['words', 'equation', 'cells'] },
+  { id: 6, name: 'Revisited repeatedly', description: 'Went back to this several times to understand it.', color: '#6a4c93', scope: 'any', applies: ['passage', 'table', 'figure'] },
+  { id: 7, name: 'Hard to locate in the text', description: 'Could not find where the text explains this part of the figure.', color: '#3a86ff', scope: 'figure', applies: ['figure_part'] },
+  { id: 2, name: 'Hard to interpret visual', description: 'A part of a figure that was hard to make sense of.', color: '#00798c', scope: 'figure', applies: ['figure_part'] },
+  { id: 3, name: 'Too dense / cluttered', description: 'Too many elements to take in.', color: '#b5651d', scope: 'figure', applies: ['figure_part', 'figure'] },
+  { id: 8, name: 'Hard to interpret', description: 'A figure that was hard to make sense of as a whole.', color: '#0f4c5c', scope: 'figure', applies: ['figure'] },
 ];
 let ids = 100;
 // A query chain: every call returns the chain; awaiting it gives the rows (labels), or the row written.

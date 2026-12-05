@@ -332,6 +332,16 @@ await db.query(`update public.participants set alarm = true where code = 'P01'`)
 await logAs(6, 'session_start');
 ok((await rows(`select count(*)::int n from public.events where session_id = $1`, [alertSid]))[0].n === 6, 'a failing alert never blocks the event');
 
+// categories by what is marked (update_mark_kinds.sql): each kind of mark has its own
+const kinds = await rows(`select name, applies from public.labels order by sort`);
+const offered = (k) => kinds.filter((l) => (l.applies || []).includes(k)).map((l) => l.name).sort().join(' | ');
+ok(offered('figure') === 'Hard to interpret | Revisited repeatedly | Too dense / cluttered', 'a whole figure: hard to interpret, too dense, revisited');
+ok(offered('figure_part') === 'Hard to interpret visual | Hard to locate in the text | Too dense / cluttered', 'part of a figure: hard to locate in the text, hard to interpret, too dense');
+ok(offered('table') === 'Difficult to follow | Revisited repeatedly', 'a whole table: difficult to follow, revisited');
+ok(offered('words') === 'Difficult to follow | Hard to locate in figure | Terminology unclear', 'words: no "revisited repeatedly"');
+ok(offered('passage') === 'Difficult to follow | Hard to locate in figure | Revisited repeatedly', 'a passage: difficult, hard to locate in figure, revisited');
+ok(offered('equation') === 'Difficult to follow | Hard to locate in figure | Terminology unclear', 'an equation: as words');
+
 const pub = await rows(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' order by 1`);
 ok(pub.map((r) => r.tablename).join() === 'annotations,assignments,events,participants,recordings,screenshots,visits', 'realtime publishes the live tables');
 

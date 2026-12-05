@@ -1,10 +1,12 @@
-// Stand-in for web/js/paper.js: builds the paper from a saved arXiv page (tests only).
+// Stand-in for web/js/paper.js: builds the paper from a saved arXiv page, else
+// from arXiv's own web page, read in the browser and not stored (tests only).
 import { buildFromLatexml } from '/web/js/arxiv.js';
 import { splitCaptions } from '/web/js/captions.js';
 import { splitEquations } from '/web/js/equations.js';
 const urls = new Map();
 export async function loadPaper(paperId) {
-  const html = await (await fetch(`/tests/js/arxiv_pages/${paperId}.html`)).text();
+  const saved = await fetch(`/tests/js/arxiv_pages/${paperId}.html`);
+  const html = await (saved.ok ? saved : await fetch(`https://arxiv.org/html/${paperId}`)).text();
   const base = `https://arxiv.org/html/${paperId}`;
   const fetchAsset = async (url) => { const { assetName } = await import('/web/js/arxiv.js'); urls.set(await assetName(url), url); return new Blob(['x']); };
   const { paper } = await buildFromLatexml(html, base, paperId, { fetchAsset, parse: (h) => new DOMParser().parseFromString(h, 'text/html') });

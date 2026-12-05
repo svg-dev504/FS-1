@@ -124,31 +124,45 @@ first part keeps the block's id.
   now* (keeps their place; opening it again continues there as a new sitting)
   and, once they have reached the end of the paper, *I have finished reading*. That
   opens step 2, marking: the same paper in the same layout, with an orange frame,
-  a toolbox at the top in two groups — **Mark**: *Words* (select words or lines),
-  *Whole passage* (click a paragraph, an equation or a table), *Part of a figure*
-  (draw a box on a figure, a table or an equation), *Whole figure* (click it;
-  clicking a figure with *Words* or *Part of a figure* also offers *Mark the
-  whole figure*); **Note**: *On words*
-  (select words, then write) and *On a passage* (click it) — and a tutorial with
-  a step for every tool, which can be skipped. Each mark gets a kind of
-  difficulty (hard to understand, too dense, …). A highlight is drawn as boxes
+  a toolbox at the top with a tab for each kind of thing in a paper, each
+  with its own tools and a *Note*:
+  **Text** — *Words* (select words, then *Mark selection*), *Whole passage*
+  (click it), *Note* (select words, or click a passage or heading);
+  **Equation** — *Whole equation* (click it), *Part of it* (drag a box);
+  **Table** — *Whole table* (click it), *Rows or columns* (drag a box over
+  them: the words and symbols inside it are marked, one box per cell line);
+  **Figure** — *Whole figure* (click it), *Part of a figure* (drag a box).
+  On the PDF pages a box can be drawn anywhere on the page, so a table,
+  equation or figure without a box of its own (two tables in one box, an
+  equation that was not found) is still marked: with *Whole …* a box dragged
+  around it is the whole of it; the box belongs to the unit of that kind it
+  covers most, else the nearest one on the page. Clicking something of
+  another kind offers that kind's tools. A tutorial has a step for each tab
+  and can be skipped. Each kind of mark offers its own categories
+  (`labels.applies`, `supabase/update_mark_kinds.sql`): words and equations —
+  difficult to follow, hard to locate in figure, terminology unclear; a
+  passage — difficult to follow, hard to locate in figure, revisited
+  repeatedly; a whole table — difficult to follow, revisited repeatedly; rows
+  or columns — difficult to follow, terminology unclear; part of a figure —
+  hard to locate in the text, hard to interpret visual, too dense / cluttered;
+  a whole figure — hard to interpret, too dense / cluttered, revisited
+  repeatedly. Or the participant writes their own. A highlight is drawn as boxes
   behind the lines it covers, between the lines of text, never inside the
   words, so inline symbols and names keep their layout. An equation on a line
-  of its own is marked whole, never word by word (its text cannot be
-  selected; clicking it with *Words* offers *Mark the whole equation*). In a
-  table, *Words* and *On words* take a box dragged over the cells meant (a row,
-  a column or a block of them): the words and symbols inside it are marked,
-  one box per cell line, and the box is kept with the mark. What
-  each mark says is written in a margin to the right of the page, level with
-  the mark, with the sticky notes; nothing is written on the text. Hovering a
-  label outlines its mark; clicking it opens the mark's menu. The progress bar stays at the top. Clicking
-  a mark offers **Adjust** (drag the ends of a highlight; move or resize a box —
-  a whole figure, table or equation becomes a box that can be shrunk, and on
-  the PDF pages grown past it up to the edge of the page; a mark on table cells
-  moves or resizes its box and takes the cells now inside it; move a
-  whole-passage mark to another passage), **Change what it says** and **Delete**. An adjusted
-  mark is saved anew and the old one kept as deleted. Nothing is
-  logged while marking — only the marks are saved. *I have finished marking*
+  of its own is marked whole or by a box, never word by word (its text cannot
+  be selected). What each mark says is written in a margin to the right of
+  the page, level with the mark, with the sticky notes; nothing is written on
+  the text. Hovering a label outlines its mark. The progress bar stays at the
+  top. **Clicking any mark** (a highlight, a box, a whole passage, table,
+  figure or equation, or its label in the margin) lists every mark there,
+  each with **Edit** (what it says), **Edit the box** (move or resize it — a
+  whole figure, table or equation becomes a box that can be shrunk, and on
+  the PDF pages grown past it up to the edge of the page; a mark on rows or
+  columns takes the words now inside it), or *Change the words* for a
+  highlight, or *Move to another passage* for a whole passage, and
+  **Delete**; with a tool that would mark that unit, also *Add another mark
+  here*. An edited box is saved anew and the old mark kept as deleted.
+  Nothing is logged while marking — only the marks are saved. *I have finished marking*
   ends the paper. The researcher sees the marks on the **annotated copy**:
   the paper as the participant left it, read only (`read.html?paper=…&of=P03`).
 * If saving fails the reader keeps everything and shows a warning; unsent events

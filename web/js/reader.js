@@ -1050,42 +1050,66 @@ $('btn-close').onclick = () => {
 };
 
 // ------------------------------------------------------------------ marking (step 2)
-// The toolbox holds six tools in two groups, one active at a time:
-//   Mark what was hard:
-//     text:     select words, then mark them;
-//     passage:  click a passage, equation or table to mark all of it;
-//     region:   draw a box on part of a figure, table or equation;
-//     figure:   click a figure or table to mark all of it.
-//   Leave a note:
-//     noteword: select words, then write a note about them;
-//     note:     click a passage or heading to leave a note beside it.
-// Clicking a figure with the words or box tool also offers to mark it whole.
+// The toolbox has a tab for each kind of thing in a paper, and each tab its
+// own tools, one active at a time:
+//   Text:     Words (select words, then mark them) · Whole passage (click it) ·
+//             Note (select words, or click a passage or heading);
+//   Equation: Whole equation (click it, or drag a box around it) · Part of it
+//             (drag a box) · Note (click it);
+//   Table:    Whole table (click it, or drag a box around it) · Rows or
+//             columns (drag a box over them) · Note (click it);
+//   Figure:   Whole figure (click it, or drag a box around it) · Part of a
+//             figure (drag a box) · Note (click it).
+// On the PDF a box can be drawn anywhere on the page, so a table, equation or
+// figure that has no box of its own (two tables in one box, an equation that
+// was not found) can still be marked: the box belongs to the unit of the
+// tab's kind it covers most, else the nearest one on that page.
+// Clicking something of another kind offers that kind's tools.
 // Marks are drawn over the paper (boxes behind the words, one per line), never
 // inside its text, so equations and names keep their layout. The paper is the
 // web version (one column) or the PDF's own pages (two columns); a mark made on
 // the PDF keeps the PDF words it covers. Previews by the researcher show the
 // tools but save nothing.
-let tool = 'text';
+const TABS = {
+  text: [['words', '🖍', 'Words'], ['whole', '¶', 'Whole passage'], ['note', '🗒', 'Note']],
+  equation: [['whole', '▣', 'Whole equation'], ['part', '⬚', 'Part of it'], ['note', '🗒', 'Note']],
+  table: [['whole', '▣', 'Whole table'], ['cells', '▦', 'Rows or columns'], ['note', '🗒', 'Note']],
+  figure: [['whole', '▣', 'Whole figure'], ['part', '⬚', 'Part of a figure'], ['note', '🗒', 'Note']],
+};
 const TOOL_HINT = {
-  text: 'Select words, then press “Mark selection”. In a table, drag over rows or columns. Click an equation or figure to mark all of it.',
-  passage: 'Click a passage, an equation or a table to mark all of it.',
-  region: 'Drag a box over the part of a figure, table or equation that was hard. Click without dragging to mark all of it.',
-  figure: 'Click a figure or a table to mark all of it.',
-  noteword: 'Select words, then press “Add a note”. In a table, drag over rows or columns. Click an equation for a note on all of it.',
-  note: 'Click a passage or heading to leave a note beside it.',
+  'text-words': 'Select words, then press “Mark selection”.',
+  'text-whole': 'Click a passage to mark all of it.',
+  'text-note': 'Select words, or click a passage or heading, to leave a note.',
+  'equation-whole': 'Click an equation to mark all of it. If it has no box of its own, drag a box around it.',
+  'equation-part': 'Drag a box over the part of an equation that was hard.',
+  'equation-note': 'Click an equation to leave a note beside it.',
+  'table-whole': 'Click a table to mark all of it. If two tables share one box, drag a box around the one you mean.',
+  'table-cells': 'Drag a box over the rows or columns you mean.',
+  'table-note': 'Click a table to leave a note beside it.',
+  'figure-whole': 'Click a figure to mark all of it. If its box is wrong, drag a box around it.',
+  'figure-part': 'Drag a box over the part of the figure that was hard.',
+  'figure-note': 'Click a figure to leave a note beside it.',
 };
 const VISUAL_UNIT = new Set(['figure', 'table', 'algorithm']);
-function setTool(t) {
+const TAB_TYPES = { equation: new Set(['equation']), table: new Set(['table']), figure: new Set(['figure', 'algorithm']) };
+const tabOf = (b) => Object.keys(TAB_TYPES).find((t) => TAB_TYPES[t].has(b.type)) || 'text';
+const nounOf = (b) => (tabOf(b) === 'text' ? 'passage' : b.type);
+let tab = 'text', tool = 'words';
+const lastTool = {};
+function setTab(t, k = lastTool[t] || TABS[t][0][0]) {
   if (adjusting) stopAdjust();
   closeFigPop();
-  tool = t;
-  document.querySelectorAll('#toolbox .tool').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', String(b.dataset.tool === t)); });
-  document.body.dataset.tool = t;
-  $('tool-hint').textContent = TOOL_HINT[t] || '';
+  tab = t; tool = k; lastTool[t] = k;
+  document.querySelectorAll('#toolbox .tb-tab').forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+  $('tb-tools').replaceChildren(...TABS[t].map(([id, ic, name]) => el('button', { class: `tool${id === k ? ' on' : ''}`, type: 'button', 'data-tool': id,
+    'aria-pressed': String(id === k), title: TOOL_HINT[`${t}-${id}`], onclick: () => setTab(t, id) }, el('span', { class: 'ic', 'aria-hidden': 'true' }, ic), name)));
+  document.body.dataset.tab = t;
+  document.body.dataset.tool = `${t}-${k}`;
+  $('tool-hint').textContent = TOOL_HINT[`${t}-${k}`] || '';
   $('mark-pop').hidden = true;
   getSelection()?.removeAllRanges();
 }
-document.querySelectorAll('#toolbox .tool').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
+document.querySelectorAll('#toolbox .tb-tab').forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
 
 async function loadAnnotations() {
   labels = await q(sb.from('labels').select('*').eq('active', true).order('sort'));
@@ -1105,7 +1129,7 @@ function nameOf(a) { return a.kind === 'note' ? 'Sticky note' : a.custom_label ?
 // unit (on the PDF: its box on the page), and an equation as a whole (on the
 // PDF: the frame around its lines).
 function mediaOf(b) {
-  if (pdfView) return VISUAL_UNIT.has(b.type) ? partsOf(b) : b.type === 'equation' && b.frame ? [b.frame] : [];
+  if (pdfView) return VISUAL_UNIT.has(b.type) ? partsOf(b) : b.type === 'equation' ? (b.frame ? [b.frame] : partsOf(b)) : [];
   if (b.type === 'equation') return partsOf(b);
   return partsOf(b).flatMap((part) => [...part.querySelectorAll('img, svg, .ltx_tabular, table:not(.ltx_equation):not(.ltx_equationgroup)')])
     .filter((m) => !m.closest('.mark-tools') && !m.parentElement.closest('.ltx_tabular'));
@@ -1286,45 +1310,54 @@ function drawBoxes(list, a, cls = '') {
     x.host.append(el('div', { class: `ann-hl${cls}`, 'data-id': String(a.id ?? ''), style: { '--c': colorOf(a), left: `${x.x}px`, top: `${x.y}px`, width: `${x.w}px`, height: `${x.h}px` } }));
   }
 }
-// A click on a highlight (they let clicks through, so words under them can be selected).
-function markAtPoint(x, y) {
-  for (const n of document.querySelectorAll('.ann-hl[data-id]')) {
-    const r = n.getBoundingClientRect();
-    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return annotations.find((a) => String(a.id) === n.dataset.id) || null;
+// The marks under a point: highlights and boxes (they let clicks through, so
+// words under them can be selected), and whole-passage, -table, -figure or
+// -equation marks whose unit is there.
+function marksAtPoint(x, y) {
+  const inside = (n) => { const r = n.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+  const found = new Set();
+  for (const n of document.querySelectorAll('.ann-hl[data-id], .ann-region[data-ann]')) if (inside(n)) found.add(n.dataset.id ?? n.dataset.ann);
+  for (const a of annotations) {
+    const b = byId[a.block_id];
+    if (a.kind === 'block' && b && a !== adjusting && partsOf(b).some((n) => n && inside(n))) found.add(String(a.id));
   }
-  return null;
+  return annotations.filter((a) => found.has(String(a.id)));
 }
 
 // ---- the pop-up after selecting words
 function showMarkPop(sel) {
   const pop = $('mark-pop');
-  if (tool !== 'text' && tool !== 'noteword') { pop.hidden = true; return; }
+  if (tab !== 'text' || (tool !== 'words' && tool !== 'note')) { pop.hidden = true; return; }
   const range = sel.getRangeAt(0);
   const draft = selectionDraft(range);
   if (!draft) { pop.hidden = true; return; }
   const r = range.getBoundingClientRect();
-  $('mark-sel').textContent = tool === 'text' ? '✎ Mark selection' : '🗒 Add a note';
+  $('mark-sel').textContent = tool === 'words' ? '✎ Mark selection' : '🗒 Add a note';
   pop.style.left = `${Math.min(innerWidth - 160, Math.max(8, r.left + r.width / 2 - 70))}px`;
   pop.style.top = `${Math.max(146, r.top - 44)}px`;
   pop.hidden = false;
   $('mark-sel').onclick = () => {
     pop.hidden = true;
     sel.removeAllRanges();
-    if (tool === 'text') annotateDialog({ ...draft, kind: 'text' });
+    if (tool === 'words') annotateDialog({ ...draft, kind: 'text' });
     else noteEditor(byId[draft.block_id], null, draft);
   };
 }
 
-// ---- clicking a figure with the words or box tool: offer to mark it whole
+// ---- clicking something the current tool does not work on: that kind's tools
 function closeFigPop() { $('fig-pop')?.remove(); removeEventListener('pointerdown', outsideFigPop, true); }
 function outsideFigPop(e) { if (!e.target.closest('#fig-pop')) closeFigPop(); }
-function figurePop(b, e) {
+function unitPop(b, e) {
   closeFigPop();
-  const what = b.label || `this ${b.type}`;
+  const t = tabOf(b);
   const pop = el('div', { class: 'mark-menu', id: 'fig-pop', role: 'menu' },
-    el('div', { class: 'mm-head small' }, what),
-    el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeFigPop(); annotateDialog({ block_id: b.id, kind: 'block' }); } }, `▣ Mark the whole ${b.type === 'paragraph' ? 'passage' : b.type}`),
-    tool !== 'region' && (VISUAL_UNIT.has(b.type) || b.type === 'equation') ? el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeFigPop(); setTool('region'); } }, '⬚ Draw a box on part of it') : null);
+    el('div', { class: 'mm-head small' }, b.label || `This ${nounOf(b)}`),
+    ...TABS[t].map(([k, ic, name]) => el('button', { class: 'btn small', role: 'menuitem', onclick: () => {
+      closeFigPop(); setTab(t, k);
+      if (k === 'whole') annotateDialog({ block_id: b.id, kind: 'block' });
+      else if (k === 'note') noteEditor(b, null);
+      else showHelp(TOOL_HINT[`${t}-${k}`], 4000);
+    } }, `${ic} ${name}`)));
   document.body.append(pop);
   pop.style.left = `${Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, e.clientX - pop.offsetWidth / 2))}px`;
   pop.style.top = `${e.clientY + 12 + pop.offsetHeight < innerHeight ? e.clientY + 12 : Math.max(8, e.clientY - pop.offsetHeight - 12)}px`;
@@ -1346,13 +1379,26 @@ async function saveMark(draft, body, existing) {
   return a;
 }
 
+// What a mark is on, which decides the categories offered (labels.applies):
+// words, passage, equation, table (whole), cells (rows or columns of a
+// table), figure (whole), figure_part. Labels without that list (a database
+// not yet updated) keep the old rule: text or figure (scope).
+function targetOf(m) {
+  const b = byId[m.block_id], t = b ? tabOf(b) : 'text';
+  const whole = m.kind === 'block' || !!m.region?.whole;
+  if (t === 'equation') return 'equation';
+  if (t === 'table') return whole ? 'table' : 'cells';
+  if (t === 'figure') return whole ? 'figure' : 'figure_part';
+  return m.kind === 'block' ? 'passage' : 'words';
+}
+const OLD_SCOPE = { words: 'text', passage: 'text', equation: 'text', cells: 'text', table: 'figure', figure: 'figure', figure_part: 'figure' };
 function annotateDialog(draft, existing = null) {
   if (viewOf) { if (existing) toast(`${nameOf(existing)}${existing.note ? ': ' + existing.note : ''}`, 6000); return; }   // read only
   if (draft.kind === 'note') { noteEditor(byId[draft.block_id], existing); return; }
   const b = byId[draft.block_id];
-  const isVisual = VISUAL_UNIT.has(b.type);
-  const scope = isVisual && (draft.kind === 'region' || draft.kind === 'block') ? 'figure' : 'text';      // a box on an equation is about text
-  const opts = labels.filter((l) => l.scope === 'any' || l.scope === scope || (existing && existing.label_id === l.id));
+  const target = targetOf(draft);
+  const opts = labels.filter((l) => (Array.isArray(l.applies) ? l.applies.includes(target) : l.scope === 'any' || l.scope === OLD_SCOPE[target])
+    || (existing && existing.label_id === l.id));
   const current = existing ? existing.label_id : null;
   const list = el('div', { class: 'labels' }, opts.map((l) => el('label', { style: { '--c': l.color } },
     el('input', { type: 'radio', name: 'label', value: l.id, checked: current === l.id }),
@@ -1362,8 +1408,8 @@ function annotateDialog(draft, existing = null) {
   const note = el('textarea', { name: 'note', placeholder: 'Anything you want to add (optional)' }, existing?.note || '');
   const err = el('p', { class: 'error small', hidden: true });
   const what = draft.kind === 'text' ? el('div', { class: 'quote' }, draft.quote || existing?.quote || '')
-    : el('p', { class: 'muted small', style: 'margin:0' }, draft.kind === 'region' ? `A part of ${b.label || 'this ' + b.type}`
-      : `The whole ${b.label || (b.type === 'paragraph' ? 'passage' : b.type)}`);
+    : el('p', { class: 'muted small', style: 'margin:0' }, draft.kind === 'region' && !draft.region?.whole ? `A part of ${b.label || 'this ' + b.type}`
+      : `The whole ${b.label || nounOf(b)}`);
   const form = el('form', { class: 'stack' }, el('h2', { style: 'margin:0' }, existing ? 'Edit mark' : 'What made it difficult?'), what,
     el('div', { class: 'small muted' }, 'Pick the closest, or write your own.'), list, own, note, err,
     el('div', { class: 'row' },
@@ -1409,9 +1455,7 @@ function drawRegions() {
     const b = byId[a.block_id]; const media = b && mediaOf(b)[a.region.media || 0]; if (!media) continue;
     const host = media.closest('.blk') || media;
     const box = boxIn(media, host);
-    const r = el('div', { class: 'ann-region', 'data-ann': String(a.id ?? ''), title: nameOf(a), style: { '--c': colorOf(a), left: `${box.x + a.region.x * box.w}px`, top: `${box.y + a.region.y * box.h}px`, width: `${a.region.w * box.w}px`, height: `${a.region.h * box.h}px` } });
-    r.addEventListener('click', (e) => { e.stopPropagation(); markMenu(a, e); });
-    host.append(r);
+    host.append(el('div', { class: 'ann-region', 'data-ann': String(a.id ?? ''), title: nameOf(a), style: { '--c': colorOf(a), left: `${box.x + a.region.x * box.w}px`, top: `${box.y + a.region.y * box.h}px`, width: `${a.region.w * box.w}px`, height: `${a.region.h * box.h}px` } }));
   }
 }
 function boxIn(node, container) {
@@ -1419,51 +1463,61 @@ function boxIn(node, container) {
   return { x: (a.left - c.left) / scale, y: (a.top - c.top) / scale, w: a.width / scale, h: a.height / scale };
 }
 
-// Clicks while marking: on a mark, its menu; with the whole-passage, whole-figure
-// and note tools, the unit clicked; with the words or box tool, a figure
-// clicked offers to mark it whole.
-let clickTaken = 0;     // a press already handled (a box dragged over a table): the click that follows does nothing
+// Clicks while marking: on a mark, its menu (and, with a tool that would mark
+// the unit, a way to add another mark to it); otherwise what the tool does
+// with the unit clicked, or, for a unit of another kind, that kind's tools.
+let clickTaken = 0;     // a press already handled (a box dragged): the click that follows does nothing
+function clickAt(e) {
+  const marks = marksAtPoint(e.clientX, e.clientY);
+  if (viewOf) { if (marks.length) markMenu(marks, e); return marks.length > 0; }
+  let b = tab === 'text' ? blkAt(e) : unitAt(e, TAB_TYPES[tab]) || blkAt(e);
+  if (tab === 'text' && tool === 'note' && !b) { const head = e.target.closest?.('.sec-h'); b = head ? blocks[heads.find((h) => h.el === head)?.next] : null; }
+  const fits = b && tabOf(b) === tab;
+  const make = !fits ? null : tool === 'whole' ? () => annotateDialog({ block_id: b.id, kind: 'block' }) : tool === 'note' ? () => noteEditor(b, null) : null;
+  if (marks.length) { markMenu(marks, e, make && { label: tool === 'note' ? '🗒 Add a note here' : '+ Add another mark here', run: make }); return true; }
+  if (!b) return false;
+  if (make) make();
+  else if (!fits || tool === 'part' || tool === 'cells') unitPop(b, e);
+  else return false;          // words: the click places the cursor
+  return true;
+}
 doc.addEventListener('click', (e) => {
   if (Date.now() - clickTaken < 500) { e.preventDefault(); e.stopPropagation(); return; }
-  if (!annotating || adjusting || e.target.closest('.mlabel, .ann-region, .sticky, #note-edit, .enlarge, #mark-pop, #fig-pop, button, a[href]')) return;
+  if (!annotating || adjusting || e.target.closest('.mlabel, .sticky, #note-edit, .enlarge, #mark-pop, #fig-pop, #mark-menu, button, a[href]')) return;
   if (getSelection() && !getSelection().isCollapsed) return;
-  const hit = markAtPoint(e.clientX, e.clientY);
-  if (hit) { e.preventDefault(); e.stopPropagation(); markMenu(hit, e); return; }
-  if (viewOf) return;
-  let b = blkAt(e);
-  if (tool === 'note' && !b) { const head = e.target.closest('.sec-h'); b = head ? blocks[heads.find((h) => h.el === head)?.next] : null; }
-  if (!b) return;
-  if (tool === 'passage') annotateDialog({ block_id: b.id, kind: 'block' });
-  else if (tool === 'figure') {
-    if (!VISUAL_UNIT.has(b.type)) { showHelp('This tool marks figures and tables. Click a figure or a table.', 4000); return; }
-    annotateDialog({ block_id: b.id, kind: 'block' });
-  } else if (tool === 'note') noteEditor(b, null);
-  else if (tool === 'text' && (VISUAL_UNIT.has(b.type) || b.type === 'equation')) figurePop(b, e);
-  else if (tool === 'noteword' && b.type === 'equation') noteEditor(b, null);    // an equation takes notes whole
-  else return;
-  e.preventDefault(); e.stopPropagation();
+  if (clickAt(e)) { e.preventDefault(); e.stopPropagation(); }
+  else if (tab !== 'text' && e.target.closest?.('.pg.pdf')) showHelp(TOOL_HINT[`${tab}-${tool}`], 4000);
 }, true);
 
-// Clicking a mark: adjust it, change what it says, or delete it.
-function markMenu(a, e) {
-  if (viewOf) { toast(`${nameOf(a)}${a.note ? ': ' + a.note : ''}`, 6000); return; }
+// Clicking a mark: for each mark there, edit what it says, change its box (or
+// its words, or the passage it is on), or delete it.
+function markMenu(list, e, add = null) {
+  list = [].concat(list);
+  if (viewOf) { toast(list.map((a) => `${nameOf(a)}${a.note ? ': ' + a.note : ''}`).join(' · '), 6000); return; }
   if (adjusting) return;
-  if (a.kind === 'note') { noteEditor(byId[a.block_id], a); return; }
-  closeMarkMenu();
-  const menu = el('div', { class: 'mark-menu', id: 'mark-menu', role: 'menu' },
-    el('div', { class: 'mm-head small', style: { '--c': colorOf(a) } }, nameOf(a)),
-    el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeMarkMenu(); adjustMark(a); } }, '↔ Adjust'),
-    el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeMarkMenu(); annotateDialog(a, a); } }, '✎ Change what it says'),
-    el('button', { class: 'btn small danger', role: 'menuitem', onclick: async () => {
-      closeMarkMenu();
-      try { await removeAnnotation(a); toast('Mark deleted'); } catch (x) { toast(x.message); }
-    } }, '🗑 Delete'));
+  closeMarkMenu(); closeFigPop();
+  const rows = list.map((a) => {
+    const b = byId[a.block_id];
+    const reshape = a.kind === 'note' || !b ? null : boxLike(a, b) ? '⬚ Edit the box' : a.kind === 'text' ? '↔ Change the words' : '↔ Move to another passage';
+    return el('div', { class: 'mm-item' },
+      el('div', { class: 'mm-head small', style: { '--c': colorOf(a) } }, nameOf(a), a.note ? el('div', { class: 'mm-note' }, a.note.length > 80 ? `${a.note.slice(0, 80)}…` : a.note) : null),
+      el('div', { class: 'mm-actions' },
+        el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeMarkMenu(); if (a.kind === 'note') noteEditor(b, a); else annotateDialog(a, a); } }, a.kind === 'note' ? '✎ Edit the note' : '✎ Edit'),
+        reshape ? el('button', { class: 'btn small', role: 'menuitem', onclick: () => { closeMarkMenu(); adjustMark(a); } }, reshape) : null,
+        el('button', { class: 'btn small danger', role: 'menuitem', onclick: async () => {
+          closeMarkMenu();
+          try { await removeAnnotation(a); toast(a.kind === 'note' ? 'Note deleted' : 'Mark deleted'); } catch (x) { toast(x.message); }
+        } }, '🗑 Delete')));
+  });
+  const menu = el('div', { class: 'mark-menu', id: 'mark-menu', role: 'menu' }, ...rows,
+    add ? el('button', { class: 'btn small mm-add', role: 'menuitem', onclick: () => { closeMarkMenu(); add.run(); } }, add.label) : null);
   document.body.append(menu);
   const w = menu.offsetWidth, h = menu.offsetHeight;
   menu.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, e.clientX - w / 2))}px`;
   menu.style.top = `${e.clientY + 12 + h < innerHeight ? e.clientY + 12 : Math.max(8, e.clientY - h - 12)}px`;
   setTimeout(() => addEventListener('pointerdown', outsideMenu, true));
 }
+const boxLike = (a, b) => a.kind === 'region' || (a.kind === 'text' && a.region?.x != null) || (a.kind === 'block' && mediaOf(b).length > 0);
 function outsideMenu(e) { if (!e.target.closest('#mark-menu')) closeMarkMenu(); }
 function closeMarkMenu() { $('mark-menu')?.remove(); removeEventListener('pointerdown', outsideMenu, true); }
 
@@ -1494,7 +1548,7 @@ function stopAdjust() {
   adjusting = null; adjustEnd = null;
   $('adjust-bar')?.remove();
   tool = toolBefore;
-  document.body.dataset.tool = tool;
+  document.body.dataset.tool = `${tab}-${tool}`;
   paintAnnotations();
 }
 async function replaceMark(a, changes) {
@@ -1512,7 +1566,7 @@ function adjustMark(a) {
   if (a.kind === 'text' && a.region?.x != null) return adjustBox(a, b, a.region);      // cells of a table, picked with a box
   if (a.kind === 'text') return pdfView ? adjustPdfText(a, b) : adjustText(a, b);
   if (a.kind === 'region') return adjustBox(a, b, a.region);
-  if (mediaOf(b).length) return adjustBox(a, b, { media: 0, x: 0, y: 0, w: 1, h: 1 });
+  if (mediaOf(b).length) return adjustBox(a, b, { media: 0, x: 0, y: 0, w: 1, h: 1, whole: true });
   adjustBlock(a);
 }
 
@@ -1642,7 +1696,7 @@ function adjustBox(a, b, region) {
       await replaceMark(a, picked);
       return;
     }
-    await replaceMark(a, { kind: 'region', region: { media: region.media || 0, x, y, w, h }, start_offset: null, end_offset: null, quote: null });
+    await replaceMark(a, { kind: 'region', region: { media: region.media || 0, x, y, w, h, ...(region.whole ? { whole: true } : {}) }, start_offset: null, end_offset: null, quote: null });
   });
 }
 
@@ -1665,45 +1719,94 @@ function adjustBlock(a) {
   });
 }
 
-// Box tool: press on a figure, table or equation and drag a box over the part
-// you mean; a click without dragging offers to mark the whole of it.
+// The unit under a point, of the given kinds: the smallest box around it (on
+// the PDF, a box of those kinds a little off the point counts too).
 function mediaAt(e) {
   const b = blkAt(e); if (!b) return null;
   const media = mediaOf(b);
   const m = media.find((x) => x === e.target || x.contains(e.target)) || (pdfView ? media.find((x) => { const r = x.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; }) : null);
   return m ? { b, m, mIndex: media.indexOf(m) } : null;
 }
+function unitAt(e, types) {
+  if (!pdfView) { const b = blkAt(e); return b && types.has(b.type) ? b : null; }
+  let best = null, area = Infinity;
+  for (const box of flow.querySelectorAll('.pdfbox')) {
+    if (!types.has(box.dataset.type)) continue;
+    const r = box.getBoundingClientRect(), pad = 12;
+    if (e.clientX < r.left - pad || e.clientX > r.right + pad || e.clientY < r.top - pad || e.clientY > r.bottom + pad) continue;
+    if (r.width * r.height < area) { area = r.width * r.height; best = box; }
+  }
+  return best ? byId[best.dataset.id] : null;
+}
+// PDF: a box on the page belongs to the unit of these kinds it covers most,
+// else the nearest one on that page (its box on that page is what the mark is
+// measured against).
+const pageBox = (m) => ({ x: parseFloat(m.style.left), y: parseFloat(m.style.top), w: parseFloat(m.style.width), h: parseFloat(m.style.height) });
+function unitForBox(pg, r, types) {
+  let best = null;
+  for (const b of blocks) {
+    if (!types.has(b.type)) continue;
+    for (const m of mediaOf(b)) {
+      if (m.closest('.pg') !== pg) continue;
+      const q = pageBox(m);
+      const over = Math.max(0, Math.min(r.x + r.w, q.x + q.w) - Math.max(r.x, q.x)) * Math.max(0, Math.min(r.y + r.h, q.y + q.h) - Math.max(r.y, q.y));
+      const score = over > 0 ? 1e9 + over : -Math.hypot(r.x + r.w / 2 - q.x - q.w / 2, r.y + r.h / 2 - q.y - q.h / 2);
+      if (!best || score > best.score) best = { b, m, score };
+    }
+  }
+  return best;
+}
+// The equation, table and figure tabs: press and drag a box. On the PDF it can
+// be drawn anywhere on the page; on the web version, inside the picture, table
+// or equation pressed on. Whole: the box is the whole unit; part: a part of
+// it; rows or columns: the table's words inside it. A press without dragging
+// is left to the click that follows.
 doc.addEventListener('pointerdown', (e) => {
-  if (!annotating || viewOf || tool !== 'region' || e.button !== 0 || e.target.closest('.ann-region, .mlabel, #mark-menu, #fig-pop')) return;
-  const hit = mediaAt(e);
-  if (!hit) { if (blkAt(e)) showHelp('Boxes are drawn on figures, tables and equations. For text, use “Words” or a note.', 4000); return; }
+  if (!annotating || viewOf || adjusting || e.button !== 0 || tab === 'text' || tool === 'note'
+    || e.target.closest('.ann-region, .mlabel, .sticky, #note-edit, #mark-menu, #fig-pop, #mark-pop, button, a[href]')) return;
+  const types = TAB_TYPES[tab];
+  let pg = null, hit = null;
+  if (pdfView) { pg = e.target.closest('.pg.pdf'); if (!pg) return; }
+  else { hit = mediaAt(e); if (!hit || !types.has(hit.b.type)) return; }
   e.preventDefault(); e.stopPropagation();
-  const { b, m, mIndex } = hit;
-  const host = m.closest('.blk') || m;
-  const mBox = boxIn(m, host);
+  getSelection()?.removeAllRanges();
+  const host = pg || hit.m.closest('.blk') || hit.m;
+  const lim = pg ? { x: 0, y: 0, w: parseFloat(pg.style.width), h: parseFloat(pg.style.height) } : boxIn(hit.m, host);
   const c0 = host.getBoundingClientRect();
-  const startPt = { x: (e.clientX - c0.left) / scale, y: (e.clientY - c0.top) / scale };
+  const start = { x: (e.clientX - c0.left) / scale, y: (e.clientY - c0.top) / scale };
   const box = el('div', { class: 'region-draw' }); host.append(box);
+  const at = (ev) => { const c = host.getBoundingClientRect(); return { x: Math.min(Math.max((ev.clientX - c.left) / scale, lim.x), lim.x + lim.w), y: Math.min(Math.max((ev.clientY - c.top) / scale, lim.y), lim.y + lim.h) }; };
   const move = (ev) => {
-    const c = host.getBoundingClientRect();
-    const x = Math.min(Math.max((ev.clientX - c.left) / scale, mBox.x), mBox.x + mBox.w), y = Math.min(Math.max((ev.clientY - c.top) / scale, mBox.y), mBox.y + mBox.h);
-    Object.assign(box.style, { left: `${Math.min(x, startPt.x)}px`, top: `${Math.min(y, startPt.y)}px`, width: `${Math.abs(x - startPt.x)}px`, height: `${Math.abs(y - startPt.y)}px` });
+    const p = at(ev);
+    Object.assign(box.style, { left: `${Math.min(p.x, start.x)}px`, top: `${Math.min(p.y, start.y)}px`, width: `${Math.abs(p.x - start.x)}px`, height: `${Math.abs(p.y - start.y)}px` });
   };
-  const up = (ev) => {
+  const up = () => {
     removeEventListener('pointermove', move); removeEventListener('pointerup', up);
-    const L = parseFloat(box.style.left), T = parseFloat(box.style.top), W = parseFloat(box.style.width) || 0, H = parseFloat(box.style.height) || 0;
+    const r = { x: parseFloat(box.style.left), y: parseFloat(box.style.top), w: parseFloat(box.style.width) || 0, h: parseFloat(box.style.height) || 0 };
     box.remove();
-    if (W < 6 || H < 6) { figurePop(b, ev); return; }
-    annotateDialog({ block_id: b.id, kind: 'region', region: { media: mIndex, x: (L - mBox.x) / mBox.w, y: (T - mBox.y) / mBox.h, w: W / mBox.w, h: H / mBox.h } });
+    if (r.w < 6 || r.h < 6) return;          // not dragged: the click that follows is handled as a click
+    clickTaken = Date.now();
+    let b, m;
+    if (pg) {
+      const t = unitForBox(pg, r, types);
+      if (!t) { showHelp(`There is no ${tab === 'figure' ? 'figure' : tab} on this page.`, 4000); return; }
+      ({ b, m } = t);
+    } else ({ b, m } = hit);
+    const mi = mediaOf(b).indexOf(m);
+    const mb = pg ? pageBox(m) : boxIn(m, host);
+    const region = { media: mi, x: (r.x - mb.x) / mb.w, y: (r.y - mb.y) / mb.h, w: r.w / mb.w, h: r.h / mb.h };
+    if (tool === 'cells') {
+      const picked = pickCells(b, mi, region);
+      if (!picked) { showHelp('No words of the table are inside that box. Drag over the cells you mean.', 4000); return; }
+      annotateDialog({ block_id: b.id, ...picked });
+    } else annotateDialog({ block_id: b.id, kind: 'region', region: { ...region, ...(tool === 'whole' ? { whole: true } : {}) } });
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up);
 }, true);
 
-// Words tools on a table: drag a box over the cells you mean (a row, a
-// column, or a block of them); the words whose middle is inside it are
-// marked (on the web version, the cells). A click without dragging offers to
-// mark the whole table. The box is kept with the mark, so adjusting the mark
-// moves or resizes the box.
+// Rows or columns of a table: the words whose middle is inside the box drawn
+// (on the web version, the cells). The box is kept with the mark, so
+// adjusting the mark moves or resizes the box.
 // The box of a table mark in the coordinates of the table's box (its host).
 function rectIn(b, region) {
   const media = mediaOf(b)[region.media || 0]; if (!media) return null;
@@ -1764,38 +1867,6 @@ function cellBoxes(b, region) {
   return region.cells.map(([ri, ci]) => [...(rows[ri]?.children || [])].filter((c) => c.matches('td, th, .ltx_td, .ltx_th'))[ci]).filter(Boolean)
     .map((c) => { const q = boxIn(c, host); return { host, x: q.x, y: q.y, w: q.w, h: q.h }; });
 }
-doc.addEventListener('pointerdown', (e) => {
-  if (!annotating || viewOf || adjusting || (tool !== 'text' && tool !== 'noteword') || e.button !== 0
-    || e.target.closest('.mlabel, .ann-region, .sticky, #note-edit, #mark-menu, #fig-pop, #mark-pop, button, a[href]')) return;
-  const hit = mediaAt(e);
-  if (!hit || hit.b.type !== 'table') return;
-  e.preventDefault(); e.stopPropagation();
-  getSelection()?.removeAllRanges();
-  const { b, m, mIndex } = hit;
-  const host = m.closest('.blk') || m;
-  const mBox = boxIn(m, host);
-  const c0 = host.getBoundingClientRect();
-  const startPt = { x: (e.clientX - c0.left) / scale, y: (e.clientY - c0.top) / scale };
-  const box = el('div', { class: 'region-draw' }); host.append(box);
-  const move = (ev) => {
-    const c = host.getBoundingClientRect();
-    const x = Math.min(Math.max((ev.clientX - c.left) / scale, mBox.x), mBox.x + mBox.w), y = Math.min(Math.max((ev.clientY - c.top) / scale, mBox.y), mBox.y + mBox.h);
-    Object.assign(box.style, { left: `${Math.min(x, startPt.x)}px`, top: `${Math.min(y, startPt.y)}px`, width: `${Math.abs(x - startPt.x)}px`, height: `${Math.abs(y - startPt.y)}px` });
-  };
-  const up = (ev) => {
-    removeEventListener('pointermove', move); removeEventListener('pointerup', up);
-    clickTaken = Date.now();
-    const L = parseFloat(box.style.left), T = parseFloat(box.style.top), W = parseFloat(box.style.width) || 0, H = parseFloat(box.style.height) || 0;
-    box.remove();
-    if (W < 6 || H < 6) { figurePop(b, ev); return; }
-    const picked = pickCells(b, mIndex, { x: (L - mBox.x) / mBox.w, y: (T - mBox.y) / mBox.h, w: W / mBox.w, h: H / mBox.h });
-    if (!picked) { showHelp('No words of the table are inside that box. Drag over the cells you mean.', 4000); return; }
-    if (tool === 'text') annotateDialog({ block_id: b.id, ...picked });
-    else noteEditor(b, null, picked);
-  };
-  addEventListener('pointermove', move); addEventListener('pointerup', up);
-}, true);
-
 // The margin to the right of the page, while marking and in the annotated
 // copy: what each mark says (its label), and the sticky notes, each level with
 // the passage, words, box or figure it is about. Nothing is written on the
@@ -1874,7 +1945,7 @@ function layoutNotes() {
 function renderMarksList() {
   const list = $('marks-list'); list.replaceChildren();
   $('marks-n').textContent = String(annotations.length);
-  if (!annotations.length) { list.append(el('p', { class: 'muted small' }, 'Nothing marked yet. Use the tools at the top: mark words, a whole passage, part of a figure or a whole figure, or leave a note.')); return; }
+  if (!annotations.length) { list.append(el('p', { class: 'muted small' }, 'Nothing marked yet. Pick a tab at the top (Text, Equation, Table or Figure), then one of its tools.')); return; }
   const sorted = [...annotations].sort((a, b) => (byId[a.block_id]?.index ?? 0) - (byId[b.block_id]?.index ?? 0));
   sorted.forEach((a) => {
     const b = byId[a.block_id]; if (!b) return;
@@ -1890,20 +1961,18 @@ $('btn-marks').onclick = () => { $('marks').hidden = !$('marks').hidden; };
 
 // The tutorial: shown the first time someone marks, skippable, and again from the ? button.
 const TUTORIAL = [
-  { tool: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved. The toolbox at the top has two groups: four ways to mark what was hard, and two ways to leave a note.' },
-  { tool: 'text', title: 'Mark: Words', body: 'Select words with the mouse (a phrase, a line, a name) and press “Mark selection”. Then choose what made them difficult, or write it in your own words. In a table, drag a box over the rows or columns you mean. An equation on a line of its own is marked whole: click it.' },
-  { tool: 'passage', title: 'Mark: Whole passage', body: 'Click a passage, an equation or a table to mark all of it at once.' },
-  { tool: 'region', title: 'Mark: Part of a figure', body: 'Drag a box over the part of a figure, table or equation that was hard to understand, or too dense and full of elements. Click without dragging to mark all of it instead.' },
-  { tool: 'figure', title: 'Mark: Whole figure', body: 'Click a figure or a table to mark all of it, for example a figure you kept coming back to. (Clicking a figure with “Words” or “Part of a figure” offers this too.)' },
-  { tool: 'noteword', title: 'Note: On words', body: 'Select words and press “Add a note” to write, in your own words, what was hard about them. The note appears in the margin, and the words are underlined.' },
-  { tool: 'note', title: 'Note: On a passage', body: 'Click a passage or a heading to leave a note beside it about where and why you got stuck.' },
-  { tool: null, title: 'Changing a mark, and finishing', body: 'Click any mark to adjust it (drag its ends, or move and resize its box; a whole figure, table or equation becomes a box you can resize), change what it says, or delete it. Everything you mark is listed under “My marks”. When you have finished, press Close paper → “I have finished marking”.' },
+  { tab: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved. The toolbox at the top has four tabs: Text, Equation, Table and Figure. Pick the tab for what you want to mark; each has its own tools and a Note. Each time, choose what made it difficult, or write it in your own words.' },
+  { tab: 'text', title: 'Text', body: 'Words: select words with the mouse and press “Mark selection”. Whole passage: click a passage. Note: select words, or click a passage or heading, and write what was hard.' },
+  { tab: 'equation', title: 'Equation', body: 'Whole equation: click it. If it has no box of its own (two equations share one, or none shows), drag a box around the one you mean. Part of it: drag a box over the part. Note: click an equation.' },
+  { tab: 'table', title: 'Table', body: 'Whole table: click it, or drag a box around it when two tables share one box. Rows or columns: drag a box over the rows or columns you mean. Note: click a table.' },
+  { tab: 'figure', title: 'Figure', body: 'Whole figure: click it, or drag a box around it. Part of a figure: drag a box over the part that was hard. Note: click a figure to put a note beside it.' },
+  { tab: null, title: 'Changing a mark, and finishing', body: 'Click any mark to edit what it says, change its box (or its words), or delete it. Everything you mark is listed under “My marks”. When you have finished, press Close paper → “I have finished marking”.' },
 ];
 function showTutorial(k = 0) {
   const t = TUTORIAL[k];
-  document.querySelectorAll('#toolbox .tool').forEach((b) => b.classList.toggle('pulse', b.dataset.tool === t.tool));
-  if (t.tool) setTool(t.tool);
-  const end = () => { try { localStorage.setItem(`tut-marking-${me.id}`, '1'); } catch (_) {} document.querySelectorAll('#toolbox .pulse').forEach((b) => b.classList.remove('pulse')); setTool('text'); closeModal(); };
+  if (t.tab) setTab(t.tab, TABS[t.tab][0][0]);
+  document.querySelectorAll('#toolbox .tb-tab').forEach((b) => b.classList.toggle('pulse', b.dataset.tab === t.tab));
+  const end = () => { try { localStorage.setItem(`tut-marking-${me.id}`, '1'); } catch (_) {} document.querySelectorAll('#toolbox .pulse').forEach((b) => b.classList.remove('pulse')); setTab('text', 'words'); closeModal(); };
   modal(el('div', { class: 'stack tutorial' },
     el('div', { class: 'row' }, el('div', { class: 'step-tag marking' }, 'Step 2 of 2 · Marking'), el('span', { class: 'spacer' }), el('span', { class: 'small muted' }, `${k + 1} / ${TUTORIAL.length}`)),
     el('h2', { style: 'margin:0' }, t.title),
@@ -1986,9 +2055,9 @@ if (preview) {
 } else {
   await startSession();
 }
-if (annotating) setTool('text');
+if (annotating) setTab('text', 'words');
 if (viewOf) {             // their marks only: no tools
-  document.querySelectorAll('#toolbox .tool').forEach((b) => { b.hidden = true; });
+  $('tb-tabs').hidden = true; $('tb-tools').hidden = true;
   document.body.dataset.tool = 'view';
   $('tool-hint').textContent = `${viewOf}'s marks, as they left them. Click a mark to read it.`;
   $('btn-marks').firstChild.textContent = 'Their marks · ';
