@@ -123,8 +123,8 @@ first part keeps the block's id.
 * **Each paper has two steps.** Step 1, reading: *Close paper* offers *Close for
   now* (keeps their place; opening it again continues there as a new sitting)
   and, once they have reached the end of the paper, *I have finished reading*. That
-  opens step 2, marking: the same paper in the same layout, with an orange frame,
-  a toolbox at the top with a tab for each kind of thing in a paper, each
+  opens step 2, marking: the same paper in the same layout, the paper still white
+  under an orange line, a yellow toolbox at the top with a tab for each kind of thing in a paper, each
   with its own tools and a *Note*:
   **Text** — *Words* (select words, then *Mark selection*), *Whole passage*
   (click it), *Note* (select words, or click a passage or heading);

@@ -1446,7 +1446,6 @@ function paintAnnotations() {
   }     // what each mark says is written in the margin beside it (layoutNotes), never on the text
   drawRegions();
   layoutNotes();
-  renderMarksList();
 }
 
 function drawRegions() {
@@ -1942,23 +1941,6 @@ function layoutNotes() {
   }
 }
 
-function renderMarksList() {
-  const list = $('marks-list'); list.replaceChildren();
-  $('marks-n').textContent = String(annotations.length);
-  if (!annotations.length) { list.append(el('p', { class: 'muted small' }, 'Nothing marked yet. Pick a tab at the top (Text, Equation, Table or Figure), then one of its tools.')); return; }
-  const sorted = [...annotations].sort((a, b) => (byId[a.block_id]?.index ?? 0) - (byId[b.block_id]?.index ?? 0));
-  sorted.forEach((a) => {
-    const b = byId[a.block_id]; if (!b) return;
-    list.append(el('div', { class: 'mark-item', style: { '--c': colorOf(a) }, onclick: () => {
-      $('marks').hidden = true;
-      reveal(b, 'smooth');
-    } }, el('b', {}, nameOf(a)), el('div', { class: 'small muted' }, b.label || P.sections.find((x) => x.id === b.section)?.title || ''),
-      a.quote ? el('div', { class: 'small', style: 'margin-top:4px' }, `“${a.quote.slice(0, 140)}${a.quote.length > 140 ? '…' : ''}”`) : null,
-      a.note ? el('div', { class: 'small muted', style: 'margin-top:4px' }, a.note) : null));
-  });
-}
-$('btn-marks').onclick = () => { $('marks').hidden = !$('marks').hidden; };
-
 // The tutorial: shown the first time someone marks, skippable, and again from the ? button.
 const TUTORIAL = [
   { tab: null, title: 'Step 2: mark what was difficult', body: 'You have finished reading. Now go back through the paper and show where it was hard to follow. Nothing you do on this page is tracked — only your marks are saved. The toolbox at the top has four tabs: Text, Equation, Table and Figure. Pick the tab for what you want to mark; each has its own tools and a Note. Each time, choose what made it difficult, or write it in your own words.' },
@@ -1966,7 +1948,7 @@ const TUTORIAL = [
   { tab: 'equation', title: 'Equation', body: 'Whole equation: click it. If it has no box of its own (two equations share one, or none shows), drag a box around the one you mean. Part of it: drag a box over the part. Note: click an equation.' },
   { tab: 'table', title: 'Table', body: 'Whole table: click it, or drag a box around it when two tables share one box. Rows or columns: drag a box over the rows or columns you mean. Note: click a table.' },
   { tab: 'figure', title: 'Figure', body: 'Whole figure: click it, or drag a box around it. Part of a figure: drag a box over the part that was hard. Note: click a figure to put a note beside it.' },
-  { tab: null, title: 'Changing a mark, and finishing', body: 'Click any mark to edit what it says, change its box (or its words), or delete it. Everything you mark is listed under “My marks”. When you have finished, press Close paper → “I have finished marking”.' },
+  { tab: null, title: 'Changing a mark, and finishing', body: 'Click any mark to edit what it says, change its box (or its words), or delete it. When you have finished, press Close paper → “I have finished marking”.' },
 ];
 function showTutorial(k = 0) {
   const t = TUTORIAL[k];
@@ -1992,7 +1974,7 @@ document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('cli
 }));
 function closeAll() {
   if (!$('modal').hidden && $('modal').dataset.dismissable !== 'false') closeModal();
-  $('marks').hidden = true; $('mark-pop').hidden = true;
+  $('mark-pop').hidden = true;
   if ($('note-edit')) { $('note-edit').remove(); layoutNotes(); }
 }
 function modal(content, { dismissable = true, wide = false } = {}) {
@@ -2060,9 +2042,6 @@ if (viewOf) {             // their marks only: no tools
   $('tb-tabs').hidden = true; $('tb-tools').hidden = true;
   document.body.dataset.tool = 'view';
   $('tool-hint').textContent = `${viewOf}'s marks, as they left them. Click a mark to read it.`;
-  $('btn-marks').firstChild.textContent = 'Their marks · ';
-  $('btn-marks').title = `Everything ${viewOf} marked`;
-  document.querySelector('#marks .drawer-head b').textContent = `${viewOf}'s marks`;
 }
 // Continue where they left off: the passage they were reading comes to the
 // reading line. Marking always starts at the beginning.
