@@ -10,6 +10,9 @@ import { ARXIV_ID, fetchArxiv, slug } from './arxiv.js';
 import { blockNames, sessionTimeline } from './timeline.js';
 import { PAPER_README, activityCsv, csv, paperFiles } from './exportfiles.js';
 
+// Who picked a paper (assignments.condition): A the participant, B the admin.
+const PICKED_BY = { A: 'participant', B: 'admin' };
+
 export const CATEGORIES = ['abstract', 'introduction', 'related work', 'method', 'data', 'results', 'conclusion', 'appendix', 'references', 'other'];
 
 // PostgREST returns at most 1000 rows per request; page through larger reads.
@@ -479,7 +482,7 @@ export async function exportFile(kind, params, opts = {}) {
 
 // The plain-named measures, one row per participant x paper.
 function measureRows(rows) {
-  return rows.map((r) => ({ participant: r.code, paper: r.paper_id, condition: r.condition, status: r.status,
+  return rows.map((r) => ({ participant: r.code, paper: r.paper_id, picked_by: PICKED_BY[r.condition] || '', status: r.status,
     layout: { one: 'one column', two: 'two columns', pages: 'pages (earlier reader)' }[r.layout] || '',
     ...Object.fromEntries(MEASURES.flatMap((m) => [[`${m.group}_${nameWithUnit(m, { csv: true })}`, !applies(m, r) ? '' : m.unit === '%' && r[m.key] != null ? Math.round(r[m.key] * 1000) / 10 : r[m.key]],
       ...(m.unit === 'text' ? [[`${m.group}_${m.name} (count)`, r[`${m.key}_n`]], [`${m.group}_${m.name} (figures tied)`, r[`${m.key}_tied`]]] : [])])),
@@ -534,15 +537,15 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
   await perParticipant(zip, tables, events, params, onProgress);
   zip.file('README.txt', `FS-1 reading study export, ${new Date().toISOString()}.\n\n` +
     'START HERE: participants/<ID>/\n' +
-    '  profile.json            questionnaire answers, phase, condition order, your notes\n' +
+    '  profile.json            questionnaire answers, phase, their papers (picked_by: participant or admin), your notes\n' +
     '  site_visits.csv         signing in and out of the site\n' +
     '  summary.txt             the measures for each paper, in plain words\n' +
     '  marks.csv               every mark they made, with the passage and your codes\n' +
     '  <paper>/measures.csv    the measures for that paper: value, in words, details, how each is counted (also as measures.json)\n' +
-    '  <paper>/section_order.csv   the sections in the order they were read, and how they got to each (in order, back, ahead, on again; scrolling or the list)\n' +
-    '  <paper>/jumps.csv       each change of section that was not in order: when, from, to, direction, already read or not, how\n' +
     '  <paper>/sittings.csv    each sitting: date, times, reading minutes, break before\n' +
-    '  <paper>/figures.csv, tables.csv   each figure and table: times enlarged, time in the viewer, zoom steps, time in focus or on screen\n' +
+    '  <paper>/section_order.csv   the sections in the order they were read, whether they jumped there, and how (scrolling or the list)\n' +
+    '  <paper>/jumps.csv       each jump to another section (not the next one not read yet): when, from, to, how\n' +
+    '  <paper>/figures.csv, tables.csv   each figure and table: times enlarged or zoomed in, time in the large viewer, time in focus, times gone back to\n' +
     '  <paper>/sections.csv    time in each section\n' +
     '  <paper>/activity.csv    everything they did with that paper, oldest first, in the words of the Live page\n' +
     '  <paper>/passages.csv, moves.csv   one column: each passage read, and every move of the card (§3.2 ¶4, Figure 2, Figure 2 caption)\n' +
@@ -594,7 +597,7 @@ async function perParticipant(zip, tables, events, params, onProgress) {
     const { user_id, ...profile } = p;
     profile.notes = tables.participant_notes.find((n) => n.participant_id === user_id)?.notes || '';
     profile.papers = tables.assignments.filter((a) => a.participant_id === user_id).sort((a, b) => a.position - b.position)
-      .map((a) => ({ paper: a.paper_id, condition: a.condition, position: a.position + 1, status: a.status, familiarity_paper: a.familiarity_paper, familiarity_topic: a.familiarity_topic }));
+      .map((a) => ({ paper: a.paper_id, condition: a.condition, picked_by: PICKED_BY[a.condition] || '', position: a.position + 1, status: a.status, familiarity_paper: a.familiarity_paper, familiarity_topic: a.familiarity_topic }));
     zip.file(`${dir}/profile.json`, JSON.stringify(profile, null, 2));
     const theirEvents = events.filter((e) => e.participant_id === user_id);
     const theirMarks = tables.annotations.filter((x) => x.participant_id === user_id);
@@ -619,7 +622,7 @@ async function perParticipant(zip, tables, events, params, onProgress) {
       const pdir = `${dir}/${safe(a.paper)}`;
       const out = paperFiles({ R, paper, all, marks: theirMarks.filter((x) => x.paper_id === a.paper), namesOf, labelOf, params });
       for (const [name, content] of out.files) zip.file(`${pdir}/${name}`, content);
-      summary.push(`${a.paper} (condition ${a.condition}, ${a.status})`, ...out.lines, '');
+      summary.push(`${a.paper} (picked by ${PICKED_BY[a.condition] || '?'}, ${a.status})`, ...out.lines, '');
       rowsForMeasures.push({ code: p.code, paper_id: a.paper, condition: a.condition, status: a.status, ...S });
     }
     zip.file(`${dir}/summary.txt`, summary.join('\n') + '\n');

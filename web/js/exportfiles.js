@@ -46,7 +46,6 @@ export function activityCsv({ events, visits, marks, namesOf, labelOf }) {
 // screen, and each sitting's timeline. all: every event of theirs with that
 // paper (both steps); marks: their marks on it.
 const ENDED_CSV = { close: 'closed it (to continue later)', finish: 'finished reading', pagehide: 'left the page', phase_change: 'stage changed' };
-const ORDER_CSV = { next: 'in order', back: 'back', ahead: 'ahead (past sections not read)', return: 'on again (to a section already read)' };
 export function paperFiles({ R, paper, all, marks, namesOf, labelOf, params }) {
   const S = R.summary, files = [];
   const P = { ...DEFAULTS, ...(params || {}) };
@@ -68,22 +67,22 @@ export function paperFiles({ R, paper, all, marks, namesOf, labelOf, params }) {
   files.push(['measures.json', JSON.stringify({ measures: Object.fromEntries(used.map((m) => [m.name, { value: S[m.key], unit: m.unit || m.noun || '', group: m.group, means: m.explain(P) }])), all_fields: S }, null, 2)]);
   files.push(['section_order.csv', csv((R.section_runs || []).map((x, k) => ({ step: k + 1, sitting: x.sitting ?? '', section: secName(x.section),
     seconds_reading: sec10(x.active_ms), clock_utc: new Date(x.start).toISOString(),
-    how_they_got_there: k ? ORDER_CSV[R.section_moves[k - 1].kind] : 'first section read', via: k ? (R.section_moves[k - 1].via === 'list' ? 'list of sections' : 'scrolling') : '' })),
-    ['step', 'sitting', 'section', 'seconds_reading', 'how_they_got_there', 'via', 'clock_utc'])]);
+    jump: k ? R.section_moves[k - 1].kind !== 'next' : '', via: k ? (R.section_moves[k - 1].via === 'list' ? 'list of sections' : 'scrolling') : '' })),
+    ['step', 'sitting', 'section', 'seconds_reading', 'jump', 'via', 'clock_utc'])]);
   files.push(['jumps.csv', csv((R.section_moves || []).filter((c) => c.kind !== 'next').map((c, k) => ({ jump: k + 1, sitting: c.sitting ?? '',
-    seconds_into_sitting: intoSitting(c.t, c.sitting), from_section: secName(c.from), to_section: secName(c.to), direction: ORDER_CSV[c.kind],
-    already_read: c.read_before, sections_passed_not_read: c.skipped, via: c.via === 'list' ? 'list of sections' : 'scrolling', clock_utc: new Date(c.t).toISOString() })),
-    ['jump', 'sitting', 'seconds_into_sitting', 'from_section', 'to_section', 'direction', 'already_read', 'sections_passed_not_read', 'via', 'clock_utc'])]);
+    seconds_into_sitting: intoSitting(c.t, c.sitting), from_section: secName(c.from), to_section: secName(c.to),
+    via: c.via === 'list' ? 'list of sections' : 'scrolling', clock_utc: new Date(c.t).toISOString() })),
+    ['jump', 'sitting', 'seconds_into_sitting', 'from_section', 'to_section', 'via', 'clock_utc'])]);
   files.push(['sittings.csv', csv(R.sittings.map((x) => ({ sitting: x.n, date: x.date, start_utc: hm(x.start), end_utc: hm(x.end),
     minutes_open: Math.round((x.end - x.start) / 6000) / 10, minutes_reading: Math.round(x.active_ms / 6000) / 10,
     break_before_min: x.break_before_ms == null ? '' : Math.round(x.break_before_ms / 6000) / 10, ended: ENDED_CSV[x.end_reason] || x.end_reason || '' })))]);
   files.push(['figures.csv', csv(R.figures.map((f) => ({ figure: nameOf(f.block), block_id: f.block,
-    times_enlarged: f.viewer_opens, seconds_enlarged: sec10(f.viewer_ms), zoom_steps: f.zoom_ops,
+    enlarged_or_zoomed_in: (f.viewer_opens || 0) + (f.zoom_ins || 0), times_enlarged: f.viewer_opens, zoom_ins: f.zoom_ins || 0, seconds_in_large_viewer: sec10(f.viewer_ms),
     seconds_figure_in_focus: sec10(f.focus_ms || 0), seconds_caption_in_focus: f.caption_ms == null ? '' : sec10(f.caption_ms),
-    figure_caption_switches: f.caption_switches, return_visits_in_focus: f.focus_returns, moves_with_a_passage_that_mentions_it: f.mentioned_moves,
-    seconds_on_screen: sec10(f.view_ms || 0), back_on_screen: f.view_returns ?? 0, gone_back_to: f.go_backs ?? 0 })))]);
-  files.push(['tables.csv', csv((R.tables || []).map((t) => ({ table: nameOf(t.block), block_id: t.block, times_enlarged: t.viewer_opens, seconds_enlarged: sec10(t.viewer_ms),
-    zoom_steps: t.zoom_ops, seconds_in_focus: sec10(t.focus_ms || 0), return_visits_in_focus: t.focus_returns, seconds_on_screen: sec10(t.view_ms || 0), back_on_screen: t.view_returns ?? 0 })))]);
+    return_visits_in_focus: f.focus_returns, gone_back_to: f.go_backs ?? 0 })))]);
+  files.push(['tables.csv', csv((R.tables || []).map((t) => ({ table: nameOf(t.block), block_id: t.block,
+    enlarged_or_zoomed_in: (t.viewer_opens || 0) + (t.zoom_ins || 0), times_enlarged: t.viewer_opens, zoom_ins: t.zoom_ins || 0, seconds_in_large_viewer: sec10(t.viewer_ms),
+    seconds_in_focus: sec10(t.focus_ms || 0), return_visits_in_focus: t.focus_returns })))]);
   files.push(['sections.csv', csv(R.sections.map((x) => ({ section: x.title || x.section, level: x.level ?? '', seconds_reading: sec10(x.active_ms),
     seconds_on_screen: sec10(x.screen_ms || 0), passages: x.passages, passages_read: x.passages_read, times_read: x.visits, read_again: x.rereads })))]);
   files.push(['activity.csv', activityCsv({ events: all, visits: [], marks, namesOf, labelOf })]);
@@ -118,10 +117,10 @@ export const PAPER_README = `One participant's reading of one paper.
 
 summary.txt          the measures in plain words
 measures.csv         the same measures: group, value, in words, details, how each is counted
-section_order.csv    the sections in the order they were read: each stretch in a section, how they got there (in order, back, ahead, on again) and how (scrolling or the list of sections)
-jumps.csv            each change of section that was not in order: when (seconds into the sitting), from, to, direction, whether that section had been read already, how
 sittings.csv         each sitting: date, times, minutes reading, break before it
-figures.csv          each figure: times enlarged, time in the large viewer, zoom steps, time in focus or on screen
+section_order.csv    the sections in the order they were read: each stretch in a section, whether they jumped there, and how (scrolling or the list of sections)
+jumps.csv            each jump to another section (not the next one not read yet): when (seconds into the sitting), from, to, how
+figures.csv          each figure: times enlarged or zoomed in, time in the large viewer, time in focus, times gone back to
 tables.csv           each table: the same
 sections.csv         time in each section
 activity.csv         everything they did with this paper, oldest first

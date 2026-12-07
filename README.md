@@ -192,27 +192,24 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     passages and figures read in each, jumps with the section list).
   * *Analysis*, one paper at a time: one line at a glance and a button that
     downloads this paper's analysis (a .zip of CSV files), then
-    A the order of the sections: *read in order* (share of the changes of
-    section that went on to the next section not read yet), *jumps to another
-    section* (back, ahead past sections not read, on again to a section
-    already read; with the list of sections or by scrolling), *going back to a
-    section already read*, scroll distance; a chart of the order the sections
-    were read in, a table of the jumps (when, from, to, direction, how, times)
-    and the time in each section;
-    B between the text, the figures and the tables (text → figure, figure →
-    text, repeated cross-referencing, figures returned to, time on figures,
-    figures enlarged, zooming in on figures, tables enlarged; a table per
-    figure, per passage–figure pair and per table);
-    C how continuous it was (reading time over all sittings, average per
-    sitting, sittings, breaks, pauses, time to resume; a chart and a table of
-    the sittings); D what they marked (charts by kind and by section, and the
-    annotated copy); folded, every move (or screen) in order. Each measure has
-    its value with its unit and how it is counted.
+    A reading time (minutes over all sittings, average per sitting, sittings,
+    breaks, pauses; a chart and a table of the sittings);
+    B the sections: *jumps to another section* (back, ahead past sections not
+    read, on again to a section already read; with the list of sections or by
+    scrolling) and *going back to a section already read*; a chart of the
+    order the sections were read in, a table of the jumps (when, from, to,
+    how, times) and the time in each section;
+    C text and figures (jumps from text to a figure and from a figure to text,
+    figures returned to, time on figures, figures enlarged or zoomed in,
+    tables enlarged or zoomed in; a table per figure and per table);
+    D what they marked (charts by kind and by section, and the annotated
+    copy); folded, every move (or screen) in order. Each measure has its value
+    with its unit and how it is counted.
     A section counts as read once at least 1.5 s were spent in it: in one
     column a passage of it under the card; in two columns (no card) a screen
-    it fills most of. The rest of B for two columns comes from what was on
-    screen (going back to a figure, figures back on screen, time with figures
-    on screen). Which one a reading has is decided by what was recorded, so
+    it fills most of. In C, two columns count going back to a figure (a
+    screen showing a figure above the furthest place read) instead of the
+    card measures. Which one a reading has is decided by what was recorded, so
     two-column readings made before 4 Dec 2026 (which had the card) are
     analysed with the card. In the side-by-side table and the CSV a measure
     that does not apply is a dash (blank in the CSV).
@@ -222,7 +219,9 @@ Three tabs, each view with its own address (Back works). Light and night mode.
   the jumps, sittings, figures, tables, sections, passages or screens, and a
   folder per sitting with its timeline, plus the raw tables for
   `analysis/analyze.py`), and the measures for everyone side by side, for all
-  papers or one paper (as shown, or as CSV).
+  papers or one paper (as shown, or as CSV), grouped as on the Analysis page,
+  with who picked the paper (participant or admin). The ⓘ beside each measure
+  pops up what it means and how it is counted.
 
 ## Security
 Row-level security on every table: participants can read only their own data

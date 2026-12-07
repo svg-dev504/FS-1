@@ -593,7 +593,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   }
 
   const zooms = [];
-  const viewer = new Counter(), opens = new Counter(), figZooms = new Counter();
+  const viewer = new Counter(), opens = new Counter(), figZooms = new Counter(), zoomIns = new Counter();
   let open = null;
   for (const e of events) {
     const d = e.data || {};
@@ -608,7 +608,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
       const target = d.target === 'figure' || d.target === 'table' ? d.target : 'page';
       m.add(`zoom_ops_${target}`); m.add(`zoom_magnitude_${target}`, mag);
       if (target !== 'page') figZooms.add(e.block_id);
-      if (target !== 'page' && Number.isFinite(d.from) && Number.isFinite(d.to) && d.to > d.from) m.add(`zoom_in_${target}`);
+      if (target !== 'page' && Number.isFinite(d.from) && Number.isFinite(d.to) && d.to > d.from) { m.add(`zoom_in_${target}`); zoomIns.add(e.block_id); }
       zooms.push({ t: e.t_client, block: e.block_id ?? null, target, from: frm, to });
     } else if (e.type === 'search_query') m.add('searches');
     else if (e.type === 'ref_click') m.add('ref_clicks');
@@ -707,7 +707,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     const screen = visits.filter((v) => pages.includes(v.page)).reduce((s, v) => s + v.active_ms, 0);
     const firstCite = settled.find((v) => citedOn.includes(v.page));
     figures.push({ block: b.id, label: b.label ?? null, type: b.type, pages, cited_on: citedOn, visits: vs.length, revisits: Math.max(0, vs.length - 1),
-      screen_ms: screen, viewer_ms: viewer.get(b.id), viewer_opens: opens.get(b.id), zoom_ops: figZooms.get(b.id),
+      screen_ms: screen, viewer_ms: viewer.get(b.id), viewer_opens: opens.get(b.id), zoom_ops: figZooms.get(b.id), zoom_ins: zoomIns.get(b.id),
       focus_ms: pyRound(dwellBlock.get(b.id)), caption: captionOf.get(b.id) ?? null,
       caption_ms: captionOf.has(b.id) ? pyRound(dwellBlock.get(captionOf.get(b.id))) : null, caption_switches: switches.get(b.id),
       focus_returns: rereadCount.get(b.id), mentioned_moves: mentionMoves.get(b.id),
@@ -717,7 +717,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
   // B. tables: in focus, enlarged in the viewer, zoomed there
   const tables = pi.blocks.filter((b) => b.type === 'table').map((b) => ({ block: b.id, label: b.label ?? null,
     focus_ms: pyRound(dwellBlock.get(b.id)), focus_returns: rereadCount.get(b.id),
-    viewer_opens: opens.get(b.id), viewer_ms: viewer.get(b.id), zoom_ops: figZooms.get(b.id), ...S.onScreen(b.id, 'tables') }));
+    viewer_opens: opens.get(b.id), viewer_ms: viewer.get(b.id), zoom_ops: figZooms.get(b.id), zoom_ins: zoomIns.get(b.id), ...S.onScreen(b.id, 'tables') }));
 
   // B. repeated cross-referencing: the same passage and figure, moved between
   // (either way, one straight after the other) at least twice
@@ -828,6 +828,7 @@ export function analyse(events, paper, p = null, overrides = {}, annotations = [
     figure_view_s: r1(figures.reduce((t, f) => t + f.view_ms, 0) / 1000), figure_view_returns: figures.reduce((t, f) => t + f.view_returns, 0),
     ...orderSummary(SO), avg_sitting_min: sittings.length ? r1(activeMs / sittings.length / 60000) : null,
     figure_zoom_ins: m.get('zoom_in_figure'), table_zoom_ins: m.get('zoom_in_table'),
+    figure_enlarge_zoom: m.get('figure_viewer_opens') + m.get('zoom_in_figure'), table_enlarge_zoom: m.get('table_viewer_opens') + m.get('zoom_in_table'),
   };
   const round = (c) => Object.fromEntries([...c].map(([k, v]) => [String(k), pyRound(v)]));
   const episodes = [...crossrefs, ...crossPassage.map((c) => ({ ...c })), ...S.goBacks.map((g) => ({ ...g })), ...lbs, ...rereads, ...brks, ...longPauses].sort((a, b) => (a.start || 0) - (b.start || 0));
