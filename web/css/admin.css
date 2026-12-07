@@ -196,26 +196,33 @@ details.card[open] > summary { margin-bottom: 8px; }
 .two-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px 28px; }
 .glance.row { align-items: center; gap: 12px; flex-wrap: wrap; }
 
-/* Everyone, side by side: two header rows (group, measure), the first column stays in view */
-.side-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-table.side { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: .9rem; }
-table.side th, table.side td { padding: 9px 14px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+/* Everyone, side by side: the reading (who, which paper) stays in view on the left;
+   measures under a coloured label per group; zeros and dashes recede. */
+.side-wrap { overflow: auto; max-height: 72vh; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+table.side { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: .9rem; --gA: var(--series-1); --gB: var(--good); --gC: var(--series-2); --gD: #8a5cc2; }
+table.side th, table.side td { padding: 10px 16px; border-bottom: 1px solid var(--grid); text-align: left; white-space: nowrap; }
 table.side td.num, table.side th.num { text-align: right; font-variant-numeric: tabular-nums; }
-table.side thead th { position: sticky; background: var(--surface-2); z-index: 2; font-weight: 600; color: var(--ink); vertical-align: bottom; }
-table.side thead tr.bands th { top: 0; height: 30px; box-sizing: border-box; font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); text-align: left; padding: 6px 14px; }
-table.side thead tr:not(.bands) th { top: 30px; white-space: normal; min-width: 92px; max-width: 150px; line-height: 1.25; }
-table.side thead th.band { border-left: 2px solid var(--surface); }
-table.side thead th.band-id { background: var(--surface); border-bottom: 0; }
-.side-pick { width: auto; max-width: 340px; }
-table.side .band.g-A, table.side thead th.g-A { background: color-mix(in srgb, var(--series-1) 12%, var(--surface-2)); }
-table.side .band.g-B, table.side thead th.g-B { background: color-mix(in srgb, var(--good) 12%, var(--surface-2)); }
-table.side .band.g-C, table.side thead th.g-C { background: color-mix(in srgb, var(--series-2) 12%, var(--surface-2)); }
-table.side .who { position: sticky; left: 0; z-index: 1; background: var(--surface); font-weight: 700; }
-table.side thead .who { z-index: 3; background: var(--surface-2); }
-table.side td.paper { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-table.side tbody tr:nth-child(even) td, table.side tbody tr:nth-child(even) .who { background: var(--surface-1); }
-table.side tbody tr.click:hover td, table.side tbody tr.click:hover .who { background: var(--accent-soft); cursor: pointer; }
+table.side .g-start { border-left: 1px solid var(--grid); }
+table.side thead th { position: sticky; background: var(--surface); z-index: 2; vertical-align: bottom; }
+table.side thead tr.bands th { top: 0; height: 34px; box-sizing: border-box; padding: 10px 16px 0; border-bottom: 0; }
+table.side thead th.band span { display: block; padding-bottom: 6px; border-bottom: 3px solid var(--g); font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--g); text-align: left; }
+table.side thead th.band.g-A { --g: var(--gA); } table.side thead th.band.g-B { --g: var(--gB); } table.side thead th.band.g-C { --g: var(--gC); } table.side thead th.band.g-D { --g: var(--gD); }
+table.side thead tr:not(.bands) th { top: 34px; white-space: normal; min-width: 96px; max-width: 132px; padding-top: 10px; padding-bottom: 10px; font-size: .8rem; font-weight: 500; line-height: 1.3; color: var(--ink-2); border-bottom: 1px solid var(--line); }
+table.side thead th.who { top: 0; z-index: 4; vertical-align: bottom; font-size: .8rem; font-weight: 500; color: var(--ink-2); border-bottom: 1px solid var(--line); }
+table.side .who { position: sticky; left: 0; z-index: 1; background: var(--surface); width: 230px; min-width: 230px; max-width: 230px; white-space: normal; font-weight: 400; border-right: 1px solid var(--line); }
+.who-top { display: flex; align-items: center; gap: 8px; }
+.who-top b { font-size: .95rem; }
+.who-paper { margin-top: 3px; color: var(--ink); font-size: .84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who-meta { margin-top: 1px; color: var(--ink-3); font-size: .76rem; }
+table.side .step { font-size: .7rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+table.side .step.s-reading { background: color-mix(in srgb, var(--series-1) 12%, var(--surface)); color: var(--series-1); }
+table.side .step.s-marking { background: color-mix(in srgb, var(--warning) 14%, var(--surface)); color: var(--warning); }
+table.side .step.s-finished { background: color-mix(in srgb, var(--good) 12%, var(--surface)); color: var(--good); }
+table.side td.quiet { color: var(--ink-3); }
+table.side tr.idle td, table.side tr.idle .who-paper { color: var(--ink-3); }
+table.side tbody tr.click:hover td, table.side tbody tr.click:hover .who { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); cursor: pointer; }
 table.side tbody tr:last-child td, table.side tbody tr:last-child th { border-bottom: 0; }
+.side-pick { width: auto; max-width: 340px; }
 .col-h { display: inline-flex; align-items: flex-end; gap: 6px; }
 th.num .col-h { justify-content: flex-end; }
 .info-btn { flex: none; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--ink-3); background: var(--surface); color: var(--ink-2);

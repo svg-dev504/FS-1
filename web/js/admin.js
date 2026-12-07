@@ -720,23 +720,31 @@ async function renderData(alive) {
   const pick = el('select', { 'aria-label': 'Paper', class: 'side-pick' }, el('option', { value: '' }, 'All papers'),
     ids.map((id) => el('option', { value: id }, `${paperTitle(id).slice(0, 50)} (${id})`)));
   const tbody = el('tbody');
-  const PICKED = { A: 'participant', B: 'admin' };
+  const PICKED = { A: 'picked by participant', B: 'picked by admin' };
+  const STEP = Object.fromEntries(STEPS);
   const shown = MEASURES;
-  const fill = () => tbody.replaceChildren(...rows.filter((x) => !pick.value || x.paper_id === pick.value).map((x) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${x.code}/analysis/${encodeURIComponent(x.paper_id)}`; } },
-    el('th', { scope: 'row', class: 'who' }, x.code), el('td', { class: 'paper', title: paperTitle(x.paper_id) }, paperTitle(x.paper_id)), el('td', {}, PICKED[x.condition] || '–'), el('td', {}, LAYOUT_SHORT[x.layout] || '–'),
-    shown.map((m) => el('td', { class: `num g-${m.group}` }, fmtCell(m, x))))));
+  const firstOf = new Set(shown.filter((m, i) => i === 0 || shown[i - 1].group !== m.group).map((m) => m.key));
+  const quiet = (s) => /^(–|0( \S+)?)$/.test(String(s));        // nothing to see: a dash or a zero
+  // one row per participant x paper: who and which paper in the first column (it stays in view), then the measures
+  const fill = () => tbody.replaceChildren(...rows.filter((x) => !pick.value || x.paper_id === pick.value).map((x) => {
+    const idle = !x.sittings;
+    return el('tr', { class: `click${idle ? ' idle' : ''}`, onclick: () => { location.hash = `#p/${x.code}/analysis/${encodeURIComponent(x.paper_id)}`; } },
+      el('th', { scope: 'row', class: 'who' },
+        el('div', { class: 'who-top' }, el('b', {}, x.code), el('span', { class: `step s-${x.status}` }, STEP[x.status] || x.status)),
+        el('div', { class: 'who-paper', title: `${paperTitle(x.paper_id)} (${x.paper_id})` }, paperTitle(x.paper_id)),
+        el('div', { class: 'who-meta' }, [PICKED[x.condition], LAYOUT_SHORT[x.layout]].filter(Boolean).join(' · '))),
+      shown.map((m) => { const v = fmtCell(m, x); return el('td', { class: `num${firstOf.has(m.key) ? ' g-start' : ''}${quiet(v) ? ' quiet' : ''}` }, v); }));
+  }));
   pick.onchange = fill;
   fill();
   // two header rows: the group of each measure, then the measure with an (i) for what it means
   const bands = [];
   for (const m of shown) { const last = bands[bands.length - 1]; if (last && last.g === m.group) last.n += 1; else bands.push({ g: m.group, n: 1 }); }
   const head = el('thead', {},
-    el('tr', { class: 'bands' }, el('th', { colspan: 4, class: 'band-id' }, ''), bands.map((x) => el('th', { colspan: x.n, class: `band g-${x.g}` }, GROUPS[x.g].title))),
-    el('tr', {},
-      el('th', { class: 'who' }, 'Participant'), el('th', { class: 'paper' }, 'Paper'),
-      el('th', {}, info('Picked by', 'Who picked the paper: the participant, or the admin (you).')),
-      el('th', {}, info('Layout', 'One column (like arXiv’s web page), or two columns: the paper’s own pages, for papers printed in two columns. Two columns have no card, so some measures come from what was on screen instead.')),
-      shown.map((m) => el('th', { class: `num g-${m.group}` }, info(m.name, m.explain(params), unitOf(m), m.only)))));
+    el('tr', { class: 'bands' },
+      el('th', { rowspan: 2, class: 'who' }, info('Reading', 'One row per participant and paper: the participant, the paper’s step, the paper, who picked it, and the layout it was read in (one column like arXiv’s web page, or two columns: the paper’s own pages). Click a row to open its analysis.')),
+      bands.map((x) => el('th', { colspan: x.n, class: `band g-${x.g} g-start` }, el('span', {}, GROUPS[x.g].title)))),
+    el('tr', {}, shown.map((m) => el('th', { class: `num${firstOf.has(m.key) ? ' g-start' : ''}` }, info(m.name, m.explain(params), unitOf(m), m.only)))));
   const node = el('div', { class: 'stack' }, h2('Data'),
     card(h3('Download'),
       note('One folder per participant: their answers, a summary, and for each paper its measures, the order the sections were read in, the jumps, sittings, figures and a timeline of each sitting (CSV). The raw tables are included for your own analysis. One reading of one paper can also be downloaded on its Analysis page.'),
