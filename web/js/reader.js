@@ -114,6 +114,38 @@ document.body.classList.toggle('no-ref-links', !cfg.ref_links);
 { const ph = $('phase'); ph.hidden = false; ph.textContent = annotating ? 'Step 2 · Marking difficulties' : 'Step 1 · Reading'; ph.classList.add(phase); }
 $('toolbox').hidden = !annotating;
 let sawEnd = !!P.assignment?.reached_end;   // the end of the paper was reached (in any sitting): logged once
+// "I have finished reading" is offered once the reader has reached the last
+// part of the paper: the last main section before the appendix (usually the
+// conclusion; the references are skipped), or anything after it. The appendix
+// is a section marked as one, or anything after the references. The appendix
+// is optional. Remembered for the paper on this browser, and implied by having
+// reached the end or by a resume position inside that part.
+const nearKey = () => `fs1-near-end-${me.id}-${paperId}`;
+let nearEnd = sawEnd;
+try { nearEnd = nearEnd || !!localStorage.getItem(nearKey()); } catch (_) {}
+let finishFrom = null, finishTitle = '';
+function findFinishFrom() {
+  const S = P.sections || [];
+  const tops = S.filter((x) => (x.parent ?? null) === null && x.category !== 'abstract');
+  if (!tops.length || !blocks.length) { finishFrom = 0; return; }
+  // the appendix starts at a section marked as one, or at the first section after the references
+  const refs = tops.findIndex((x) => x.category === 'references');
+  let k = tops.findIndex((x, j) => x.category === 'appendix' || (refs >= 0 && j > refs));
+  k = (k < 0 ? tops.length : k) - 1;
+  while (k > 0 && tops[k].category === 'references') k -= 1;
+  const from = tops[Math.max(0, k)];
+  const order = new Map(S.map((x, i) => [x.id, i]));
+  const i = blocks.findIndex((b) => (order.get(b.section) ?? -1) >= order.get(from.id));
+  finishFrom = i < 0 ? blocks.length - 1 : i;
+  finishTitle = from.title || '';
+}
+function markNear(i) {
+  if (nearEnd || i == null || i < 0) return;
+  if (finishFrom === null) findFinishFrom();
+  if (i < finishFrom) return;
+  nearEnd = true;
+  try { localStorage.setItem(nearKey(), '1'); } catch (_) {}
+}
 // Page zoom: one column starts at 150% (easier to read); two columns start
 // fitted to the window (100%), as more would push the page off the side.
 // The reader's own choice is kept per layout.
@@ -620,6 +652,7 @@ function setFocus(i, method, { via = null } = {}) {
     dir: distance > 0 ? 'forward' : distance < 0 ? 'backward' : 'none', type: b.type, index: i,
     page: layout === 'two' ? pageNo() : null, section: b.section ?? null });
   document.body.dataset.block = b.id;
+  markNear(i);
   if (i === blocks.length - 1) reachedEnd();
 }
 
@@ -628,6 +661,7 @@ function setFocus(i, method, { via = null } = {}) {
 function reachedEnd() {
   if (sawEnd) return;
   sawEnd = true;
+  nearEnd = true;
   logger?.log('reached_end', curBlock(), { page: pageNo(), n_pages: nPages || null });
 }
 
@@ -688,6 +722,7 @@ function logView() {
     if (!topUnit && startsOn && (b.type !== 'paragraph' || b.words)) topUnit = b.id;   // not an empty passage
   }
   if (!units.length) return;
+  if (!nearEnd) units.forEach((u) => markNear(byId[u[0]]?.index));
   viewTop = topUnit || units[0][0];
   if (!focusMode) markToc(byId[viewTop]?.section ?? null);
   const y = Math.round((doc.scrollTop / doc.scrollHeight) * 10000) / 10000, h = Math.round((doc.clientHeight / doc.scrollHeight) * 10000) / 10000;
@@ -866,7 +901,7 @@ const HOW_TO_READ = [
   ['Sections', 'The sections of the paper are listed on the left. Click one to go straight to it.'],
   ['Figures and tables', 'Click a figure or a table to see it large and zoom in.'],
   ['Take breaks', 'Close paper → “Close for now” keeps your place; next time you continue from there.'],
-  ['When you are done', 'Close paper → “I have finished reading”. The appendix is optional. Step 2 follows: marking what was difficult.'],
+  ['When you are done', 'Once you have reached the last section before the appendix (usually the conclusion), Close paper → “I have finished reading”. The appendix is optional. Step 2 follows: marking what was difficult.'],
 ];
 const HOW_TO_READ_TWO = 'In two columns the paper’s own pages are shown, as printed, with no card: read them as you would a printed paper.';
 function howToList(items) {
@@ -1017,9 +1052,9 @@ function closeViewer(via) {
 
 // ------------------------------------------------------------------ closing the paper
 // Closing asks first. "Close for now" keeps their place (reading) or their
-// marks (marking). Reading can be finished at any point (the reader decides
-// when they are done, e.g. before the appendix); the paper then opens again
-// straight in marking mode.
+// marks (marking). Reading can be finished once the last part of the paper
+// has been reached (markNear; the appendix is optional); the paper then opens
+// again straight in marking mode.
 async function leave(reason) {
   closing = true;
   if (reason === 'finish' && !preview) {
@@ -1044,6 +1079,9 @@ function confirmFinish() {
 }
 $('btn-close').onclick = () => {
   if (preview) { location.href = 'admin.html'; return; }
+  if (!annotating && !nearEnd && P.assignment?.last_index != null) markNear(P.assignment.last_index);
+  const canFinish = annotating || nearEnd;
+  if (finishFrom === null) findFinishFrom();
   const box = el('div', { class: 'stack' },
     el('h2', { style: 'margin:0' }, 'Close this paper?'),
     el('p', { style: 'margin:0' }, annotating
@@ -1051,9 +1089,11 @@ $('btn-close').onclick = () => {
       : 'Your place is kept. When you open the paper again, you continue from there.'),
     el('div', { class: 'row' },
       el('button', { class: 'btn primary', onclick: () => leave('close') }, 'Close for now'),
-      el('button', { class: 'btn', onclick: confirmFinish }, annotating ? 'I have finished marking' : 'I have finished reading'),
+      el('button', { class: 'btn', disabled: !canFinish, onclick: confirmFinish }, annotating ? 'I have finished marking' : 'I have finished reading'),
       el('span', { class: 'spacer' }),
-      el('button', { class: 'btn', onclick: closeModal }, annotating ? 'Keep marking' : 'Keep reading')));
+      el('button', { class: 'btn', onclick: closeModal }, annotating ? 'Keep marking' : 'Keep reading')),
+    canFinish ? null : el('p', { class: 'small muted', style: 'margin:0' },
+      `You can finish reading once you have reached ${finishTitle ? `“${finishTitle.replace(/^\d+(\.\d+)*\.?\s+/, '')}”, ` : ''}the last section before the appendix. The appendix is optional.`));
   modal(box);
 };
 
@@ -1412,13 +1452,19 @@ function annotateDialog(draft, existing = null) {
     el('input', { type: 'radio', name: 'label', value: l.id, checked: current === l.id }),
     el('span', { class: 'sw' }),
     el('span', {}, el('b', { style: 'font-weight:600' }, l.name), el('br'), el('span', { class: 'small muted' }, l.description)))));
-  const own = el('input', { type: 'text', name: 'custom', placeholder: 'Or describe it in your own words', value: existing?.custom_label || '' });
+  // their own words: an option like the others, with the text box inside it
+  const ownPick = el('input', { type: 'radio', name: 'label', value: 'own', checked: !!existing?.custom_label && !current });
+  const own = el('input', { type: 'text', name: 'custom', class: 'own-text', placeholder: 'Type what made it difficult', value: existing?.custom_label || '' });
+  own.addEventListener('focus', () => { ownPick.checked = true; });
+  own.addEventListener('input', () => { ownPick.checked = true; });
+  list.append(el('label', { class: 'own' }, ownPick, el('span', { class: 'sw', 'aria-hidden': 'true' }, '✎'),
+    el('span', { class: 'own-body' }, el('b', { style: 'font-weight:600' }, 'In my own words'), own)));
   const err = el('p', { class: 'error small', hidden: true });
   const what = draft.kind === 'text' ? el('div', { class: 'quote' }, draft.quote || existing?.quote || '')
     : el('p', { class: 'muted small', style: 'margin:0' }, draft.kind === 'region' && !draft.region?.whole ? `A part of ${b.label || 'this ' + b.type}`
       : `The whole ${b.label || nounOf(b)}`);
   const form = el('form', { class: 'stack' }, el('h2', { style: 'margin:0' }, existing ? 'Edit mark' : 'What made it difficult?'), what,
-    el('div', { class: 'small muted' }, 'Pick the closest, or write your own.'), list, own, err,
+    el('div', { class: 'small muted' }, 'Pick the closest, or write your own.'), list, err,
     el('div', { class: 'row' },
       el('button', { class: 'btn primary', type: 'submit' }, 'Save'),
       el('button', { class: 'btn', type: 'button', onclick: closeModal }, 'Cancel'),
@@ -1427,8 +1473,12 @@ function annotateDialog(draft, existing = null) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    const body = { label_id: fd.get('label') ? +fd.get('label') : null, custom_label: (fd.get('custom') || '').trim() || null, note: existing?.note || '' };
-    if (!body.label_id && !body.custom_label) { err.textContent = 'Pick one, or describe it in your own words.'; err.hidden = false; return; }
+    const pick = fd.get('label'), text = (fd.get('custom') || '').trim();
+    if (!pick) { err.textContent = 'Pick one, or describe it in your own words.'; err.hidden = false; return; }
+    if (pick === 'own' && !text) { err.textContent = 'Type what made it difficult.'; err.hidden = false; own.focus(); return; }
+    // a mark made earlier with both a category and own words keeps both
+    const keepBoth = pick !== 'own' && existing?.label_id && existing?.custom_label && +pick === existing.label_id;
+    const body = { label_id: pick === 'own' ? null : +pick, custom_label: pick === 'own' || keepBoth ? text || null : null, note: existing?.note || '' };
     try { await saveMark(draft, body, existing); closeModal(); paintAnnotations(); toast('Saved'); }
     catch (x) { err.textContent = x.message; err.hidden = false; }
   });
@@ -1970,7 +2020,7 @@ const TUTORIAL = [
   { tab: 'figure', tool: 'whole', body: 'Click the figure. If its box is wrong, drag a box around it.' },
   { tab: 'figure', tool: 'part', body: 'Drag a box over the part of the figure that was hard.' },
   { tab: 'figure', tool: 'note', body: 'Click the figure, then type your note.' },
-  { title: 'Say what made it difficult', body: 'After each mark, pick the closest reason, or describe it in your own words. Then press Save.', demo: 'reasons' },
+  { title: 'Say what made it difficult', body: 'After each mark, pick the closest reason, or write it in your own words. Then press Save.', demo: 'reasons' },
   { title: 'Change the reason', body: 'Click the mark, then ✎ Edit. Pick another reason and press Save.', demo: 'edit' },
   { title: 'Change what a mark covers', body: 'Click the mark, then ⬚ Edit the box. Drag the box to move it, or a corner to resize it. For words it reads ↔ Change the words: drag the handles at either end. Press Save.', demo: 'box' },
   { title: 'Delete a mark', body: 'Click the mark, then 🗑 Delete.', demo: 'delete' },
@@ -1982,7 +2032,7 @@ function tutDemo(kind) {
   const color = labels?.[0]?.color || 'var(--mark)';
   if (kind === 'reasons') {
     return el('div', { class: 'tut-demo labels' }, (labels || []).slice(0, 3).map((l) => el('label', { style: { '--c': l.color } }, el('span', { class: 'sw' }), el('b', { style: 'font-weight:600' }, l.name))),
-      el('div', { class: 'small muted' }, '… or describe it in your own words'));
+      el('label', { class: 'own' }, el('span', { class: 'sw', 'aria-hidden': 'true' }, '✎'), el('span', { class: 'own-body' }, el('b', { style: 'font-weight:600' }, 'In my own words'), el('span', { class: 'own-text fake' }, 'Type what made it difficult'))));
   }
   if (kind === 'finish') return el('div', { class: 'tut-demo row' }, b('Close for now'), b('I have finished marking', true), b('Keep marking'));
   return el('div', { class: 'mark-menu tut-demo' }, el('div', { class: 'mm-item' },
@@ -2002,7 +2052,7 @@ function showTutorial(k = 0) {
     document.querySelector(`#tb-tools [data-tool="${t.tool}"]`)?.classList.add('tut-spot');
     document.body.classList.add('tut-toolbox');
   } else if (t.spot === 'close') { $('btn-close').classList.add('tut-spot'); document.body.classList.add('tut-bar'); }
-  const end = () => { try { localStorage.setItem(`tut-marking-${me.id}`, '1'); } catch (_) {} tutClear(); setTab('text', 'words'); closeModal(); };
+  const end = () => { try { localStorage.setItem(`tut-marking-${me.id}-${paperId}`, '1'); } catch (_) {} tutClear(); setTab('text', 'words'); closeModal(); };
   modal(el('div', { class: 'stack tutorial' },
     el('div', { class: 'row' }, el('div', { class: 'step-tag marking' }, t.tab ? `${TUT_TAB[t.tab]} tab` : 'Step 2 of 2 · Marking'), el('span', { class: 'spacer' }), el('span', { class: 'small muted' }, `${k + 1} / ${n}`)),
     el('h2', { style: 'margin:0' }, t.title || nameOfTool(t.tab, t.tool)),
@@ -2113,6 +2163,6 @@ inputMethod = 'scroll';
 logView();
 doc.focus({ preventScroll: true });
 let seenTutorial = false;
-try { seenTutorial = !!localStorage.getItem(`tut-marking-${me.id}`); } catch (_) {}
+try { seenTutorial = !!localStorage.getItem(`tut-marking-${me.id}-${paperId}`); } catch (_) {}   // the first time each paper is marked
 if (annotating && !seenTutorial && !viewOf) showTutorial(0);
 else if (!viewOf) showHelp(annotating ? 'Marking: pick a tool at the top. ⓘ shows the tutorial again.' : startHow === 'restore' && !firstTime ? 'Welcome back — continuing where you left off.' : null);

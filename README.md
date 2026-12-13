@@ -122,8 +122,10 @@ first part keeps the block's id.
   familiar the paper and its topic are (1–5).
 * **Each paper has two steps.** Step 1, reading: *Close paper* offers *Close for
   now* (keeps their place; opening it again continues there as a new sitting)
-  and *I have finished reading*, allowed at any point (the appendix is optional;
-  whether the end was reached is still recorded). One column opens at 150% zoom,
+  and *I have finished reading*, offered once they have reached the last main
+  section before the appendix (usually the conclusion; references skipped) or
+  anything after it, since the appendix is optional (checked in the reader;
+  whether the very end was reached is still recorded). One column opens at 150% zoom,
   two columns fitted to the window; the (i) in the top bar shows how the page
   works (in marking, the tutorial). That
   opens step 2, marking: the same paper in the same layout, the paper still white
@@ -141,10 +143,11 @@ first part keeps the block's id.
   around it is the whole of it; the box belongs to the unit of that kind it
   covers most, else the nearest one on the page. Clicking something of
   another kind offers that kind's tools. A tutorial (skippable) has one step
-  per tool, with that tab and tool lit up in the toolbox, then steps on saying
+  per tool, with that tab and tool lit up in the toolbox (shown the first time each paper is marked), then steps on saying
   what made it difficult, changing a mark's reason, changing what it covers,
   deleting it, and finishing. A mark's reason is picked from the list or
-  written in their own words (no extra note box). Each kind of mark offers its own categories
+  written in their own words (an option card like the categories, with its
+  text box inside; no extra note box). Each kind of mark offers its own categories
   (`labels.applies`, `supabase/update_mark_kinds.sql`): words and equations —
   difficult to follow, hard to locate in figure, terminology unclear; a
   passage — difficult to follow, hard to locate in figure, revisited

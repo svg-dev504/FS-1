@@ -348,3 +348,10 @@ body.tut-toolbox .toolbox, body.tut-bar .bar { z-index: 81; pointer-events: none
 .tut-demo.labels { align-self: stretch; }
 .tut-demo.labels label { cursor: default; align-items: center; }
 .tut-demo.labels .sw { margin-top: 0; }
+
+/* "In my own words": an option as prominent as the categories, its text box inside it */
+.labels label.own { --c: var(--accent); align-items: flex-start; }
+.labels label.own .sw { background: none; color: var(--ink-2); width: 14px; height: 16px; margin-top: 2px; font-size: 15px; line-height: 16px; text-align: center; }
+.labels .own-body { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.labels .own-text { width: 100%; box-sizing: border-box; }
+.labels .own-text.fake { display: block; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; color: var(--ink-3); font-size: .9rem; background: var(--surface); }
