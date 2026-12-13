@@ -189,7 +189,6 @@ await as('authenticated', u1.id, async () => {
   ok((await rows(`select last_block from public.my_papers() where paper_id = 'alpha'`))[0].last_block === 'b0011', 'a view event with no card records where reading resumes');
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 91, 1860, 'view', 'b0012', '{"y": 0.3, "h": 0.05, "units": [], "focus": "b0011"}')`, [sid]);
   ok((await rows(`select last_block from public.my_papers() where paper_id = 'alpha'`))[0].last_block === 'b0011', 'a view event while a card is shown leaves the resume position to the card');
-  ok(await fails(`select public.finish_reading('alpha')`, [], /last page first/), 'reading cannot be finished before the last page');
   ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('alpha', 'b1', 'block', 'x')`, [], /after finishing reading/), 'no marks while reading');
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 8, 1900, 'page', 'b0099', '{"page": 12, "n_pages": 12, "from": 11, "method": "key"}')`, [sid]);
   ok((await rows(`select reached_end from public.my_papers() where paper_id = 'alpha'`))[0].reached_end === true, 'the last page records that the end was reached');

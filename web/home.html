@@ -19,6 +19,9 @@
   .paper.marking .bar > i { background: #c77700; }
   .paper.finished { opacity: .75; }
   .paper.finished .n { color: var(--ok); }
+  .steps-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .steps-list ul { margin: 4px 0 0; padding-left: 18px; }
+  .steps-list b { color: var(--ink); }
 </style>
 </head>
 <body>
@@ -26,7 +29,18 @@
   <div class="row"><div class="brand">Paper reading study</div><span class="spacer"></span><span id="who" class="muted small"></span><button class="btn small theme-btn" data-theme-toggle type="button"></button><button class="btn small" id="out">Sign out</button></div>
   <div class="card stack">
     <h1 id="h">Your papers</h1>
-    <p class="muted" id="intro" style="margin:0"></p>
+    <div class="muted" id="intro">
+      <p style="margin:0 0 6px">Each paper has two steps:</p>
+      <ul class="steps-list">
+        <li><b>Step 1 · Read it</b> the way you normally would.
+          <ul>
+            <li>You can close it and come back later; it opens where you stopped.</li>
+            <li>When you are done, choose <i>Close paper → I have finished reading</i>. The appendix is optional.</li>
+          </ul>
+        </li>
+        <li><b>Step 2 · Mark it:</b> go back through the paper and mark what you found difficult.</li>
+      </ul>
+    </div>
   </div>
   <div id="list" class="stack"></div>
 </main>
@@ -39,9 +53,6 @@ recordVisit('open_home');
 document.getElementById('out').onclick = signOut;
 const p = me.profile;
 document.getElementById('who').textContent = `${p.name || ''} · ${p.code}`;
-document.getElementById('intro').textContent =
-  'Each paper has two steps. Step 1: read it the way you normally would — you can close it and come back later; it opens where you stopped. ' +
-  'When you have reached the last page, choose “I have finished reading”. Step 2: go back through the paper and mark what you found difficult.';
 const papers = await rpc('my_papers');
 const list = document.getElementById('list');
 if (!papers.length) list.append(el('p', { class: 'card muted' }, 'No papers have been assigned to you yet.'));

@@ -331,3 +331,20 @@ ol.howto li span { color: var(--ink-2); font-size: .93rem; }
 .tutorial .dots i.on { background: var(--mark); }
 /* Figure panels with a fixed width from the paper never stick out of the column. */
 .blk .ltx_minipage, .blk .ltx_figure_panel { max-width: 100%; }
+
+/* the (i) button in the top bar: how this page works / the marking tutorial */
+.bar .info-howto { width: 30px; height: 30px; padding: 0; border-radius: 50%; justify-content: center; font: italic 700 15px/1 Georgia, serif; }
+
+/* the marking tutorial: the card sits below the toolbox, and what a step is
+   about (a tab and its tool, or Close paper) is lit up above the shade */
+.modal.tut { align-items: flex-start; padding-top: 158px; }
+body.tut-toolbox .toolbox, body.tut-bar .bar { z-index: 81; pointer-events: none; }
+.tut-spot { position: relative; box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--mark) !important; animation: tut-glow 1.4s ease-in-out infinite; }
+@keyframes tut-glow { 50% { box-shadow: 0 0 0 3px #fff, 0 0 0 9px color-mix(in srgb, var(--mark) 45%, transparent) !important; } }
+@media (prefers-reduced-motion: reduce) { .tut-spot { animation: none; } }
+.tut-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.tut-demo { align-self: center; pointer-events: none; }
+.mark-menu.tut-demo { position: static; box-shadow: var(--shadow); }
+.tut-demo.labels { align-self: stretch; }
+.tut-demo.labels label { cursor: default; align-items: center; }
+.tut-demo.labels .sw { margin-top: 0; }
