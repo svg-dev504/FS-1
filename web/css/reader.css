@@ -124,7 +124,18 @@ table.ltx_equation, table.ltx_equationgroup { width: 100%; margin: .4em 0; }
 .ltx_tag_equation { font-family: var(--sans); color: var(--ink-2); }
 .ltx_note_outer, .ltx_note_content { display: none; }
 .ltx_note_mark { font-size: .75em; vertical-align: super; color: var(--ink-3); }
-.ltx_listing, .ltx_listingline { font-family: var(--mono); font-size: .86em; white-space: pre-wrap; }
+/* Algorithms: one numbered line per step, as in the PDF. The markup's own
+   line breaks and indentation are not part of the text (white-space normal);
+   nesting is kept, since LaTeXML indents with em spaces, which do not collapse.
+   Wrapped lines hang under the text, not under the number. */
+.ltx_listing { white-space: normal; margin: .5em 0; padding: .45em 0; line-height: 1.5; }
+.ltx_listing.ltx_framed_topbottom { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.ltx_listingline { padding-left: 2.3em; text-indent: -2.3em; margin: .12em 0; }
+.ltx_tag_listingline { display: inline-block; width: 1.9em; margin-right: .4em; text-align: right; text-indent: 0;
+  font-family: var(--sans); color: var(--ink-3); }
+.ltx_tag_listingline.unnumbered { visibility: hidden; }
+/* Code listings keep a code font */
+.ltx_lstlisting, .ltx_lstlisting .ltx_listingline { font-family: var(--mono); font-size: .86em; }
 .ltx_bibitem { margin-bottom: .4em; list-style: none; }
 .ltx_biblist { padding-left: 0; }
 /* A list item is the bullet/number followed by its text on the same line. */

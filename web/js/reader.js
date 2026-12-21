@@ -184,6 +184,9 @@ function render() {
     const node = el('div', { class: 'blk', 'data-id': b.id, 'data-type': b.type, html: withAssets(b.html, P) });
     // Every picture loads now (not lazily), so the layout is measured with their real sizes.
     node.querySelectorAll('img').forEach((im) => { im.loading = 'eager'; });
+    // LaTeXML numbers an algorithm's input/output lines (Require, Ensure) “0:”;
+    // they have no number in the PDF. Hidden, not removed: the text stays as it is.
+    node.querySelectorAll('.ltx_tag_listingline').forEach((t) => { if (t.textContent.trim() === '0:') t.classList.add('unnumbered'); });
     // Figures and tables can be enlarged (and zoomed) in the viewer. In the
     // page a table is shown whole, shrunk to the column if it is wider (fitTables).
     if (ENLARGE.has(b.type)) {
