@@ -2,6 +2,7 @@
 //   ?status=not_started|reading|marking   ?reached_end=1   ?fam=none   ?last_page=N   ?last_block=ID   ?role=admin
 //   ?role=admin&of=T02 opens T02's annotated copy (participant T02 exists, with no marks; any other code does not)
 //   ?layout=one|two (the participant's layout; left out: not chosen yet, so the welcome asks)
+//   ?as=author|reviewer (how they are asked to read the paper; default reviewer)
 export { currentTheme } from '/web/js/theme.js';
 import { CONFIG } from '/web/config.js';
 export { CONFIG };
@@ -15,7 +16,7 @@ export async function requireRole() { return { id: 'u1', role: qs.get('role') ||
 export async function rpc(name, args = {}) {
   window.__rpc.push([name, args]);
   if (name === 'my_papers') return [{ paper_id: qs.get('paper'), title: 'Test paper', status, familiarity_paper: qs.get('fam') === 'none' ? null : 3,
-    last_page: lastPage, last_block: qs.get('last_block'), n_pages: null, reached_end: qs.get('reached_end') === '1' }];
+    last_page: lastPage, last_block: qs.get('last_block'), n_pages: null, reached_end: qs.get('reached_end') === '1', reading_as: qs.get('as') || 'reviewer' }];
   if (name === 'start_session') return { session_id: 'sess-1', phase: status === 'marking' ? 'annotation' : 'reading' };
   return null;
 }

@@ -119,7 +119,20 @@ first part keeps the block's id.
   references. Click a figure or a table (or its ⤢ button) for the zoom/pan
   viewer; opening, zooming and closing it are recorded. The first time a
   paper is opened a welcome explains how to read it and asks, once, how
-  familiar the paper and its topic are (1–5).
+  familiar the paper and its topic are (1–5). It also says how to read this
+  paper (`my_papers.reading_as`; the A/B letter stays hidden): a paper they
+  picked *as its author*, closely, almost like proofreading their own paper; a
+  paper given to them *as a reviewer*, carefully and critically. A paper
+  already opened before this was added shows it once at its next opening; the
+  (i) button shows it again.
+* **Marking while reading.** The marking toolbox is there while reading too
+  (white; yellow is step 2's), with no tool on: the paper behaves as when
+  reading until a tab is picked; then the tools work as in step 2, and *✕ Back
+  to reading* (or Esc) turns them off. The instructions say to mark as they
+  read or at the end after reading, whichever suits them; the marking tutorial
+  follows the welcome (once per participant, or when a tool is first picked). Marks made while reading are stored with phase `reading`
+  (`supabase/update_mark_while_reading.sql`), those made in step 2 with
+  `annotation`; reading is logged as before while a tool is on.
 * **Each paper has two steps.** Step 1, reading: *Close paper* offers *Close for
   now* (keeps their place; opening it again continues there as a new sitting)
   and *I have finished reading*, offered once they have reached the last main

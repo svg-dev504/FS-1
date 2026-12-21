@@ -356,7 +356,7 @@ async function pPapers(p, body, show) {
         : note('No papers yet.'),
       el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: () => openPicker(p) }, '+ Assign papers'),
         note('Pick from the paper list, or type an arXiv ID.')),
-      note('Each paper has two steps. They read it and choose “I have finished reading” once they have reached the last section before the appendix (the appendix is optional), and the paper opens again for marking what was difficult. You can change the step by hand.')));
+      note('Each paper has two steps. They read it and choose “I have finished reading” once they have reached the last section before the appendix (the appendix is optional), and the paper opens again for marking what was difficult. They can also mark while reading (those marks are stored with phase “reading”). You can change the step by hand.')));
   show();
 }
 

@@ -10,7 +10,8 @@
 --     sign-in address for a login ID, read the questionnaire options).
 --   * A participant can read their own profile, sessions, events and marks,
 --     insert their own events and marks, and nothing else. They never see the
---     condition (A/B) of a paper or the researcher's notes and codes.
+--     condition (A/B) of a paper or the researcher's notes and codes (only how
+--     they are asked to read each paper: as its author or as a reviewer).
 --   * Admins (rows in public.admins) can read and change everything.
 --   * Papers live in a private storage bucket; a participant can download only
 --     the papers assigned to them.
@@ -861,13 +862,18 @@ alter table public.assignments add constraint assignments_status_check
 alter table public.assignments add column if not exists reached_end_at timestamptz;   -- first time on the last page
 alter table public.assignments add column if not exists read_at timestamptz;          -- said they finished reading
 
+-- reading_as: how the participant is asked to read the paper. Papers they
+-- picked (condition A) as its author, proofreading their own paper; papers
+-- given to them (B) as a reviewer. The condition letter itself stays hidden.
 drop function if exists public.my_papers();
 create function public.my_papers()
 returns table (paper_id text, title text, n_blocks int, ord int, status text, familiarity_paper int,
-               familiarity_topic int, last_block text, last_index int, last_page int, n_pages int, reached_end boolean)
+               familiarity_topic int, last_block text, last_index int, last_page int, n_pages int, reached_end boolean,
+               reading_as text)
 language sql stable security definer set search_path = public as $$
   select a.paper_id, p.title, p.n_blocks, a.position, a.status, a.familiarity_paper, a.familiarity_topic,
-         a.last_block, a.last_index, a.last_page, a.n_pages, a.reached_end_at is not null
+         a.last_block, a.last_index, a.last_page, a.n_pages, a.reached_end_at is not null,
+         case a.condition when 'A' then 'author' else 'reviewer' end
   from public.assignments a join public.papers p on p.id = a.paper_id
   where a.participant_id = auth.uid()
   order by a.position, a.id;
@@ -972,15 +978,18 @@ alter table public.annotations add constraint annotations_note_ok check (kind <>
 
 create or replace function public.annotations_before_write() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare st text;
 begin
   if tg_op = 'INSERT' then
     if not exists (select 1 from public.assignments where participant_id = new.participant_id and paper_id = new.paper_id) then
       raise exception 'STUDY: paper not assigned';
     end if;
-    if not exists (select 1 from public.assignments where participant_id = new.participant_id and paper_id = new.paper_id and status = 'marking') then
-      raise exception 'STUDY: marks are made after finishing reading';
+    -- marks can be made while reading (phase 'reading') and in step 2 ('annotation')
+    select status into st from public.assignments where participant_id = new.participant_id and paper_id = new.paper_id;
+    if st not in ('reading', 'marking') then
+      raise exception 'STUDY: marks are made while reading or marking';
     end if;
-    new.phase := 'annotation';
+    new.phase := case st when 'reading' then 'reading' else 'annotation' end;
     new.created_at := now();
   else
     -- participants may change only the label, their words, the note, or delete

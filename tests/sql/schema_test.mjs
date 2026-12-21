@@ -149,6 +149,9 @@ await as('authenticated', u1.id, async () => {
   ok((await rows(`select * from public.participant_notes`)).length === 0, 'participant cannot read researcher notes');
   const mine = await rows(`select * from public.my_papers()`);
   ok(mine.length === 2 && !('condition' in mine[0]), 'my_papers lists two papers without condition');
+  ok(mine.find((m) => m.paper_id === 'beta').reading_as === 'author' && mine.find((m) => m.paper_id === 'alpha').reading_as === 'reviewer',
+    'my_papers says how to read each paper: as its author (picked, A) or as a reviewer (given, B)');
+  ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('alpha', 'b1', 'block', 'x')`, [], /while reading or marking/), 'no marks before the paper is opened');
   ok((await rows(`select id from public.papers order by id`)).length === 2, 'participant sees assigned papers');
   ok((await rows(`select name from storage.objects order by name`)).length === 3, 'participant reads files of assigned papers');
   ok(await fails(`select public.start_session('gamma', '{}')`, [], /not assigned/), 'cannot start a session on an unassigned paper');
@@ -189,7 +192,9 @@ await as('authenticated', u1.id, async () => {
   ok((await rows(`select last_block from public.my_papers() where paper_id = 'alpha'`))[0].last_block === 'b0011', 'a view event with no card records where reading resumes');
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 91, 1860, 'view', 'b0012', '{"y": 0.3, "h": 0.05, "units": [], "focus": "b0011"}')`, [sid]);
   ok((await rows(`select last_block from public.my_papers() where paper_id = 'alpha'`))[0].last_block === 'b0011', 'a view event while a card is shown leaves the resume position to the card');
-  ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('alpha', 'b1', 'block', 'x')`, [], /after finishing reading/), 'no marks while reading');
+  const rm = (await rows(`insert into public.annotations (paper_id, block_id, kind, custom_label, phase) values ('alpha', 'b1', 'block', 'x', 'annotation') returning id, phase`))[0];
+  ok(rm.phase === 'reading', 'a mark made while reading is kept, with phase reading');
+  await db.query(`update public.annotations set deleted_at = now() where id = $1`, [rm.id]);
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 8, 1900, 'page', 'b0099', '{"page": 12, "n_pages": 12, "from": 11, "method": "key"}')`, [sid]);
   ok((await rows(`select reached_end from public.my_papers() where paper_id = 'alpha'`))[0].reached_end === true, 'the last page records that the end was reached');
   await db.query(`insert into public.events (session_id, seq, t_client, type, block_id, data) values ($1, 9, 1950, 'section_jump', 'b0050', '{"to_section": "S3", "dir": "forward"}')`, [sid]);
