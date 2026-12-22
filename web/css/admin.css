@@ -236,3 +236,5 @@ th.num .col-h { justify-content: flex-end; }
 .info-card { position: absolute; z-index: 50; width: min(320px, calc(100vw - 16px)); background: var(--surface); color: var(--ink); border: 1px solid var(--line);
   border-radius: 12px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0,0,0,.16); font-size: .88rem; line-height: 1.45; }
 .info-card p { margin: 6px 0 4px; }
+.pc-fixes { display: flex; flex-direction: column; gap: 6px; }
+.pc-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

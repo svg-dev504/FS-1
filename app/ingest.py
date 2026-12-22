@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 import requests
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, NavigableString, Tag
 
 
 HEADERS = {'User-Agent': 'Mozilla/5.0 (reading-study importer)'}
@@ -108,6 +108,9 @@ def import_arxiv(ref, out_root, paper_id=None):
     return build_from_latexml(html, base_url, paper_id or slug(version), out_root, source='arxiv', source_ref=version)
 
 
+# A LaTeX length left as text, like the [1pt] of a \\[1pt] line break.
+LENGTH_LEFTOVER = re.compile(r'\[-?\d*\.?\d+(?:pt|em|ex|mm|cm|bp|in)\]')
+
 def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', source_ref=None, asset_fetcher=None):
     """Write the bundle to out_root/<paper_id>/ and return the paper dict."""
     out_root = Path(out_root)
@@ -130,6 +133,14 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
 
     title_node = article.find(class_='ltx_title_document')
     title = _text(title_node) if title_node else paper_id
+
+    # A LaTeX spacing length the converter left as text inside a table cell
+    # (the "[1pt]" of a \\[1pt] line break): not part of the table.
+    for cell in article.find_all(['td', 'th']):
+        for s in cell.find_all(string=True):
+            t = LENGTH_LEFTOVER.sub('', str(s))
+            if t != str(s):
+                s.replace_with(NavigableString(t))
 
     blocks, sections = [], []
     anchor_to_block = {}
@@ -181,10 +192,7 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 add_section(sec_id, 'References', 1, None)
                 add_block(child.find(class_='ltx_biblist') or child, 'references', sec_id)
             elif child.name == 'figure' or 'ltx_float' in classes:
-                ftype = float_type(classes)
-                tag = child.find(class_='ltx_tag')
-                label = _text(tag).rstrip(':').strip() if tag else None
-                add_block(child, ftype, section_id, label)
+                _add_float(child, section_id)
             elif 'ltx_para' in classes:
                 _split_para(child, section_id)
             elif 'ltx_title' in classes or child.name in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
@@ -200,27 +208,74 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 else:
                     add_block(child, 'paragraph', section_id)
 
+    # The converter sometimes leaves a figure with only its caption, its
+    # picture just before it, uncaptioned and on its own: that picture is the
+    # figure's. (Within one paragraph, or the paragraph block just before.)
+    pics = ['img', 'object', 'embed']
+
+    def _empty_figure(f):
+        return (f.name == 'figure' and float_type(f.get('class', [])) == 'figure'
+                and not f.find(['img', 'svg', 'object', 'embed', 'table', 'math'])
+                and not f.find(class_=re.compile('ltx_tabular|ltx_listing')))
+
+    def _picture_only(n):
+        return not _text(n) and n.find(pics) is not None
+
+    def _give_pictures(src, fig):
+        cap = fig.find('figcaption', recursive=False)
+        for pic in src.find_all(pics):
+            pic.extract()
+            if cap is not None:
+                cap.insert_before(pic)
+            else:
+                fig.append(pic)
+
+    def _add_float(f, section_id):
+        last = blocks[-1] if blocks else None
+        if (_empty_figure(f) and last and last['type'] == 'paragraph' and last['section'] == section_id
+                and _picture_only(last['node'])):
+            _give_pictures(last['node'], f)
+            blocks.pop()
+        tag = f.find(class_='ltx_tag')
+        add_block(f, float_type(f.get('class', [])), section_id, _text(tag).rstrip(':').strip() if tag else None)
+
+    def _only_unknown_commands(n):
+        """A paragraph made only of commands the converter did not know (shown
+        as \\name in red on arXiv), with no picture or formula: not the paper's."""
+        if not n.find(class_='ltx_ERROR') or n.find(['img', 'svg', 'object', 'embed', 'math', 'table', 'figure']):
+            return False
+        copy = BeautifulSoup(str(n), 'html.parser')
+        for e in copy.find_all(class_='ltx_ERROR'):
+            e.decompose()
+        return not _text(copy)
+
     def _split_para(para, section_id):
         """A LaTeXML paragraph may wrap a figure or a display equation group;
         floats become their own blocks, everything else stays one paragraph."""
+        if _only_unknown_commands(para):
+            return
         floats = [f for f in para.find_all('figure') if not f.find_parent('figure')]
         if not floats:
             add_block(para, 'paragraph', section_id)
             return
         for f in floats:
             f.extract()
+        empty = [f for f in floats if _empty_figure(f)]
+        if len(empty) == 1 and _picture_only(para):
+            _give_pictures(para, empty[0])
         if _text(para):
             add_block(para, 'paragraph', section_id)
         for f in floats:
-            classes = f.get('class', [])
-            ftype = float_type(classes)
-            tag = f.find(class_='ltx_tag')
-            add_block(f, ftype, section_id, _text(tag).rstrip(':').strip() if tag else None)
+            _add_float(f, section_id)
 
     skip = ('ltx_abstract', 'ltx_authors', 'ltx_title_document', 'ltx_classification',
             'ltx_keywords', 'ltx_dates', 'ltx_note')
-    top = [c for c in article.children
-           if isinstance(c, Tag) and not any(k in (c.get('class') or []) for k in skip)]
+    # Anything before the paper's title is cover-page material (a report
+    # template's logos and links, often unconverted commands), not the paper.
+    top = [c for c in article.children if isinstance(c, Tag)]
+    if title_node is not None and title_node.parent is article:
+        top = top[next(i for i, c in enumerate(top) if c is title_node):]
+    top = [c for c in top if not any(k in (c.get('class') or []) for k in skip)]
     walk(top, None, 0)
 
     # Second pass: references, assets, HTML.

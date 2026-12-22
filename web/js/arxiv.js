@@ -58,6 +58,8 @@ export async function assetName(url) {
 
 // html: the page; baseUrl: where it came from. fetchAsset(url) -> Blob | null.
 // Returns { paper, assets: Map(name -> Blob) }.
+const LENGTH_LEFTOVER = /\[-?\d*\.?\d+(?:pt|em|ex|mm|cm|bp|in)\]/g;
+
 export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, parse, source = 'latexml', sourceRef = null } = {}) {
   const doc = parse ? parse(html) : new DOMParser().parseFromString(html, 'text/html');
   const baseTag = doc.querySelector('base[href]');
@@ -67,6 +69,15 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
   const article = doc.querySelector('article.ltx_document') || doc.querySelector('article');
   if (!article) throw new Error('This does not look like an arXiv HTML paper.');
   article.querySelectorAll('annotation, annotation-xml').forEach((n) => n.remove());
+  // A LaTeX spacing length the converter left as text inside a table cell
+  // (the "[1pt]" of a \\[1pt] line break): not part of the table.
+  const dropLengths = (n) => {
+    for (const c of [...n.childNodes]) {
+      if (c.nodeType === 3) { const t = c.nodeValue.replace(LENGTH_LEFTOVER, ''); if (t !== c.nodeValue) c.nodeValue = t; }
+      else if (c.nodeType === 1) dropLengths(c);
+    }
+  };
+  article.querySelectorAll('td, th').forEach(dropLengths);
 
   const titleNode = article.querySelector('.ltx_title_document');
   const title = titleNode ? textOf(titleNode) : paperId;
@@ -88,12 +99,42 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     (paras.length ? paras : [abstract]).forEach((p) => addBlock(p, 'paragraph', 'abstract'));
   }
   const isSection = (t) => tagName(t) === 'section' && cls(t).some((c) => SECTION_CLASSES.includes(c));
+  // The converter sometimes leaves a figure with only its caption, its
+  // picture just before it, uncaptioned and on its own: that picture is the
+  // figure's. (Within one paragraph, or the paragraph block just before.)
+  const PICS = 'img, object, embed';
+  const emptyFigure = (f) => tagName(f) === 'figure' && floatType(cls(f)) === 'figure'
+    && !f.querySelector('img, svg, object, embed, table, math, [class*="ltx_tabular"], [class*="ltx_listing"]');
+  const pictureOnly = (n) => !textOf(n) && !!n.querySelector(PICS);
+  const givePictures = (from, fig) => {
+    const cap = [...fig.children].find((c) => tagName(c) === 'figcaption') || null;
+    for (const pic of [...from.querySelectorAll(PICS)]) fig.insertBefore(pic, cap);
+  };
+  const addFloat = (f, section) => {
+    const last = blocks[blocks.length - 1];
+    if (emptyFigure(f) && last && last.type === 'paragraph' && last.section === section && pictureOnly(last.node)) {
+      givePictures(last.node, f);
+      blocks.pop();
+    }
+    addBlock(f, floatType(cls(f)), section, labelOf(f));
+  };
+  // A paragraph made only of commands the converter did not know (shown as
+  // \name in red on arXiv), with no picture or formula: not part of the paper.
+  const onlyUnknownCommands = (n) => {
+    if (!n.querySelector('.ltx_ERROR') || n.querySelector('img, svg, object, embed, math, table, figure')) return false;
+    const copy = n.cloneNode(true);
+    copy.querySelectorAll('.ltx_ERROR').forEach((e) => e.remove());
+    return !textOf(copy);
+  };
   const splitPara = (para, section) => {
+    if (onlyUnknownCommands(para)) return;
     const floats = [...para.querySelectorAll('figure')].filter((f) => !f.parentElement.closest('figure'));
     if (!floats.length) { addBlock(para, 'paragraph', section); return; }
     floats.forEach((f) => f.remove());
+    const empty = floats.filter(emptyFigure);
+    if (empty.length === 1 && pictureOnly(para)) givePictures(para, empty[0]);
     if (textOf(para)) addBlock(para, 'paragraph', section);
-    for (const f of floats) addBlock(f, floatType(cls(f)), section, labelOf(f));
+    for (const f of floats) addFloat(f, section);
   };
   const walk = (children, section, level) => {
     for (const child of children) {
@@ -111,7 +152,7 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
         addSection(secId, 'References', 1, null);
         addBlock(child.querySelector('.ltx_biblist') || child, 'references', secId);
       } else if (name === 'figure' || c.includes('ltx_float')) {
-        addBlock(child, floatType(c), section, labelOf(child));
+        addFloat(child, section);
       } else if (c.includes('ltx_para')) {
         splitPara(child, section);
       } else if (c.includes('ltx_title') || /^h[1-6]$/.test(name)) {
@@ -127,7 +168,11 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     }
   };
   const skip = ['ltx_abstract', 'ltx_authors', 'ltx_title_document', 'ltx_classification', 'ltx_keywords', 'ltx_dates', 'ltx_note'];
-  walk([...article.children].filter((c) => !skip.some((k) => cls(c).includes(k))), null, 0);
+  // Anything before the paper's title is cover-page material (a report
+  // template's logos and links, often unconverted commands), not the paper.
+  let top = [...article.children];
+  if (titleNode && titleNode.parentElement === article) top = top.slice(top.indexOf(titleNode));
+  walk(top.filter((c) => !skip.some((k) => cls(c).includes(k))), null, 0);
 
   const assets = new Map(), missing = [], tried = new Map();
   const outBlocks = [];

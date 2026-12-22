@@ -551,6 +551,34 @@ async function addToList(text, status) {
   return { done, failed };
 }
 
+// Figures arXiv's web page has no picture for, each with "Add picture"; and,
+// while nobody has the paper, "Load again from arXiv" (after an importer fix).
+const pictureless = (pp) => (pp.missing_assets || []).map((m) => (String(m).match(/^(.*): no image in the source HTML$/) || [])[1]).filter(Boolean);
+function paperFixes(pp, who) {
+  const box = el('div', { class: 'pc-fixes small' });
+  const status = el('span', { class: 'muted' });
+  for (const label of pictureless(pp)) {
+    const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/svg+xml,image/webp', hidden: true });
+    file.onchange = async () => {
+      if (!file.files[0]) return;
+      status.textContent = `Saving the picture for ${label}…`;
+      try { await D.addFigurePicture(pp.id, label, file.files[0]); toast(`${label}: picture added`); go({ quiet: true }); }
+      catch (x) { status.textContent = ''; toast(x.message, 9000); }
+    };
+    box.append(el('div', { class: 'pc-fix' }, el('span', {}, `${label} has no picture on arXiv’s web page.`), ' ',
+      el('button', { class: 'btn small', title: 'Choose a picture of this figure, e.g. cut from the paper’s PDF', onclick: () => file.click() }, 'Add picture'), file));
+  }
+  if (!who.length && pp.source === 'arxiv') {
+    box.append(el('div', { class: 'pc-fix' }, el('button', { class: 'btn small quiet-btn', title: 'Load this paper from arXiv again, with the latest importer. Only while nobody has it.', onclick: async (e) => {
+      e.target.disabled = true;
+      try { const r = await D.reloadArxiv(pp.id, (m) => { status.textContent = m; }); toast(`Loaded again: ${r.title}`); go({ quiet: true }); }
+      catch (x) { status.textContent = ''; toast(x.message, 9000); e.target.disabled = false; }
+    } }, 'Load again from arXiv')));
+  }
+  box.append(status);
+  return box.childNodes.length > 1 ? box : null;
+}
+
 // A paper's title, editable. arXiv's web version sometimes has no title text
 // (the authors set it as a picture); the paper is then listed under its ID
 // and the card asks for the title. Participants see the title kept here.
@@ -618,6 +646,7 @@ async function renderPaperList(alive) {
         el('div', { class: 'small muted' }, url ? el('a', { href: url, target: '_blank', rel: 'noopener' }, `arXiv ${pp.source_ref || pp.id}`) : pp.id, ` · ${stats}`),
         pp.opening ? el('p', { class: 'pc-abs' }, pp.opening) : null,
         el('div', { class: 'small' }, who.length ? ['Given to ', ...who.flatMap((p, i) => [i ? ', ' : '', el('a', { href: `#p/${p.code}` }, p.code)])] : el('span', { class: 'muted' }, 'Not given to anyone yet')),
+        paperFixes(pp, who),
         el('div', { class: 'row pc-actions' },
           el('a', { class: 'btn small primary', href: `read.html?paper=${encodeURIComponent(pp.id)}`, target: '_blank', title: 'Open the paper as participants see it (nothing is recorded)' }, 'Open'),
           el('span', { class: 'spacer' }),

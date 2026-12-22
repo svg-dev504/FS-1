@@ -369,6 +369,58 @@ export async function addArxiv(ref, onProgress = () => {}) {
   return { id, title: r.title, missing: r.missing_assets, added: true };
 }
 
+// Has anyone read or marked this paper? Then its stored copy must stay as
+// it is: marks and reading data point at its passages.
+async function paperInUse(id) {
+  const [as, ss, an] = await Promise.all([
+    sb.from('assignments').select('id', { count: 'exact', head: true }).eq('paper_id', id),
+    sb.from('reading_sessions').select('id', { count: 'exact', head: true }).eq('paper_id', id),
+    sb.from('annotations').select('id', { count: 'exact', head: true }).eq('paper_id', id)]);
+  for (const r of [as, ss, an]) if (r.error) throw new Error(r.error.message);
+  return (as.count || 0) + (ss.count || 0) + (an.count || 0) > 0;
+}
+export const paperFree = async (id) => !(await paperInUse(id));
+
+// Load a paper again from arXiv (after an importer fix), replacing its stored
+// copy. Only while nobody has it, has read it or has marked it. A title typed
+// on the paper list is kept when arXiv's page still has none.
+export async function reloadArxiv(id, onProgress = () => {}) {
+  const have = (await q(sb.from('papers').select('id, title, source_ref').eq('id', id)))[0];
+  if (!have) throw new Error('This paper is not on the list.');
+  if (await paperInUse(id)) throw new Error('This paper has been given to someone or has reading data, so it is kept as it is.');
+  onProgress(`Loading ${id} from arXiv…`);
+  const { paper, assets } = await fetchArxiv(have.source_ref || id);
+  paper.id = id;
+  const problems = validateBundle(paper, new Set(assets.keys()));
+  if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
+  const untitled = (t) => !t || t === id || t === have.source_ref || t === paper.source_ref;
+  if (untitled(paper.title) && !untitled(have.title)) paper.title = have.title;
+  const r = await savePaper(paper, assets, onProgress);
+  return { id, title: r.title, missing: r.missing_assets };
+}
+
+// A figure that arXiv's web page shows with no picture (its converter failed
+// on it): add the picture by hand, e.g. cut from the paper's PDF. The figure's
+// text is unchanged, so marks on the paper stay where they are.
+export async function addFigurePicture(id, label, file) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (!TYPES[ext]) throw new Error('Use a PNG, JPEG, GIF, SVG or WebP picture.');
+  const { data, error } = await sb.storage.from('papers').download(`${id}/paper.json`);
+  if (error) throw new Error('The paper could not be read.');
+  const paper = JSON.parse(await data.text());
+  const b = paper.blocks.find((x) => x.type === 'figure' && x.label === label);
+  if (!b) throw new Error(`${label} was not found in this paper.`);
+  if (/<img\b/.test(b.html)) throw new Error(`${label} already has a picture.`);
+  const name = `added-${b.id}-${Date.now().toString(36)}.${ext}`;
+  await upload(`${id}/assets/${name}`, new Blob([await file.arrayBuffer()], { type: TYPES[ext] }), TYPES[ext], name, () => {});
+  const img = `<img src="assets/${name}" alt="${label}" class="ltx_graphics ltx_centering" loading="lazy">`;
+  b.html = /^<figure\b[^>]*>/.test(b.html) ? b.html.replace(/^(<figure\b[^>]*>)/, `$1${img}`) : img + b.html;
+  paper.missing_assets = (paper.missing_assets || []).filter((m) => m !== `${label}: no image in the source HTML`);
+  await upload(`${id}/paper.json`, new Blob([JSON.stringify(paper)], { type: 'application/json' }), 'application/json', 'the paper', () => {});
+  await q(sb.from('papers').update({ missing_assets: paper.missing_assets }).eq('id', id));
+  return paper.missing_assets;
+}
+
 // Give one participant several papers from the list, in the order given;
 // papers they already have are skipped.
 export async function coverUrls(paths) {
