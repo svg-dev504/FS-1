@@ -314,10 +314,14 @@ export async function importBundle(file, idOverride) {
 
 // One file into storage. A dropped connection ("Failed to fetch") is tried
 // again, up to 4 times with a growing pause; any other refusal is final.
+// paper.json can be replaced (Load again, Add picture), so browsers must ask
+// for it again each time rather than keep a copy for an hour (the default);
+// pictures never change under the same name and keep the default.
 async function upload(path, blob, type, what, onProgress) {
+  const cacheControl = path.endsWith('/paper.json') ? '0' : '3600';
   for (let attempt = 1; ; attempt++) {
     let error;
-    try { ({ error } = await sb.storage.from('papers').upload(path, blob, { upsert: true, contentType: type })); }
+    try { ({ error } = await sb.storage.from('papers').upload(path, blob, { upsert: true, contentType: type, cacheControl })); }
     catch (x) { error = x; }
     if (!error) return;
     const network = /failed to fetch|network|load failed|timed? ?out/i.test(error.message || '');
