@@ -3,13 +3,11 @@
 A website for the formative study on how people read scientific papers
 (text ↔ figure navigation). Participants read the paper the way arXiv shows it
 on the web: **one long scrolling page** with the paper's **sections listed
-beside it**, on a white page. Papers printed in two columns can also be read
-as the paper's own **PDF**, page after page (**two columns**); the participant
-chooses once, the first time they open such a paper. Papers printed in one
-column are always shown in one column. In one column a light **card marks the
-passage they are on**; two columns have no card (with two columns side by side,
-which one is being read cannot be known), and what is on screen is recorded
-instead. Nothing is blurred. Picking a section in the list jumps there and is recorded as a
+beside it**, on a white page, in **one column for every paper**. A light
+**card marks the passage they are on**. Nothing is blurred. (Until 22 Dec 2026
+papers printed in two columns could also be read as the paper's own PDF pages,
+in two columns; that option is gone. The analysis still handles readings made
+that way, and the notes on two columns below describe them.) Picking a section in the list jumps there and is recorded as a
 jump; there are no clickable references, so every other move is scrolling.
 Reading time is tied to each passage and its section. Researchers watch live on
 a participant's page, get alarms per participant, and export everything for
@@ -71,7 +69,9 @@ are made when a paper is loaded, so they apply to papers stored earlier; the
 first part keeps the block's id.
 
 ## The reader
-* **Layout**: whether a paper is printed in two columns is read from its PDF
+* **Layout**: one column for everyone since 22 Dec 2026 (no question in the
+  welcome, no setting on the participant's page). What follows describes the
+  two-column reader as it was. Whether a paper is printed in two columns is read from its PDF
   (`columnsOf` in `web/js/pdfmap.js`: lines of text on the first pages, in the
   left and in the right half) and remembered in the browser. Only for such a
   paper does the welcome ask, once for the whole study, whether to read it in
@@ -138,10 +138,10 @@ first part keeps the block's id.
   and *I have finished reading*, offered once they have reached the last main
   section before the appendix (usually the conclusion; references skipped) or
   anything after it, since the appendix is optional (checked in the reader;
-  whether the very end was reached is still recorded). One column opens at 150% zoom,
-  two columns fitted to the window; the (i) in the top bar shows how the page
+  whether the very end was reached is still recorded). The paper opens at 150% zoom;
+  the (i) in the top bar shows how the page
   works (in marking, the tutorial). That
-  opens step 2, marking: the same paper in the same layout, the paper still white
+  opens step 2, marking: the same paper, still white
   under an orange line, a yellow toolbox at the top with a tab for each kind of thing in a paper, each
   with its own tools and a *Note*:
   **Text** — *Words* (select words, then *Mark selection*), *Whole passage*
@@ -195,7 +195,7 @@ Three tabs, each view with its own address (Back works). Light and night mode.
 * **Participants**: *+ Add participant* makes the next login ID with a
   password (kept, and shown in the list and on their page, so you can look it
   up again); the person answers the questionnaire at first sign-in. The list
-  shows who is reading now. Click a participant: at the top their password, their layout (changeable),
+  shows who is reading now. Click a participant: at the top their password,
   *Download their data* and *Delete participant*, then four pages:
   * *Live* (opens first while they are online): what they are doing right
     now, which paper and step, which passage they are on, and a log of

@@ -233,10 +233,9 @@ async function renderPeople(alive) {
     el('div', { class: 'row' }, h2('Participants'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', onclick: () => addParticipant(box) }, '+ Add participant')),
     box,
     participants.length ? el('div', { class: 'card scroll-x' }, el('table', { class: 'data' },
-      el('thead', {}, el('tr', {}, ['ID', 'Password', 'Name', 'Layout', 'Papers', 'Now', 'Last seen'].map((h) => el('th', {}, h)))),
+      el('thead', {}, el('tr', {}, ['ID', 'Password', 'Name', 'Papers', 'Now', 'Last seen'].map((h) => el('th', {}, h)))),
       el('tbody', {}, participants.map((p) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${p.code}`; } },
         el('td', {}, el('b', {}, p.code)), el('td', {}, passwordOf(p)), el('td', {}, p.name || el('span', { class: 'muted' }, 'not signed in yet')),
-        el('td', {}, LAYOUTS[p.layout] || el('span', { class: 'muted' }, 'not chosen yet')),
         el('td', {}, stepsSummary(p.assignments) || el('span', { class: 'muted' }, 'none yet')),
         el('td', { id: `now-${p.user_id}` }, ...(live.get(p.user_id)?.status && live.get(p.user_id).status !== 'offline' ? [statusChip(live.get(p.user_id).status)] : [])),
         el('td', { class: 'small' }, p.last_visit ? when(p.last_visit.at) : '—'))))))
@@ -268,19 +267,9 @@ async function addParticipant(box) {
   });
 }
 
-// How they read papers: chosen by them at the start of the study, changeable here.
-const LAYOUTS = { one: 'One column', two: 'Two columns (papers printed in two columns)' };
-const LAYOUT_SHORT = { one: 'one column', two: 'two columns', pages: 'pages (earlier reader)' };
-function layoutSelect(p) {
-  const sel = el('select', { style: 'width:auto', title: 'How papers printed in two columns are shown to them: in one long column like arXiv’s web page, or as the paper’s own two-column pages. Papers printed in one column are always shown in one column. They choose it the first time they open a two-column paper; a change applies the next time they open a paper.' },
-    el('option', { value: '', selected: !p.layout, disabled: true }, 'Layout: not chosen yet'),
-    Object.entries(LAYOUTS).map(([v, t]) => el('option', { value: v, selected: p.layout === v }, `Layout: ${t.toLowerCase()}`)));
-  sel.onchange = async () => {
-    try { await D.updateParticipant(p.user_id, { layout: sel.value }); p.layout = sel.value; toast(`${p.code}: ${LAYOUTS[sel.value].toLowerCase()}, from the next time they open a paper`); }
-    catch (x) { toast(x.message); sel.value = p.layout || ''; }
-  };
-  return sel;
-}
+// Every paper is read in one column (from 22 Dec 2026). Readings made earlier
+// in another layout still say so in the Data tab.
+const LAYOUT_SHORT = { two: 'two columns', pages: 'pages (earlier reader)' };
 
 // The password the researcher made for them, to look up again (kept only for
 // participants made after the 4 Dec 2026 database update).
@@ -311,7 +300,7 @@ async function renderParticipant(alive) {
   const node = el('div', { class: 'stack' },
     el('div', { class: 'crumbs' }, el('a', { href: '#people' }, '← Participants')),
     el('div', { class: 'row' }, h2(`${p.code}${p.name ? ' · ' + p.name : ''}`), st ? statusChip(st.status) : null,
-      el('span', { class: 'small muted' }, 'Password ', passwordOf(p)), layoutSelect(p), el('span', { class: 'spacer' }),
+      el('span', { class: 'small muted' }, 'Password ', passwordOf(p)), el('span', { class: 'spacer' }),
       el('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await D.exportParticipant(p.user_id, params); } catch (x) { toast(x.message); } e.target.disabled = false; } }, 'Download their data'),
       el('button', { class: 'btn danger', onclick: () => removeParticipant(p) }, 'Delete participant')),
     el('nav', { class: 'subnav' }, SUBS.map(([k, t]) => el('a', { href: `#p/${p.code}/${k}`, class: route.sub === k ? 'on' : '' }, t))),
@@ -742,7 +731,7 @@ async function renderData(alive) {
   for (const m of shown) { const last = bands[bands.length - 1]; if (last && last.g === m.group) last.n += 1; else bands.push({ g: m.group, n: 1 }); }
   const head = el('thead', {},
     el('tr', { class: 'bands' },
-      el('th', { rowspan: 2, class: 'who' }, info('Reading', 'One row per participant and paper: the participant, the paper’s step, the paper, who picked it, and the layout it was read in (one column like arXiv’s web page, or two columns: the paper’s own pages). Click a row to open its analysis.')),
+      el('th', { rowspan: 2, class: 'who' }, info('Reading', 'One row per participant and paper: the participant, the paper’s step, the paper, and who picked it. Click a row to open its analysis.')),
       bands.map((x) => el('th', { colspan: x.n, class: `band g-${x.g} g-start` }, el('span', {}, GROUPS[x.g].title)))),
     el('tr', {}, shown.map((m) => el('th', { class: `num${firstOf.has(m.key) ? ' g-start' : ''}` }, info(m.name, m.explain(params), unitOf(m), m.only)))));
   const node = el('div', { class: 'stack' }, h2('Data'),

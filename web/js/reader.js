@@ -1,12 +1,10 @@
 // The reader.
 //
 // The paper fills the window as on arXiv's web version: its sections listed on
-// the left, the paper beside them as one long page that scrolls. A paper
-// printed in two columns can be read as the paper's own PDF, its pages one
-// under the other (two columns, chosen once by the participant); other papers
-// are always in one column. Each passage of the web version is found on the
-// PDF's pages (web/js/pdfmap.js), so both layouts are measured in the same
-// passages. Clicking a section in the list goes straight to it, and every such
+// the left, the paper beside them as one long page that scrolls, in one
+// column for every paper and every participant (from 22 Dec 2026; the
+// two-column reader, the paper's own PDF pages, is no longer offered, and its
+// code below is no longer reached). Clicking a section in the list goes straight to it, and every such
 // jump is logged: which section they left, which they picked, forwards or back.
 // Reading phase (step 1): in one column the passage under the reading line (a
 // little above the middle of the window) is shown as a card and every change
@@ -18,14 +16,12 @@
 // opening the paper again continues at the same place, as a new sitting. Once
 // the end of the paper has been reached the reader may say they have finished
 // reading, and the paper moves on to marking.
-// Marking (step 2, per paper): the same paper in the same layout (in two
-// columns, the PDF's pages with their words selectable), a toolbox of six
+// Marking (step 2, per paper): the same paper, a toolbox of six
 // tools in two groups (mark words, a whole passage, part of a figure, a whole
 // figure; a note on words or on a passage) and a short tutorial. Nothing the
 // reader does is logged while marking (only when the sitting opens and
 // closes): only the marks are saved. The researcher can open a participant's
-// annotated copy, read only, in the layout that participant reads in:
-// read.html?paper=…&of=P03.
+// annotated copy, read only: read.html?paper=…&of=P03.
 
 import { CONFIG, currentTheme, q, requireRole, rpc, sb } from './sb.js';
 import { el, toast } from './ui.js';
@@ -78,16 +74,14 @@ cfg = { reading_line: 0.4, ref_links: false, headings_visible: true, column_px: 
   idle_seconds: 180, heartbeat_seconds: 15, ...(CONFIG.reader || {}) };
 try {
   P = await loadPaper(paperId, { assets: true });
-  if (preview) {                          // read.html?paper=…&mode=marking previews step 2; &layout=two previews two columns
+  if (preview) {                          // read.html?paper=…&mode=marking previews step 2
     phase = params.get('mode') === 'marking' || viewOf ? 'annotation' : 'reading';
     const row = await q(sb.from('papers').select('title').eq('id', paperId));
     if (row.length) P.title = row[0].title;
-    layout = params.get('layout') === 'two' ? 'two' : 'one';
     if (viewOf) {
-      const who = (await q(sb.from('participants').select('user_id, layout').eq('code', viewOf)))[0];
+      const who = (await q(sb.from('participants').select('user_id').eq('code', viewOf)))[0];
       viewWho = who?.user_id;
       if (!viewWho) throw new Error(`There is no participant ${viewOf}`);
-      if (!params.get('layout')) layout = who.layout === 'two' ? 'two' : 'one';
     }
   } else {
     const mine = (await rpc('my_papers')).find((a) => a.paper_id === paperId);
@@ -96,7 +90,6 @@ try {
     P.assignment = mine;
     P.title = mine.title;
     phase = mine.status === 'marking' ? 'annotation' : 'reading';   // the paper's step decides the mode
-    layout = me.profile?.layout === 'two' ? 'two' : 'one';
   }
 } catch (x) {
   $('title').textContent = 'This paper could not be opened';
@@ -901,18 +894,16 @@ function connectionStatus(ok, message, pending) {
 // ------------------------------------------------------------------ welcome and instructions
 // Reading: the first time a paper is opened, a welcome with how to move
 // through it and (once, recorded) how familiar the paper and its topic are.
-// The very first time, also how the paper should be laid out: one column or
-// two (kept for the whole study). Later sittings: a short "welcome back". The
-// (i) button shows the instructions again.
+// Later sittings: a short "welcome back". The (i) button shows the
+// instructions again.
 const HOW_TO_READ = [
-  ['Scroll', 'Read as you normally would: scroll with the mouse wheel, the trackpad or the keys. In one column the passage you are reading is shown as a card.'],
+  ['Scroll', 'Read as you normally would: scroll with the mouse wheel, the trackpad or the keys. The passage you are reading is shown as a card.'],
   ['Sections', 'The sections of the paper are listed on the left. Click one to go straight to it.'],
   ['Figures and tables', 'Click a figure or a table to see it large and zoom in.'],
   ['Mark what is difficult', 'Mark as you read, or at the end after reading (step 2), whichever suits you. To mark, pick a tab in the toolbox at the top: Text, Equation, Table or Figure.'],
   ['Take breaks', 'Close paper → “Close for now” keeps your place; next time you continue from there.'],
   ['When you are done', 'Once you have reached the last section before the appendix (usually the conclusion), Close paper → “I have finished reading”. The appendix is optional. Step 2 follows: marking what was difficult.'],
 ];
-const HOW_TO_READ_TWO = 'In two columns the paper’s own pages are shown, as printed, with no card: read them as you would a printed paper.';
 // How to read the paper, by who chose it (my_papers.reading_as): a paper the
 // participant picked is read as its author would before submitting it; a paper
 // given to them, as a reviewer would. Shown the first time the paper is opened
@@ -932,7 +923,7 @@ function personaSeen() { try { return !!localStorage.getItem(personaKey()); } ca
 function howToList(items) {
   return el('ol', { class: 'howto' }, items.map(([t, d]) => el('li', {}, el('b', {}, t), el('span', {}, d))));
 }
-async function welcomeReading({ ask, askLayout }) {
+async function welcomeReading({ ask }) {
   const scale5 = (name, low, high) => el('div', { class: 'scale' }, [1, 2, 3, 4, 5].map((v) =>
     el('label', {}, el('input', { type: 'radio', name, value: v }), v === 1 ? `1 · ${low}` : v === 5 ? `5 · ${high}` : String(v))));
   return new Promise((resolve) => {
@@ -943,14 +934,6 @@ async function welcomeReading({ ask, askLayout }) {
       personaBox(),
       el('p', { style: 'margin:0' }, 'Read at your own pace. Here is how this page works:'),
       howToList(HOW_TO_READ),
-      askLayout ? el('div', { class: 'stack fam' },
-        el('p', { style: 'margin:0' }, el('b', {}, 'This paper is printed in two columns. How do you want to read it?'), el('br'),
-          el('span', { class: 'small muted' }, 'Pick what you are used to. It stays the same for every paper printed in two columns in this study (papers printed in one column are always shown in one column).')),
-        el('div', { class: 'layouts' },
-          el('label', {}, el('input', { type: 'radio', name: 'layout', value: 'one' }), el('span', { class: 'lay one', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
-            el('b', {}, 'One column'), el('span', { class: 'small muted' }, 'like the web version of a paper on arXiv')),
-          el('label', {}, el('input', { type: 'radio', name: 'layout', value: 'two' }), el('span', { class: 'lay two', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'), el('i')),
-            el('b', {}, 'Two columns'), el('span', { class: 'small muted' }, 'the paper’s own pages, as printed')))) : null,
       ask ? el('div', { class: 'stack fam' },
         el('div', {}, el('p', { style: 'margin:0 0 6px' }, el('b', {}, 'How familiar are you with this paper?')), scale5('paper', 'Never seen it', 'Know it well')),
         el('div', {}, el('p', { style: 'margin:0 0 6px' }, el('b', {}, 'How familiar are you with its topic?')), scale5('topic', 'New to me', 'My own area'))) : null,
@@ -958,9 +941,8 @@ async function welcomeReading({ ask, askLayout }) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
-      if ((askLayout && !fd.get('layout')) || (ask && (!fd.get('paper') || !fd.get('topic')))) { err.hidden = false; return; }
+      if (ask && (!fd.get('paper') || !fd.get('topic'))) { err.hidden = false; return; }
       try {
-        if (askLayout) { await rpc('set_layout', { choice: fd.get('layout') }); layout = fd.get('layout'); }
         if (ask) { await rpc('set_familiarity', { pid: paperId, paper_level: +fd.get('paper'), topic_level: +fd.get('topic') }); P.assignment.familiarity_paper = +fd.get('paper'); }
       } catch (x) { err.textContent = x.message; err.hidden = false; return; }
       personaShown();
@@ -972,7 +954,6 @@ async function welcomeReading({ ask, askLayout }) {
 }
 function showHowToRead() {
   modal(el('div', { class: 'stack' }, el('div', { class: 'step-tag' }, 'Step 1 of 2 · Reading'), el('h2', { style: 'margin:0' }, 'How to read here'), personaBox(), howToList(HOW_TO_READ),
-    layout === 'two' ? el('p', { class: 'small muted', style: 'margin:0' }, HOW_TO_READ_TWO) : null,
     el('div', { class: 'row' }, el('button', { class: 'btn', onclick: () => { closeModal(); showTutorial(0); } }, 'How to mark'),
       el('span', { class: 'spacer' }), el('button', { class: 'btn primary', onclick: closeModal }, 'Back to the paper'))), { wide: true });
 }
@@ -2195,20 +2176,12 @@ function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTi
 function throttle(fn, ms) { let last = 0; return (...a) => { const n = Date.now(); if (n - last >= ms) { last = n; fn(...a); } }; }
 
 // ------------------------------------------------------------------ start (last, so every binding above exists)
-// The welcome comes first (before the sitting starts, and before the paper is
-// laid out: the very first time it asks for the layout). Familiarity is asked
+// The welcome comes first (before the sitting starts). Familiarity is asked
 // once per paper, in reading mode only.
 const firstTime = !preview && !annotating && P.assignment.status === 'not_started';
-// Two columns only for a paper printed in two columns (found from its PDF);
-// asked for the first time such a paper is opened.
-if (layout === 'two' || (!preview && !annotating && !me.profile?.layout)) {
-  flow.replaceChildren(el('p', { class: 'muted pdf-loading' }, 'Loading the paper…'));
-  if (cfg.pdf === false || (await printedColumns()) !== 2) layout = 'one';
-}
-const askLayout = !preview && !annotating && !me.profile?.layout && printed === 2;
 let welcomed = false;
-if (!preview && !annotating && (firstTime || askLayout || P.assignment.familiarity_paper == null)) {
-  await welcomeReading({ ask: P.assignment.familiarity_paper == null, askLayout });
+if (!preview && !annotating && (firstTime || P.assignment.familiarity_paper == null)) {
+  await welcomeReading({ ask: P.assignment.familiarity_paper == null });
   welcomed = true;
 }
 focusMode = !annotating && layout !== 'two';

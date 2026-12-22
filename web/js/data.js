@@ -312,6 +312,21 @@ export async function importBundle(file, idOverride) {
   return savePaper(paper, files);
 }
 
+// One file into storage. A dropped connection ("Failed to fetch") is tried
+// again, up to 4 times with a growing pause; any other refusal is final.
+async function upload(path, blob, type, what, onProgress) {
+  for (let attempt = 1; ; attempt++) {
+    let error;
+    try { ({ error } = await sb.storage.from('papers').upload(path, blob, { upsert: true, contentType: type })); }
+    catch (x) { error = x; }
+    if (!error) return;
+    const network = /failed to fetch|network|load failed|timed? ?out/i.test(error.message || '');
+    if (!network || attempt === 4) throw new Error(`Saving ${what} failed: ${error.message}${network ? ' (the connection to the database dropped; tried 4 times)' : ''}`);
+    onProgress(`The connection dropped while saving ${what}; trying again (${attempt + 1} of 4)…`);
+    await new Promise((r) => setTimeout(r, 1500 * attempt));
+  }
+}
+
 // Store a paper (paper.json and its images) and list it in the papers table.
 async function savePaper(paper, assets, onProgress = () => {}) {
   const id = paper.id;
@@ -321,13 +336,9 @@ async function savePaper(paper, assets, onProgress = () => {}) {
     // The blob must carry its type itself: the storage client sends the blob's
     // own type, and browsers will not draw an SVG served as a generic file.
     const type = TYPES[name.split('.').pop().toLowerCase()] || 'application/octet-stream';
-    const blob = new Blob([data], { type });
-    const { error } = await sb.storage.from('papers').upload(`${id}/assets/${name}`, blob, { upsert: true, contentType: type });
-    if (error) throw new Error(`Saving ${name} failed: ${error.message}`);
+    await upload(`${id}/assets/${name}`, new Blob([data], { type }), type, name, onProgress);
   }
-  const { error } = await sb.storage.from('papers').upload(`${id}/paper.json`, new Blob([JSON.stringify(paper)], { type: 'application/json' }),
-    { upsert: true, contentType: 'application/json' });
-  if (error) throw new Error(`Saving the paper failed: ${error.message}`);
+  await upload(`${id}/paper.json`, new Blob([JSON.stringify(paper)], { type: 'application/json' }), 'application/json', 'the paper', onProgress);
   // Upsert keeps the paper's assignments (a re-import must never remove them).
   await q(sb.from('papers').upsert({ id, title: paper.title || id, source: paper.source || 'bundle', source_ref: paper.source_ref || null,
     n_blocks: paper.blocks.length, missing_assets: paper.missing_assets || [] }, { onConflict: 'id' }));
