@@ -345,20 +345,8 @@ async function savePaper(paper, assets, onProgress = () => {}) {
   return { id, title: paper.title, blocks: paper.blocks.length, missing_assets: paper.missing_assets || [] };
 }
 
-// The paper's PDF from arXiv, kept with it (paper.pdf): a two-column reader is
-// shown the PDF. The same version as the web version the paper was made from.
-// Not needed to add the paper: without it the reader asks arXiv for the PDF.
-async function storePdf(id, ref) {
-  const res = await fetch(`https://arxiv.org/pdf/${ref || id}`);
-  if (!res.ok) throw new Error(`arXiv answered ${res.status}`);
-  const blob = new Blob([await res.arrayBuffer()], { type: 'application/pdf' });
-  const { error } = await sb.storage.from('papers').upload(`${id}/paper.pdf`, blob, { upsert: true, contentType: 'application/pdf' });
-  if (error) throw new Error(error.message);
-}
-async function hasPdf(id) {
-  const { data } = await sb.storage.from('papers').list(id, { limit: 100 });
-  return (data || []).some((f) => f.name === 'paper.pdf');
-}
+// The paper's PDF is not kept: it was only for the two-column reader, which
+// is no longer offered (22 Dec 2026). PDFs kept before then stay in storage.
 
 // Give a participant an arXiv paper by its ID. The paper is loaded from arXiv
 // the first time anyone gets it; after that the stored copy is used.
@@ -370,8 +358,6 @@ export async function addArxiv(ref, onProgress = () => {}) {
   const id = slug(m[1] + (m[2] || ''));
   const have = await q(sb.from('papers').select('id, title, source_ref, missing_assets').eq('id', id));
   if (have.length) {
-    // a paper added before PDFs were kept: keep its PDF now, without waiting for it
-    hasPdf(id).then((yes) => yes || storePdf(id, have[0].source_ref)).catch(() => {});
     return { id, title: have[0].title, missing: have[0].missing_assets || [], added: false };
   }
   onProgress(`Loading ${id} from arXiv…`);
@@ -380,8 +366,6 @@ export async function addArxiv(ref, onProgress = () => {}) {
   const problems = validateBundle(paper, new Set(assets.keys()));
   if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
   const r = await savePaper(paper, assets, onProgress);
-  onProgress('Saving the PDF…');
-  try { await storePdf(id, paper.source_ref); } catch (x) { console.warn('The PDF was not kept:', x); }
   return { id, title: r.title, missing: r.missing_assets, added: true };
 }
 

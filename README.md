@@ -92,9 +92,9 @@ first part keeps the block's id.
   lines between the passage before it and the passage after it that are not
   lines of text, one box per printed line, and equations in a row are told
   apart by their numbers (else by the widest gaps between their lines), so
-  marks can be made on it and a click on a figure opens the viewer. The PDF is kept with the paper when it is added
-  (`paper.pdf`; papers added before this are given theirs the next time they
-  are added to someone, and until then the reader takes it from arXiv). If the
+  marks can be made on it and a click on a figure opens the viewer. The PDF was kept with the paper when it was added
+  (`paper.pdf`); since 22 Dec 2026, with one column only, a paper's PDF is no
+  longer stored (those already stored are left as they are). If the
   PDF cannot be loaded or fewer than 60% of the passages are found on it, the
   reader sets the web version on two-column pages instead; `session_start`
   records which (`pdf`: found passages, figures, words). Marking (step 2) and
