@@ -551,6 +551,34 @@ async function addToList(text, status) {
   return { done, failed };
 }
 
+// A paper's title, editable. arXiv's web version sometimes has no title text
+// (the authors set it as a picture); the paper is then listed under its ID
+// and the card asks for the title. Participants see the title kept here.
+const noTitle = (pp) => !pp.title || pp.title === pp.id || pp.title === pp.source_ref;
+function titleBox(pp) {
+  const box = el('div', { class: 'pc-title-row' });
+  const show = () => box.replaceChildren(
+    noTitle(pp) ? el('div', { class: 'pc-title missing' }, 'Title not found on arXiv’s web page') : el('div', { class: 'pc-title', title: pp.title }, pp.title),
+    el('button', { class: `btn small${noTitle(pp) ? ' primary' : ' quiet'}`, title: 'Change the title participants see', onclick: edit }, noTitle(pp) ? 'Add title' : 'Edit'));
+  function edit() {
+    const input = el('input', { type: 'text', value: noTitle(pp) ? '' : pp.title, placeholder: 'The paper’s title', style: 'flex:1;min-width:0' });
+    const form = el('form', { class: 'row', style: 'gap:6px;flex:1' }, input,
+      el('button', { class: 'btn small primary', type: 'submit' }, 'Save'),
+      el('button', { class: 'btn small', type: 'button', onclick: show }, 'Cancel'));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const t = input.value.trim().replace(/\s+/g, ' ');
+      if (!t) { input.focus(); return; }
+      try { await D.updatePaper(pp.id, { title: t }); pp.title = t; toast('Title saved'); show(); }
+      catch (x) { toast(x.message, 9000); }
+    });
+    box.replaceChildren(form);
+    input.focus();
+  }
+  show();
+  return box;
+}
+
 async function renderPaperList(alive) {
   await loadBase();
   const input = el('input', { type: 'text', placeholder: 'arXiv ID, e.g. 2312.00752 — several at once: separate with spaces', autocomplete: 'off' });
@@ -564,7 +592,7 @@ async function renderPaperList(alive) {
     try {
       const { done, failed } = await addToList(input.value, status);
       const msg = [
-        ...done.filter((r) => r.added).map((r) => `Added: ${r.title}${missingNote(r)}`),
+        ...done.filter((r) => r.added).map((r) => `Added: ${r.title}${missingNote(r)}${r.title === r.id ? ' (its title was not found on arXiv’s web page: add it on its card)' : ''}`),
         ...done.filter((r) => !r.added).map((r) => `Already in the list: ${r.title}`),
         ...failed.map((f) => `Not added — ${f}`)];
       toast(msg.join('\n'), failed.length ? 12000 : 6000);
@@ -586,7 +614,7 @@ async function renderPaperList(alive) {
     grid.append(el('article', { class: 'paper-card', 'data-q': `${pp.title} ${pp.id}`.toLowerCase() },
       cover,
       el('div', { class: 'pc-body' },
-        el('div', { class: 'pc-title', title: pp.title }, pp.title),
+        titleBox(pp),
         el('div', { class: 'small muted' }, url ? el('a', { href: url, target: '_blank', rel: 'noopener' }, `arXiv ${pp.source_ref || pp.id}`) : pp.id, ` · ${stats}`),
         pp.opening ? el('p', { class: 'pc-abs' }, pp.opening) : null,
         el('div', { class: 'small' }, who.length ? ['Given to ', ...who.flatMap((p, i) => [i ? ', ' : '', el('a', { href: `#p/${p.code}` }, p.code)])] : el('span', { class: 'muted' }, 'Not given to anyone yet')),

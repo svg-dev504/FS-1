@@ -21,6 +21,8 @@ export async function loadBase() {
   return { participants, papers: [{ id: PAPER, title: paper.title, sections: paper.sections }], labels: [], enroll: '', questions: [] };
 }
 export async function updateParticipant(pid, fields) { Object.assign(people.find((p) => p.user_id === pid), fields); }
+export async function updatePaper(id, { title }) { (window.__titles ||= []).push([id, title]); }
+export async function coverUrls() { return {}; }
 export async function activity() { return { rows: [], more: false, oldest: null }; }
 
 export async function analysis(pid, paperId, params) {
