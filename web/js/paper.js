@@ -8,9 +8,13 @@ const cache = new Map();
 export async function loadPaper(paperId, { assets = false } = {}) {
   const key = `${paperId}|${assets}`;
   if (cache.has(key)) return structuredClone(cache.get(key));
-  const { data, error } = await sb.storage.from('papers').download(`${paperId}/paper.json`);
-  if (error) throw new Error('This paper could not be loaded (it is missing or not assigned to you).');
-  const paper = splitEquations(splitCaptions(JSON.parse(await data.text())));
+  // Always the stored copy as it is now: a paper loaded again from arXiv (or
+  // given a picture) must not show a copy the browser kept from before. A
+  // signed link is new each time and is fetched past the browser's cache.
+  const { data: link, error } = await sb.storage.from('papers').createSignedUrl(`${paperId}/paper.json`, 60);
+  const res = !error && link?.signedUrl ? await fetch(link.signedUrl, { cache: 'no-store' }).catch(() => null) : null;
+  if (!res?.ok) throw new Error('This paper could not be loaded (it is missing or not assigned to you).');
+  const paper = splitEquations(splitCaptions(await res.json()));
   paper.blocks.forEach((b, i) => { b.index = i; });
   paper.assets = {};
   if (assets) {
