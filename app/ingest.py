@@ -141,6 +141,16 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             t = LENGTH_LEFTOVER.sub('', str(s))
             if t != str(s):
                 s.replace_with(NavigableString(t))
+    # In a table row with no words, a drawing that is one stroke and no words
+    # is an underline whose label the converter lost: it goes (the row and its
+    # rules stay). Drawings of several strokes, such as an arrow, are kept.
+    shapes = ['path', 'line', 'polyline', 'rect', 'circle', 'ellipse', 'polygon']
+    for row in article.find_all('tr'):
+        if _text(row):
+            continue
+        for p in row.find_all('svg'):
+            if not _text(p) and not p.find(['image', 'img']) and len(p.find_all(shapes)) <= 1:
+                p.decompose()
 
     blocks, sections = [], []
     anchor_to_block = {}

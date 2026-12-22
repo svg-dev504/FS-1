@@ -78,6 +78,15 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     }
   };
   article.querySelectorAll('td, th').forEach(dropLengths);
+  // In a table row with no words, a drawing that is one stroke and no words
+  // is an underline whose label the converter lost: it goes (the row and its
+  // rules stay). Drawings of several strokes, such as an arrow, are kept.
+  for (const row of article.querySelectorAll('tr')) {
+    if (textOf(row)) continue;
+    for (const p of row.querySelectorAll('svg')) {
+      if (!textOf(p) && !p.querySelector('image, img') && p.querySelectorAll('path, line, polyline, rect, circle, ellipse, polygon').length <= 1) p.remove();
+    }
+  }
 
   const titleNode = article.querySelector('.ltx_title_document');
   const title = titleNode ? textOf(titleNode) : paperId;
