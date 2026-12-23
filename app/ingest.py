@@ -141,27 +141,87 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             t = LENGTH_LEFTOVER.sub('', str(s))
             if t != str(s):
                 s.replace_with(NavigableString(t))
-    # A drawing holding nothing but one picture (the converter's wrapping of a
-    # picture placed in a TikZ node) is that picture: its stated size is often
-    # wrong, which let the picture spill over the text. The picture replaces it,
-    # as wide as the space the drawing kept for it (its height follows).
+    # A drawing that is only a box around text or a picture (a TikZ node: a
+    # filled and/or outlined rectangle, perhaps with round corners, and one
+    # foreignObject holding the content) is drawn as an HTML box instead. The
+    # drawing's fixed size was set for the PDF, so its content spilled over the
+    # text around it; a box grows with what is in it. A box around nothing but
+    # one picture is that picture, as wide as the drawing.
+    box_path = re.compile(r'^[\sMLCZmlcz\d.,-]*$')
+    shape_tags = ['path', 'line', 'polyline', 'rect', 'circle', 'ellipse', 'polygon', 'text', 'image']
     for svg in article.find_all('svg'):
         fos = svg.find_all(['foreignObject', 'foreignobject'])
-        imgs = svg.find_all('img')
-        if len(fos) != 1 or len(imgs) != 1 or _text(svg):
+        if len(fos) != 1:
             continue
-        if svg.find(['path', 'line', 'polyline', 'rect', 'circle', 'ellipse', 'polygon', 'text', 'image']):
+        fo = fos[0]
+        inside = set(id(x) for x in fo.find_all(True))
+        shapes = [x for x in svg.find_all(shape_tags) if id(x) not in inside]
+        if len(shapes) > 2 or not all(x.name == 'path' and box_path.match(x.get('d') or '') for x in shapes):
             continue
-        img = imgs[0].extract()
+        fill = stroke = None
+        round_ = False
+        for x in shapes:
+            st = x.get('style') or ''
+            if re.search(r'stroke:\s*none', st):
+                g = x.parent.find_parent(lambda t: t.has_attr('fill')) if not x.parent.has_attr('fill') else x.parent
+                fill = g.get('fill') if g else None
+            elif re.search(r'fill:\s*none', st):
+                g = x.parent.find_parent(lambda t: t.has_attr('stroke')) if not x.parent.has_attr('stroke') else x.parent
+                stroke = g.get('stroke') if g else None
+            else:
+                continue
+            if re.search(r'[Cc]', x.get('d') or ''):
+                round_ = True
+        content = fo.find(class_='ltx_foreignobject_content') or fo
         try:
             w = float(svg.get('width') or 0)
         except ValueError:
             w = 0
+        imgs = content.find_all(['img', 'object', 'embed'])
+        if not _text(content) and len(imgs) == 1 and not shapes:
+            img = imgs[0].extract()
+            if w > 0:
+                img['style'] = f'width:{w:g}px;height:auto'
+            elif img.has_attr('style'):
+                del img['style']
+            svg.replace_with(img)
+            continue
+        if not _text(content) and not imgs:
+            continue
+        size = re.search(r'font-size:\s*([\d.]+)pt', fo.get('style') or '')
+        css = ['display:inline-block', 'vertical-align:top', 'box-sizing:border-box', 'max-width:100%', 'text-align:left']
         if w > 0:
-            img['style'] = f'width:{w:g}px;height:auto'
-        elif img.has_attr('style'):
-            del img['style']
-        svg.replace_with(img)
+            css.append(f'width:{w:g}px')
+        if size:
+            css.append(f'font-size:{round(float(size.group(1)) / 10, 3):g}em')
+        if fill or stroke:
+            css.append('padding:.5em .9em')
+        if fill:
+            css.append(f'background:{fill}')
+        if stroke:
+            css.append(f'border:1px solid {stroke}')
+        if round_ and (fill or stroke):
+            css.append('border-radius:10px')
+        box = soup.new_tag('div')
+        box['class'] = 'ltx_tikz_box'
+        box['style'] = ';'.join(css)
+        for c in list(content.contents):
+            box.append(c.extract())
+        svg.replace_with(box)
+    # A picture the converter could not make (no address, marked missing) shows
+    # as a broken picture: it goes. A small picture standing in a line of text
+    # (an icon, at most 40 by 40) keeps its size and stays in the line.
+    for x in article.find_all('img'):
+        if 'ltx_missing_image' in (x.get('class') or []) or x.get('src') == '':
+            x.decompose()
+    for x in article.find_all(['img', 'object', 'embed']):
+        try:
+            iw, ih = float(x.get('width') or 0), float(x.get('height') or 0)
+        except ValueError:
+            continue
+        if 0 < iw <= 40 and 0 < ih <= 40:
+            x['style'] = f'width:{iw:g}px;height:{ih:g}px'
+            x['class'] = list(x.get('class') or []) + ['ltx_icon']
     # In a table row with no words, a drawing that is one stroke and no words
     # is an underline whose label the converter lost: it goes (the row and its
     # rules stay). Drawings of several strokes, such as an arrow, are kept.

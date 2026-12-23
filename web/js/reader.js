@@ -283,7 +283,15 @@ function fitTables(root = flow) {
   for (const t of root.querySelectorAll('.ltx_tabular, table.ltx_equation, table.ltx_equationgroup')) {
     if (t.parentElement.closest('.ltx_tabular')) continue;
     t.style.zoom = '';
-    const room = t.parentElement.clientWidth;
+    // The room is the passage's width, or the table's container if that has
+    // a width of its own (a container that sizes itself to the table, as an
+    // inline box does, would never find the table too wide).
+    const host = t.closest('.blk') || t.parentElement;
+    const hs = getComputedStyle(host);
+    let room = host.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight);
+    if (/^(block|flex|grid|list-item|table-cell)$/.test(getComputedStyle(t.parentElement).display)) room = Math.min(room, t.parentElement.clientWidth);
+    const box = t.parentElement.closest('.ltx_tikz_box');      // a box drawn in the paper, beside another
+    if (box) { const bs = getComputedStyle(box); room = Math.min(room, box.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight)); }
     if (room > 0 && t.scrollWidth > room + 1) t.style.zoom = String(Math.max(0.4, room / t.scrollWidth));
   }
 }

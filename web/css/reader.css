@@ -104,6 +104,14 @@ body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
    it: its cell sizes itself to the picture, so "no wider than its box" would
    shrink it to nothing. A grid too wide for the column is shrunk whole. */
 .blk .ltx_tabular img[style*="width:"] { max-width: none; }
+/* A small picture in a line of text (an icon) stays in the line at its size. */
+.blk img.ltx_icon { display: inline; vertical-align: -0.15em; margin: 0 .1em; max-height: none; background: none; border-radius: 0; }
+/* A box drawn around text or a picture (made from a TikZ drawing by the
+   importer) keeps its own colours; text colours and shaded cells set by the
+   paper are shown as on arXiv. */
+.blk .ltx_tikz_box img { margin: 0 auto; }
+.blk [style*="--ltx-fg-color"] { color: var(--ltx-fg-color); }
+.blk [style*="--ltx-bg-color"] { background-color: var(--ltx-bg-color); }
 .blk[data-type=figure] img { cursor: zoom-in; }
 .blk figure { margin: 0; }
 .blk figcaption, .blk .ltx_caption { font-family: var(--sans); font-size: .92em; color: var(--ink); margin-top: 10px; line-height: 1.5; }

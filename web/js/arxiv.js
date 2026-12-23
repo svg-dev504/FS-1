@@ -80,19 +80,61 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     }
   };
   article.querySelectorAll('td, th').forEach(dropLengths);
-  // A drawing holding nothing but one picture (the converter's wrapping of a
-  // picture placed in a TikZ node) is that picture: its stated size is often
-  // wrong, which let the picture spill over the text. The picture replaces it,
-  // as wide as the space the drawing kept for it (its height follows).
+  // A drawing that is only a box around text or a picture (a TikZ node: a
+  // filled and/or outlined rectangle, perhaps with round corners, and one
+  // foreignObject holding the content) is drawn as an HTML box instead. The
+  // drawing's fixed size was set for the PDF, so its content spilled over the
+  // text around it; a box grows with what is in it. A box around nothing but
+  // one picture is that picture, as wide as the drawing.
+  const BOX_PATH = /^[\sMLCZmlcz\d.,-]*$/;
   for (const svg of [...article.querySelectorAll('svg')]) {
-    const fos = svg.querySelectorAll('foreignObject');
-    const imgs = svg.querySelectorAll('img');
-    if (fos.length !== 1 || imgs.length !== 1 || textOf(svg)) continue;
-    if (svg.querySelector('path, line, polyline, rect, circle, ellipse, polygon, text, image')) continue;
-    const img = imgs[0];
+    const fos = svg.querySelectorAll('foreignObject, foreignobject');
+    if (fos.length !== 1) continue;
+    const fo = fos[0];
+    const shapes = [...svg.querySelectorAll('path, line, polyline, rect, circle, ellipse, polygon, text, image')].filter((x) => !fo.contains(x));
+    if (shapes.length > 2 || !shapes.every((x) => tagName(x) === 'path' && BOX_PATH.test(x.getAttribute('d') || ''))) continue;
+    let fill = null, stroke = null, round = false;
+    for (const x of shapes) {
+      const st = x.getAttribute('style') || '';
+      if (/stroke:\s*none/.test(st)) fill = x.parentElement.closest('[fill]')?.getAttribute('fill') || null;
+      else if (/fill:\s*none/.test(st)) stroke = x.parentElement.closest('[stroke]')?.getAttribute('stroke') || null;
+      else continue;
+      if (/[Cc]/.test(x.getAttribute('d') || '')) round = true;
+    }
+    const content = fo.querySelector('.ltx_foreignobject_content') || fo;
     const w = parseFloat(svg.getAttribute('width'));
-    if (w > 0) img.setAttribute('style', `width:${w}px;height:auto`); else img.removeAttribute('style');
-    svg.replaceWith(img);
+    const imgs = content.querySelectorAll('img, object, embed');
+    if (!textOf(content) && imgs.length === 1 && !shapes.length) {
+      const img = imgs[0];
+      if (w > 0) img.setAttribute('style', `width:${w}px;height:auto`); else img.removeAttribute('style');
+      svg.replaceWith(img);
+      continue;
+    }
+    if (!textOf(content) && !imgs.length) continue;
+    const box = doc.createElement('div');
+    const size = (fo.getAttribute('style') || '').match(/font-size:\s*([\d.]+)pt/);
+    const css = ['display:inline-block', 'vertical-align:top', 'box-sizing:border-box', 'max-width:100%', 'text-align:left'];
+    if (w > 0) css.push(`width:${w}px`);
+    if (size) css.push(`font-size:${+(parseFloat(size[1]) / 10).toFixed(3)}em`);
+    if (fill || stroke) css.push('padding:.5em .9em');
+    if (fill) css.push(`background:${fill}`);
+    if (stroke) css.push(`border:1px solid ${stroke}`);
+    if (round && (fill || stroke)) css.push('border-radius:10px');
+    box.setAttribute('class', 'ltx_tikz_box');
+    box.setAttribute('style', css.join(';'));
+    while (content.firstChild) box.appendChild(content.firstChild);
+    svg.replaceWith(box);
+  }
+  // A picture the converter could not make (no address, marked missing) shows
+  // as a broken picture: it goes. A small picture standing in a line of text
+  // (an icon, at most 40 by 40) keeps its size and stays in the line.
+  article.querySelectorAll('img.ltx_missing_image, img[src=""]').forEach((x) => x.remove());
+  for (const x of article.querySelectorAll('img, object, embed')) {
+    const iw = parseFloat(x.getAttribute('width')), ih = parseFloat(x.getAttribute('height'));
+    if (iw > 0 && ih > 0 && iw <= 40 && ih <= 40) {
+      x.setAttribute('style', `width:${iw}px;height:${ih}px`);
+      x.setAttribute('class', [...cls(x), 'ltx_icon'].join(' '));
+    }
   }
   // In a table row with no words, a drawing that is one stroke and no words
   // is an underline whose label the converter lost: it goes (the row and its
