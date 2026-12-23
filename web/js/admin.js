@@ -536,7 +536,14 @@ function movesList(moves, t0) {
 const arxivIds = (text) => [...new Set(String(text).match(/\d{4}\.\d{4,5}(v\d+)?/g) || [])];
 const givenTo = (id) => participants.filter((p) => p.assignments.some((a) => a.paper_id === id));
 const absUrl = (pp) => (pp.source === 'arxiv' ? `https://arxiv.org/abs/${pp.source_ref || pp.id}` : null);
-const missingNote = (r) => (r.missing?.length ? ` (${r.missing.length} image(s) could not be loaded; open it to check)` : '');
+const missingNote = (r) => (r.missing?.length ? ` (${r.missing.length} image(s) could not be loaded; open it to check)` : '') + refsNote(r);
+// arXiv's page had no reference list, so it was taken from the PDF.
+const refsNote = ({ references: f } = {}) => {
+  if (!f) return '';
+  if (!f.entries) return ` (arXiv’s web page has no reference list, and none could be read from the PDF${f.error ? `: ${f.error}` : ''})`;
+  const left = f.unmatched.length ? `; ${f.unmatched.length} citation key${f.unmatched.length === 1 ? '' : 's'} could not be matched and show${f.unmatched.length === 1 ? 's' : ''} as written: ${f.unmatched.slice(0, 5).join(', ')}${f.unmatched.length > 5 ? ', …' : ''}` : '';
+  return ` (arXiv’s web page has no reference list: ${f.entries} references taken from the PDF, ${f.linked} citations linked${left})`;
+};
 
 // Load several arXiv IDs into the list, one after another; one failing does not stop the rest.
 async function addToList(text, status) {
@@ -552,7 +559,8 @@ async function addToList(text, status) {
 }
 
 // Figures arXiv's web page has no picture for, each with "Add picture"; and,
-// while nobody has the paper, "Load again from arXiv" (after an importer fix).
+// while nobody has opened the paper, "Load again from arXiv" (after an importer
+// fix). The server checks again that it has no reading data or marks.
 const pictureless = (pp) => (pp.missing_assets || []).map((m) => (String(m).match(/^(.*): no image in the source HTML$/) || [])[1]).filter(Boolean);
 function paperFixes(pp, who) {
   const box = el('div', { class: 'pc-fixes small' });
@@ -568,10 +576,11 @@ function paperFixes(pp, who) {
     box.append(el('div', { class: 'pc-fix' }, el('span', {}, `${label} has no picture on arXiv’s web page.`), ' ',
       el('button', { class: 'btn small', title: 'Choose a picture of this figure, e.g. cut from the paper’s PDF', onclick: () => file.click() }, 'Add picture'), file));
   }
-  if (!who.length && pp.source === 'arxiv') {
-    box.append(el('div', { class: 'pc-fix' }, el('button', { class: 'btn small quiet-btn', title: 'Load this paper from arXiv again, with the latest importer. Only while nobody has it.', onclick: async (e) => {
+  const opened = who.some((p) => p.assignments.some((a) => a.paper_id === pp.id && a.status !== 'not_started'));
+  if (!opened && pp.source === 'arxiv') {
+    box.append(el('div', { class: 'pc-fix' }, el('button', { class: 'btn small quiet-btn', title: 'Load this paper from arXiv again, with the latest importer. Only while nobody has opened it.', onclick: async (e) => {
       e.target.disabled = true;
-      try { const r = await D.reloadArxiv(pp.id, (m) => { status.textContent = m; }); toast(`Loaded again: ${r.title}`); go({ quiet: true }); }
+      try { const r = await D.reloadArxiv(pp.id, (m) => { status.textContent = m; }); toast(`Loaded again: ${r.title}${refsNote(r)}`, 9000); go({ quiet: true }); }
       catch (x) { status.textContent = ''; toast(x.message, 9000); e.target.disabled = false; }
     } }, 'Load again from arXiv')));
   }

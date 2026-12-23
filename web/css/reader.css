@@ -100,6 +100,10 @@ body.two .blk.cont { padding-top: 2px; }
 body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
 /* LaTeXML content */
 .blk img { max-width: 100%; max-height: 70vh; width: auto; height: auto; object-fit: contain; display: block; margin: 0 auto; background: var(--figure-bg); border-radius: 4px; }
+/* A picture in a grid of pictures (a table) that states its own width keeps
+   it: its cell sizes itself to the picture, so "no wider than its box" would
+   shrink it to nothing. A grid too wide for the column is shrunk whole. */
+.blk .ltx_tabular img[style*="width:"] { max-width: none; }
 .blk[data-type=figure] img { cursor: zoom-in; }
 .blk figure { margin: 0; }
 .blk figcaption, .blk .ltx_caption { font-family: var(--sans); font-size: .92em; color: var(--ink); margin-top: 10px; line-height: 1.5; }
@@ -158,6 +162,8 @@ table.ltx_equation, table.ltx_equationgroup { width: 100%; margin: .4em 0; }
 .ltx_item > .ltx_para, .ltx_item > .ltx_p { flex: 1; min-width: 0; }
 .ltx_font_bold, .ltx_font_bold * { font-weight: 650; } .ltx_font_italic { font-style: italic; }
 .ltx_font_smallcaps { font-variant: small-caps; } .ltx_font_typewriter { font-family: var(--mono); }
+/* Citations upright, as on arXiv (browsers set <cite> in italics). */
+.blk cite { font-style: normal; }
 .ltx_ref { color: var(--accent); text-decoration: none; cursor: pointer; }
 .ltx_ref:hover { text-decoration: underline; }
 body.no-ref-links .ltx_ref { color: inherit; cursor: text; pointer-events: none; }

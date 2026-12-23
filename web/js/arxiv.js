@@ -5,6 +5,8 @@
 // app/ingest.py build_from_latexml; tests/js/ingest_parity.mjs compares them.
 // arXiv allows browsers to fetch its HTML pages and images directly.
 
+import { fillReferences, needsPdfReferences, readPdfLines, referenceEntries } from './pdfrefs.js';
+
 const FLOAT_TYPES = [['ltx_float_algorithm', 'algorithm'], ['ltx_table', 'table'], ['ltx_figure', 'figure'], ['ltx_float', 'figure']];
 const floatType = (cls) => (FLOAT_TYPES.find(([c]) => cls.includes(c)) || [0, 'figure'])[1];
 const SECTION_CLASSES = ['ltx_section', 'ltx_subsection', 'ltx_subsubsection', 'ltx_paragraph', 'ltx_appendix', 'ltx_chapter', 'ltx_part'];
@@ -78,6 +80,20 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     }
   };
   article.querySelectorAll('td, th').forEach(dropLengths);
+  // A drawing holding nothing but one picture (the converter's wrapping of a
+  // picture placed in a TikZ node) is that picture: its stated size is often
+  // wrong, which let the picture spill over the text. The picture replaces it,
+  // as wide as the space the drawing kept for it (its height follows).
+  for (const svg of [...article.querySelectorAll('svg')]) {
+    const fos = svg.querySelectorAll('foreignObject');
+    const imgs = svg.querySelectorAll('img');
+    if (fos.length !== 1 || imgs.length !== 1 || textOf(svg)) continue;
+    if (svg.querySelector('path, line, polyline, rect, circle, ellipse, polygon, text, image')) continue;
+    const img = imgs[0];
+    const w = parseFloat(svg.getAttribute('width'));
+    if (w > 0) img.setAttribute('style', `width:${w}px;height:auto`); else img.removeAttribute('style');
+    svg.replaceWith(img);
+  }
   // In a table row with no words, a drawing that is one stroke and no words
   // is an underline whose label the converter lost: it goes (the row and its
   // rules stay). Drawings of several strokes, such as an arrow, are kept.
@@ -262,7 +278,24 @@ export async function fetchArxiv(ref) {
   const r = await fetch(`https://arxiv.org/html/${version}`);
   if (r.status === 404) throw new Error(`arXiv has no HTML version of ${version}, so it cannot be loaded from its ID.`);
   if (!r.ok) throw new Error(`arXiv answered ${r.status} for ${version}. Try again in a minute.`);
-  const html = await r.text();
+  let html = await r.text();
+  // No reference list on arXiv's page: take it from the PDF (pdfrefs.js).
+  let references = null;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  if (needsPdfReferences(doc)) {
+    try {
+      const { openPdf } = await import('./pdf.js');
+      const found = referenceEntries(await readPdfLines(await openPdf(`https://arxiv.org/pdf/${version}`)));
+      if (found.entries.length) {
+        references = fillReferences(doc, found);
+        html = '<!DOCTYPE html>' + doc.documentElement.outerHTML;
+      } else references = { entries: 0, linked: 0, unmatched: [] };
+    } catch (e) {
+      references = { entries: 0, linked: 0, unmatched: [], error: e.message || String(e) };
+    }
+  }
   const fetchAsset = async (url) => { const x = await fetch(url); return x.ok ? x.blob() : null; };
-  return buildFromLatexml(html, r.url, slug(version), { fetchAsset, source: 'arxiv', sourceRef: version });
+  const out = await buildFromLatexml(html, r.url, slug(version), { fetchAsset, source: 'arxiv', sourceRef: version });
+  if (references) out.references = references;
+  return out;
 }

@@ -236,6 +236,17 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     analysed with the card. In the side-by-side table and the CSV a measure
     that does not apply is a dash (blank in the CSV).
 * **Paper list**: every paper added so far, by arXiv ID, to assign from.
+  A paper's card has **Load again from arXiv** (after an importer fix) until
+  someone opens or marks it, since reading data and marks point at its
+  passages; being given the paper does not count. It also has **Add picture**
+  for a figure that arXiv's web page shows with no picture. When arXiv's page
+  has no reference list (the authors' reference file was not converted, so
+  citations show their raw keys), the list is read from the paper's PDF in the
+  browser (`web/js/pdfrefs.js`). Each key is matched to its entry by surname,
+  year and title word, and a matched key shows as the PDF shows it. A key that
+  matches no entry, or two, stays as written; the message after loading names
+  those keys. The Python importer (`app/ingest.py`, local scripts only) does
+  not read PDFs and leaves such a list empty.
 * **Data**: download everything (one folder per participant, one per paper
   inside it: the measures with how each is counted, the order of the sections,
   the jumps, sittings, figures, tables, sections, passages or screens, and a
@@ -257,6 +268,7 @@ participants they are assigned to. The site holds only the public anon key.
 .venv\Scripts\python.exe tests\js\make_fixtures.py; node tests\js\parity.mjs   # browser = Python, 322 streams
 cd tests\sql; npm install; node schema_test.mjs                   # schema + permissions in real Postgres (PGlite)
 cd tests\js; npm install; node pdfmap_check.mjs                    # passages found on the PDF pages
+cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references from a PDF; browser importer = Python
 ```
 `pdfmap_check.mjs` needs arXiv's web page in `tests/js/arxiv_pages/<id>.html`
 and the PDF in `tests/js/arxiv_pdfs/<id>.pdf` (not committed); with `--show` it

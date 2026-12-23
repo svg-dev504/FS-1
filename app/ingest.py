@@ -141,6 +141,27 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             t = LENGTH_LEFTOVER.sub('', str(s))
             if t != str(s):
                 s.replace_with(NavigableString(t))
+    # A drawing holding nothing but one picture (the converter's wrapping of a
+    # picture placed in a TikZ node) is that picture: its stated size is often
+    # wrong, which let the picture spill over the text. The picture replaces it,
+    # as wide as the space the drawing kept for it (its height follows).
+    for svg in article.find_all('svg'):
+        fos = svg.find_all(['foreignObject', 'foreignobject'])
+        imgs = svg.find_all('img')
+        if len(fos) != 1 or len(imgs) != 1 or _text(svg):
+            continue
+        if svg.find(['path', 'line', 'polyline', 'rect', 'circle', 'ellipse', 'polygon', 'text', 'image']):
+            continue
+        img = imgs[0].extract()
+        try:
+            w = float(svg.get('width') or 0)
+        except ValueError:
+            w = 0
+        if w > 0:
+            img['style'] = f'width:{w:g}px;height:auto'
+        elif img.has_attr('style'):
+            del img['style']
+        svg.replace_with(img)
     # In a table row with no words, a drawing that is one stroke and no words
     # is an underline whose label the converter lost: it goes (the row and its
     # rules stay). Drawings of several strokes, such as an arrow, are kept.

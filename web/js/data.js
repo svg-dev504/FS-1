@@ -365,42 +365,44 @@ export async function addArxiv(ref, onProgress = () => {}) {
     return { id, title: have[0].title, missing: have[0].missing_assets || [], added: false };
   }
   onProgress(`Loading ${id} from arXiv…`);
-  const { paper, assets } = await fetchArxiv(m[0]);
+  const { paper, assets, references } = await fetchArxiv(m[0]);
   paper.id = id;
   const problems = validateBundle(paper, new Set(assets.keys()));
   if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
   const r = await savePaper(paper, assets, onProgress);
-  return { id, title: r.title, missing: r.missing_assets, added: true };
+  return { id, title: r.title, missing: r.missing_assets, added: true, references };
 }
 
-// Has anyone read or marked this paper? Then its stored copy must stay as
-// it is: marks and reading data point at its passages.
+// Has anyone opened or marked this paper? Then its stored copy must stay as
+// it is: reading data and marks point at its passages. Being given the paper
+// points at nothing in it, so a paper given out but not yet opened can still
+// be loaded again.
 async function paperInUse(id) {
-  const [as, ss, an] = await Promise.all([
-    sb.from('assignments').select('id', { count: 'exact', head: true }).eq('paper_id', id),
+  const [ss, ev, an] = await Promise.all([
     sb.from('reading_sessions').select('id', { count: 'exact', head: true }).eq('paper_id', id),
+    sb.from('events').select('id', { count: 'exact', head: true }).eq('paper_id', id),
     sb.from('annotations').select('id', { count: 'exact', head: true }).eq('paper_id', id)]);
-  for (const r of [as, ss, an]) if (r.error) throw new Error(r.error.message);
-  return (as.count || 0) + (ss.count || 0) + (an.count || 0) > 0;
+  for (const r of [ss, ev, an]) if (r.error) throw new Error(r.error.message);
+  return (ss.count || 0) + (ev.count || 0) + (an.count || 0) > 0;
 }
 export const paperFree = async (id) => !(await paperInUse(id));
 
 // Load a paper again from arXiv (after an importer fix), replacing its stored
-// copy. Only while nobody has it, has read it or has marked it. A title typed
+// copy. Only while nobody has opened or marked it. A title typed
 // on the paper list is kept when arXiv's page still has none.
 export async function reloadArxiv(id, onProgress = () => {}) {
   const have = (await q(sb.from('papers').select('id, title, source_ref').eq('id', id)))[0];
   if (!have) throw new Error('This paper is not on the list.');
-  if (await paperInUse(id)) throw new Error('This paper has been given to someone or has reading data, so it is kept as it is.');
+  if (await paperInUse(id)) throw new Error('Someone has already opened or marked this paper, so it is kept as it is.');
   onProgress(`Loading ${id} from arXiv…`);
-  const { paper, assets } = await fetchArxiv(have.source_ref || id);
+  const { paper, assets, references } = await fetchArxiv(have.source_ref || id);
   paper.id = id;
   const problems = validateBundle(paper, new Set(assets.keys()));
   if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
   const untitled = (t) => !t || t === id || t === have.source_ref || t === paper.source_ref;
   if (untitled(paper.title) && !untitled(have.title)) paper.title = have.title;
   const r = await savePaper(paper, assets, onProgress);
-  return { id, title: r.title, missing: r.missing_assets };
+  return { id, title: r.title, missing: r.missing_assets, references };
 }
 
 // A figure that arXiv's web page shows with no picture (its converter failed
