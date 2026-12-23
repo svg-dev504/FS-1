@@ -207,6 +207,9 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     `site_visits.csv`).
   * *Papers*: their papers, and **Assign a paper** by arXiv ID (it is fetched
     from arxiv.org in the browser, converted, stored, and added to their list).
+    Each participant keeps at least one paper picked by the admin: if all of
+    someone's papers (two or more) are picked by them, one not yet started,
+    chosen at random, becomes picked by the admin, and the message says which.
     Each paper shows its step (Not started / Reading / Marking / Done), which
     you can change by hand; *Preview* opens it as they see it now;
     *Annotated copy* (once they are marking) shows their marks on the paper.
@@ -270,6 +273,8 @@ cd tests\sql; npm install; node schema_test.mjs                   # schema + per
 cd tests\js; npm install; node pdfmap_check.mjs                    # passages found on the PDF pages
 cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references from a PDF; browser importer = Python
 ```
+`tests/admin/picks_test.html` (through the test server below) checks the
+admin-pick rule on invented data.
 `pdfmap_check.mjs` needs arXiv's web page in `tests/js/arxiv_pages/<id>.html`
 and the PDF in `tests/js/arxiv_pdfs/<id>.pdf` (not committed); with `--show` it
 lists where every unit was placed. It fails if a table, figure or equation

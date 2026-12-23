@@ -439,7 +439,26 @@ export async function assignPapers(pid, ids, condition) {
   const mine = new Set((await q(sb.from('assignments').select('paper_id').eq('participant_id', pid))).map((a) => a.paper_id));
   const fresh = ids.filter((id) => !mine.has(id));
   for (const id of fresh) await addAssignment(pid, id, condition);
+  fresh.switched = await balancePicks(pid);
   return fresh;
+}
+
+// Each participant reads at least one paper picked by the admin: when all of
+// someone's papers (two or more) were picked by them, one chosen at random
+// becomes picked by the admin. Only a paper not started and with nothing
+// recorded for it is switched, so no reading data changes meaning.
+export async function balancePicks(pid) {
+  const mine = await q(sb.from('assignments').select('id, paper_id, condition, status').eq('participant_id', pid));
+  if (mine.length < 2 || mine.some((a) => a.condition !== 'A')) return null;
+  const count = async (t, paper) => (await sb.from(t).select('id', { count: 'exact', head: true }).eq('participant_id', pid).eq('paper_id', paper)).count;
+  const free = [];
+  for (const a of mine.filter((x) => x.status === 'not_started')) {
+    if (!(await count('reading_sessions', a.paper_id)) && !(await count('events', a.paper_id)) && !(await count('annotations', a.paper_id))) free.push(a);
+  }
+  if (!free.length) return null;
+  const pick = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
+  await q(sb.from('assignments').update({ condition: 'B' }).eq('id', pick.id).eq('condition', 'A'));
+  return pick.paper_id;
 }
 
 export async function assignArxiv(pid, ref, condition, onProgress = () => {}) {

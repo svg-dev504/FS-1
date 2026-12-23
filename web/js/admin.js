@@ -721,7 +721,8 @@ function openPicker(p) {
       const given = await D.assignPapers(p.user_id, ids, chosen.value);
       const skipped = ids.length - given.length;
       dlg.close();
-      toast(`${p.code}: ${given.length} paper${given.length === 1 ? '' : 's'} assigned${skipped ? ` (${skipped} they already had)` : ''}${added.map(missingNote).join('')}`, 7000);
+      const switched = given.switched ? `. All their papers were picked by them, so ${given.switched} (chosen at random) is now picked by admin` : '';
+      toast(`${p.code}: ${given.length} paper${given.length === 1 ? '' : 's'} assigned${skipped ? ` (${skipped} they already had)` : ''}${switched}${added.map(missingNote).join('')}`, 9000);
       go({ quiet: true });
     } catch (x) { status.textContent = ''; toast(x.message, 9000); update(); }
   });

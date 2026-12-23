@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Checks that giving papers leaves every participant with at least one
+     paper picked by the admin (web/js/data.js balancePicks), on invented data.
+     Open through the test server; the result is printed on the page. -->
+<script type="importmap">{"imports": {
+  "./sb.js": "/tests/admin/picks_mock_sb.js",
+  "/web/js/sb.js": "/tests/admin/picks_mock_sb.js"
+}}</script>
+<title>Picks test</title>
+<pre id="out">running…</pre>
+<script type="module">
+import { tables } from '/tests/admin/picks_mock_sb.js';
+const D = await import('/web/js/data.js');
+const lines = [], fails = [];
+const check = (name, ok) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if (!ok) fails.push(name); };
+const picks = (pid) => tables.assignments.filter((a) => a.participant_id === pid).map((a) => a.condition).join('');
+const reset = () => { for (const k of Object.keys(tables)) tables[k].length = 0; };
+
+// Two papers, both picked by the participant: one becomes admin-picked.
+reset();
+let r = await D.assignPapers('u1', ['p1', 'p2'], 'A');
+check('two own picks: one switched', picks('u1').split('').sort().join('') === 'AB' && ['p1', 'p2'].includes(r.switched));
+
+// One paper only: nothing to balance.
+reset();
+r = await D.assignPapers('u1', ['p1'], 'A');
+check('one paper: unchanged', picks('u1') === 'A' && !r.switched);
+
+// Already has an admin pick: unchanged.
+reset();
+await D.assignPapers('u1', ['p1'], 'B');
+r = await D.assignPapers('u1', ['p2'], 'A');
+check('has an admin pick: unchanged', picks('u1') === 'BA' && !r.switched);
+
+// The first paper is already being read: the new one is switched, never the read one.
+reset();
+await D.assignPapers('u1', ['p1'], 'A');
+tables.assignments[0].status = 'reading';
+tables.events.push({ participant_id: 'u1', paper_id: 'p1' });
+r = await D.assignPapers('u1', ['p2'], 'A');
+check('read paper kept, new one switched', picks('u1') === 'AB' && r.switched === 'p2');
+
+// Both papers have data: nothing is switched.
+reset();
+await D.assignPapers('u1', ['p1'], 'A');
+tables.annotations.push({ participant_id: 'u1', paper_id: 'p1' });
+tables.reading_sessions.push({ participant_id: 'u1', paper_id: 'p2' });
+tables.assignments.push({ id: 99, participant_id: 'u1', paper_id: 'p2', condition: 'A', status: 'not_started' });
+check('papers with data: unchanged', (await D.balancePicks('u1')) === null && picks('u1') === 'AA');
+
+// Other participants are not touched.
+reset();
+await D.assignPapers('u2', ['p1', 'p2'], 'A');
+await D.assignPapers('u1', ['p3'], 'A');
+check('other participant untouched', picks('u1') === 'A' && picks('u2').includes('B'));
+
+document.getElementById('out').textContent = lines.join('\n') + `\n\n${fails.length ? fails.length + ' failed' : 'all passed'}`;
+</script>
