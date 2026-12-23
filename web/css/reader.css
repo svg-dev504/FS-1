@@ -185,6 +185,9 @@ table.ltx_equation, table.ltx_equationgroup { width: 100%; margin: .4em 0; }
 .ltx_listing, .ltx_listingline { display: block; text-align: left; }
 .ltx_lst_space { white-space: pre-wrap; }
 .ltx_listing_data { display: none; }
+/* Typed text (verbatim: a prompt, program output) keeps its lines at the
+   left, also inside a box the paper centres. */
+.blk pre, .blk .ltx_verbatim { text-align: left; }
 .ltx_bibitem { margin-bottom: .4em; list-style: none; }
 .ltx_biblist { padding-left: 0; }
 /* A list item is the bullet/number followed by its text on the same line. */

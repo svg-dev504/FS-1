@@ -561,11 +561,14 @@ async function addToList(text, status) {
 // Figures arXiv's web page has no picture for, each with "Add picture"; and,
 // while nobody has opened the paper, "Load again from arXiv" (after an importer
 // fix). The server checks again that it has no reading data or marks.
-const pictureless = (pp) => (pp.missing_assets || []).map((m) => (String(m).match(/^(.*): no image in the source HTML$/) || [])[1]).filter(Boolean);
+// Two kinds: arXiv's page has no picture at all, or its picture is one file
+// the paper shows parts of, which the page cannot cut out (left out on import).
+const PICTURELESS = /^(.*): (no image in the source HTML|shows parts of one picture, which arXiv’s web page cannot cut out)$/;
+const pictureless = (pp) => (pp.missing_assets || []).map((m) => String(m).match(PICTURELESS)).filter(Boolean).map((m) => ({ label: m[1], cut: m[2].startsWith('shows') }));
 function paperFixes(pp, who) {
   const box = el('div', { class: 'pc-fixes small' });
   const status = el('span', { class: 'muted' });
-  for (const label of pictureless(pp)) {
+  for (const { label, cut } of pictureless(pp)) {
     const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/svg+xml,image/webp', hidden: true });
     file.onchange = async () => {
       if (!file.files[0]) return;
@@ -573,7 +576,7 @@ function paperFixes(pp, who) {
       try { await D.addFigurePicture(pp.id, label, file.files[0]); toast(`${label}: picture added`); go({ quiet: true }); }
       catch (x) { status.textContent = ''; toast(x.message, 9000); }
     };
-    box.append(el('div', { class: 'pc-fix' }, el('span', {}, `${label} has no picture on arXiv’s web page.`), ' ',
+    box.append(el('div', { class: 'pc-fix' }, el('span', {}, cut ? `${label} shows parts of one picture, which arXiv’s web page cannot cut out, so it is shown without its picture.` : `${label} has no picture on arXiv’s web page.`), ' ',
       el('button', { class: 'btn small', title: 'Choose a picture of this figure, e.g. cut from the paper’s PDF', onclick: () => file.click() }, 'Add picture'), file));
   }
   const opened = who.some((p) => p.assignments.some((a) => a.paper_id === pp.id && a.status !== 'not_started'));

@@ -268,6 +268,21 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
       if (obj.getAttribute('style')) img.setAttribute('style', obj.getAttribute('style'));
       obj.replaceWith(img);
     }
+    // A figure that uses one picture file more than once shows different
+    // parts of it (LaTeX cuts and turns them); arXiv's page cannot cut them
+    // out and shows the whole picture in each place. Its pictures are left
+    // out, the caption kept, and the dashboard asks for a picture of it.
+    let cutUp = false;
+    if (b.type === 'figure') {
+      const seen = new Set();
+      for (const img of node.querySelectorAll('img')) {
+        const src = img.getAttribute('src');
+        if (!src || cls(img).includes('ltx_icon')) continue;
+        if (seen.has(src)) cutUp = true;
+        seen.add(src);
+      }
+      if (cutUp) for (const c of [...node.childNodes]) if (c.nodeType !== 1 || tagName(c) !== 'figcaption') c.remove();
+    }
     for (const img of node.querySelectorAll('img')) {
       const src = img.getAttribute('src');
       if (!src || src.startsWith('data:')) continue;
@@ -287,7 +302,8 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     }
     for (const el of node.querySelectorAll('*')) for (const at of [...el.attributes].map((x) => x.name)) if (at.startsWith('on')) el.removeAttribute(at);
     node.querySelectorAll('script, style, iframe, object, embed').forEach((n) => n.remove());
-    if (b.type === 'figure' && !node.querySelector('img, svg, table, math') && !node.querySelector('[class*="ltx_tabular"], [class*="ltx_listing"], .ltx_tikz_box')) {
+    if (cutUp) missing.push(`${b.label || b.id}: shows parts of one picture, which arXiv’s web page cannot cut out`);
+    else if (b.type === 'figure' && !node.querySelector('img, svg, table, math') && !node.querySelector('[class*="ltx_tabular"], [class*="ltx_listing"], .ltx_tikz_box')) {
       missing.push(`${b.label || b.id}: no image in the source HTML`);
     }
     // The float's own caption (a direct child), not the first sub-figure's.

@@ -404,6 +404,26 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 if obj.get('style'):
                     img['style'] = obj['style']
                 obj.replace_with(img)
+        # A figure that uses one picture file more than once shows different
+        # parts of it (LaTeX cuts and turns them); arXiv's page cannot cut them
+        # out and shows the whole picture in each place. Its pictures are left
+        # out, the caption kept, and the dashboard asks for a picture of it.
+        cut_up = False
+        if b['type'] == 'figure':
+            seen = set()
+            for img in node.find_all('img'):
+                src = img.get('src')
+                if not src or 'ltx_icon' in (img.get('class') or []):
+                    continue
+                if src in seen:
+                    cut_up = True
+                seen.add(src)
+            if cut_up:
+                for c in list(node.find_all(True, recursive=False)):
+                    if c.name != 'figcaption':
+                        c.decompose()
+                for c in list(node.find_all(string=True, recursive=False)):
+                    c.extract()
         for img in node.find_all('img'):
             src = img.get('src')
             if not src or src.startswith('data:'):
@@ -422,7 +442,9 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 del el[attr]
         for el in node.find_all(['script', 'style', 'iframe', 'object', 'embed']):
             el.decompose()
-        if b['type'] == 'figure' and not node.find(['img', 'svg', 'table', 'math']) and                 not node.find(class_=re.compile('ltx_tabular|ltx_listing|ltx_tikz_box')):
+        if cut_up:
+            missing_assets.append(f"{b.get('label') or b['id']}: shows parts of one picture, which arXiv’s web page cannot cut out")
+        elif b['type'] == 'figure' and not node.find(['img', 'svg', 'table', 'math']) and                 not node.find(class_=re.compile('ltx_tabular|ltx_listing|ltx_tikz_box')):
             missing_assets.append(f"{b.get('label') or b['id']}: no image in the source HTML")
         # The float's own caption (a direct child), not the first sub-figure's.
         caption = node.find('figcaption', recursive=False) if b['type'] in ('figure', 'table', 'algorithm') else None

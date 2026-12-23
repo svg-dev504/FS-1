@@ -421,7 +421,7 @@ export async function addFigurePicture(id, label, file) {
   await upload(`${id}/assets/${name}`, new Blob([await file.arrayBuffer()], { type: TYPES[ext] }), TYPES[ext], name, () => {});
   const img = `<img src="assets/${name}" alt="${label}" class="ltx_graphics ltx_centering" loading="lazy">`;
   b.html = /^<figure\b[^>]*>/.test(b.html) ? b.html.replace(/^(<figure\b[^>]*>)/, `$1${img}`) : img + b.html;
-  paper.missing_assets = (paper.missing_assets || []).filter((m) => m !== `${label}: no image in the source HTML`);
+  paper.missing_assets = (paper.missing_assets || []).filter((m) => !String(m).startsWith(`${label}: `));
   await upload(`${id}/paper.json`, new Blob([JSON.stringify(paper)], { type: 'application/json' }), 'application/json', 'the paper', () => {});
   await q(sb.from('papers').update({ missing_assets: paper.missing_assets }).eq('id', id));
   return paper.missing_assets;

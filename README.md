@@ -242,7 +242,10 @@ Three tabs, each view with its own address (Back works). Light and night mode.
   A paper's card has **Load again from arXiv** (after an importer fix) until
   someone opens or marks it, since reading data and marks point at its
   passages; being given the paper does not count. It also has **Add picture**
-  for a figure that arXiv's web page shows with no picture. When arXiv's page
+  for a figure that arXiv's web page shows with no picture, and for one that
+  shows parts of a single picture file (LaTeX cuts them out; arXiv's page
+  cannot, so the importer leaves them out and keeps the caption): add the
+  figure cut from the PDF. When arXiv's page
   has no reference list (the authors' reference file was not converted, so
   citations show their raw keys), the list is read from the paper's PDF in the
   browser (`web/js/pdfrefs.js`). Each key is matched to its entry by surname,

@@ -25,7 +25,10 @@ let bad = 0;
 const pick = (b) => ({ id: b.id, type: b.type, section: b.section, label: b.label, text: b.text, caption: b.caption, words: b.words, refs: b.refs });
 for (const c of cases) {
   const pyOut = JSON.parse(execFileSync(py, [P('ingest_dump.py'), c.file === '-' ? '-' : fileURLToPath(c.file), c.base], { maxBuffer: 1 << 28 }).toString('utf8'));
-  const { paper } = await buildFromLatexml(c.html, c.base, 'x', { fetchAsset: async () => new Blob(['x']), parse: (h) => new DOMParser().parseFromString(h, 'text/html') });
+  // linkedom splits text at character references (a -&gt; b becomes three
+  // pieces); a browser keeps one piece, so join them as a browser would.
+  const parse = (h) => { const d = new DOMParser().parseFromString(h, 'text/html'); d.documentElement.normalize(); return d; };
+  const { paper } = await buildFromLatexml(c.html, c.base, 'x', { fetchAsset: async () => new Blob(['x']), parse });
   const problems = [];
   if (paper.title !== pyOut.title) problems.push(`title: ${paper.title} | ${pyOut.title}`);
   if (JSON.stringify(paper.sections) !== JSON.stringify(pyOut.sections)) problems.push('sections differ');
@@ -33,7 +36,12 @@ for (const c of cases) {
   const n = Math.min(paper.blocks.length, pyOut.blocks.length);
   for (let i = 0; i < n && problems.length < 6; i++) {
     const a = JSON.stringify(pick(paper.blocks[i])), b = JSON.stringify(pick(pyOut.blocks[i]));
-    if (a !== b) problems.push(`block ${i}:\n  js ${a.slice(0, 300)}\n  py ${b.slice(0, 300)}`);
+    if (a !== b) {
+      let at = 0;
+      while (at < a.length && a[at] === b[at]) at++;
+      const from = Math.max(0, at - 120);     // show where the two part, not only how they start
+      problems.push(`block ${i} (from character ${from}):\n  js ${a.slice(from, from + 300)}\n  py ${b.slice(from, from + 300)}`);
+    }
     const imgs = (h) => [...h.matchAll(/src="(assets\/[^"]+)"/g)].map((m) => m[1]).join();
     if (imgs(paper.blocks[i].html) !== imgs(pyOut.blocks[i].html)) problems.push(`block ${i} images differ`);
     const boxes = (h) => (h.match(/<div [^>]*ltx_tikz_box[^>]*>/g) || []).map((t) => (t.match(/style="([^"]*)"/) || [])[1]).join('|') + `#${(h.match(/ltx_icon/g) || []).length}`;
