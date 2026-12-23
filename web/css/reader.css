@@ -110,14 +110,31 @@ body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
    importer) keeps its own colours; text colours and shaded cells set by the
    paper are shown as on arXiv. */
 .blk .ltx_tikz_box img { margin: 0 auto; }
+/* Inside a drawn box LaTeX writes paragraphs and minipages as inline
+   elements: a paragraph still starts a new line, and minipages side by side
+   stay side by side, aligned as the paper says. */
+.blk .ltx_tikz_box .ltx_p { display: block; margin: 0 0 .3em; }
+.blk .ltx_tikz_box .ltx_p:last-child { margin-bottom: 0; }
+.blk .ltx_tikz_box .ltx_minipage { display: inline-block; vertical-align: bottom; }
+.blk .ltx_tikz_box .ltx_minipage.ltx_align_top { vertical-align: top; }
+.blk .ltx_tikz_box .ltx_minipage.ltx_align_middle { vertical-align: middle; }
+.blk .ltx_tikz_box .ltx_minipage:has(> .ltx_minipage):not(:has(> :not(.ltx_minipage))) { display: flex; align-items: flex-start; }
+.blk .ltx_tikz_box .ltx_minipage > .ltx_minipage { flex: 0 1 auto; min-width: 0; }
 .blk [style*="--ltx-fg-color"] { color: var(--ltx-fg-color); }
 .blk [style*="--ltx-bg-color"] { background-color: var(--ltx-bg-color); }
+/* Widths LaTeX gave (a minipage of 345pt, a drawn box) are for the printed
+   page: on a narrower screen nothing is wider than the passage. A long
+   address in the reference list may break anywhere. */
+.blk [style*="width:"]:not(img):not(svg), .blk .ltx_inline-block:has(> .ltx_tikz_box) { max-width: 100%; }
+.blk[data-type=references] { overflow-wrap: anywhere; }
 .blk[data-type=figure] img { cursor: zoom-in; }
 .blk figure { margin: 0; }
 .blk figcaption, .blk .ltx_caption { font-family: var(--sans); font-size: .92em; color: var(--ink); margin-top: 10px; line-height: 1.5; }
 .blk .ltx_tag_figure, .blk .ltx_tag_table { font-weight: 650; }
 .ltx_flex_figure { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 10px; }
 .ltx_flex_cell { flex: 1 1 0; min-width: 120px; }
+/* A panel the paper aligns at its top (a minipage [t]) stays at the top of its row. */
+.ltx_flex_cell:has(> .ltx_align_top) { align-self: flex-start; }
 .ltx_flex_break { flex-basis: 100%; height: 0; }
 .ltx_tabular { border-collapse: collapse; margin: 0 auto; font-family: var(--sans); font-size: .86em; display: table; }
 .ltx_tabular .ltx_tr { display: table-row; } .ltx_tabular .ltx_td, .ltx_tabular .ltx_th { display: table-cell; }
@@ -160,7 +177,14 @@ table.ltx_equation, table.ltx_equationgroup { width: 100%; margin: .4em 0; }
   font-family: var(--sans); color: var(--ink-3); }
 .ltx_tag_listingline.unnumbered { visibility: hidden; }
 /* Code listings keep a code font */
-.ltx_lstlisting, .ltx_lstlisting .ltx_listingline { font-family: var(--mono); font-size: .86em; }
+.ltx_lstlisting, .ltx_lstlisting .ltx_listingline { font-family: var(--mono); }
+.ltx_lstlisting { font-size: .86em; }
+/* A listing inside a box or a line of text is written with inline elements:
+   each code line still starts a line, and its indent keeps its spaces.
+   arXiv's download link for the code is not part of the paper. */
+.ltx_listing, .ltx_listingline { display: block; text-align: left; }
+.ltx_lst_space { white-space: pre-wrap; }
+.ltx_listing_data { display: none; }
 .ltx_bibitem { margin-bottom: .4em; list-style: none; }
 .ltx_biblist { padding-left: 0; }
 /* A list item is the bullet/number followed by its text on the same line. */

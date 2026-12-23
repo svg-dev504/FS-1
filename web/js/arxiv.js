@@ -171,7 +171,7 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
   // figure's. (Within one paragraph, or the paragraph block just before.)
   const PICS = 'img, object, embed';
   const emptyFigure = (f) => tagName(f) === 'figure' && floatType(cls(f)) === 'figure'
-    && !f.querySelector('img, svg, object, embed, table, math, [class*="ltx_tabular"], [class*="ltx_listing"]');
+    && !f.querySelector('img, svg, object, embed, table, math, [class*="ltx_tabular"], [class*="ltx_listing"], .ltx_tikz_box');
   const pictureOnly = (n) => !textOf(n) && !!n.querySelector(PICS);
   const givePictures = (from, fig) => {
     const cap = [...fig.children].find((c) => tagName(c) === 'figcaption') || null;
@@ -287,7 +287,7 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     }
     for (const el of node.querySelectorAll('*')) for (const at of [...el.attributes].map((x) => x.name)) if (at.startsWith('on')) el.removeAttribute(at);
     node.querySelectorAll('script, style, iframe, object, embed').forEach((n) => n.remove());
-    if (b.type === 'figure' && !node.querySelector('img, svg, table, math') && !node.querySelector('[class*="ltx_tabular"], [class*="ltx_listing"]')) {
+    if (b.type === 'figure' && !node.querySelector('img, svg, table, math') && !node.querySelector('[class*="ltx_tabular"], [class*="ltx_listing"], .ltx_tikz_box')) {
       missing.push(`${b.label || b.id}: no image in the source HTML`);
     }
     // The float's own caption (a direct child), not the first sub-figure's.

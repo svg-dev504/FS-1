@@ -307,7 +307,7 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
     def _empty_figure(f):
         return (f.name == 'figure' and float_type(f.get('class', [])) == 'figure'
                 and not f.find(['img', 'svg', 'object', 'embed', 'table', 'math'])
-                and not f.find(class_=re.compile('ltx_tabular|ltx_listing')))
+                and not f.find(class_=re.compile('ltx_tabular|ltx_listing|ltx_tikz_box')))
 
     def _picture_only(n):
         return not _text(n) and n.find(pics) is not None
@@ -422,7 +422,7 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 del el[attr]
         for el in node.find_all(['script', 'style', 'iframe', 'object', 'embed']):
             el.decompose()
-        if b['type'] == 'figure' and not node.find(['img', 'svg', 'table', 'math']) and                 not node.find(class_=re.compile('ltx_tabular|ltx_listing')):
+        if b['type'] == 'figure' and not node.find(['img', 'svg', 'table', 'math']) and                 not node.find(class_=re.compile('ltx_tabular|ltx_listing|ltx_tikz_box')):
             missing_assets.append(f"{b.get('label') or b['id']}: no image in the source HTML")
         # The float's own caption (a direct child), not the first sub-figure's.
         caption = node.find('figcaption', recursive=False) if b['type'] in ('figure', 'table', 'algorithm') else None
