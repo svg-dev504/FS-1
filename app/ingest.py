@@ -17,6 +17,7 @@ Two sources:
     docling), which writes the same bundle format.
 """
 
+import copy
 import hashlib
 import json
 import re
@@ -110,6 +111,265 @@ def import_arxiv(ref, out_root, paper_id=None):
 
 # A LaTeX length left as text, like the [1pt] of a \\[1pt] line break.
 LENGTH_LEFTOVER = re.compile(r'\[-?\d*\.?\d+(?:pt|em|ex|mm|cm|bp|in)\]')
+
+# A file too small to hold a picture (arXiv sometimes serves a picture as its
+# first few bytes only; a PNG is at least 67 bytes): the fetcher answers
+# EMPTY_PICTURE, the picture is left out and the figure asks for one.
+MIN_PICTURE_BYTES = 64
+EMPTY_PICTURE = object()
+# The text's width the converter sets boxes against when the paper gives no
+# other (LaTeX's article class at 10 pt), in points.
+TEXT_WIDTH_PT = 345
+TEXT_FIGURE_CHARS = 100
+OTHER_SIGNS = [(0x1D00, 0x1FFF), (0x2000, 0x2BFF), (0x2C60, 0x2C7F), (0xA720, 0xA7FF), (0xAB30, 0xAB6F), (0xE000, 0xF8FF),
+               (0xFB00, 0xFB06), (0xFE00, 0xFE0F), (0x1D400, 0x1D7FF), (0x1F000, 0x1FAFF)]
+_CONTENT_TAGS = ['img', 'svg', 'object', 'embed', 'table', 'math']
+_CONTENT_CLASS = re.compile('ltx_tabular|ltx_listing|ltx_tikz_box')
+
+
+def _has_content(f):
+    """A float holds something besides its captions (whose formulas do not count)."""
+    for x in f.find_all(True):
+        classes = x.get('class') or []
+        if isinstance(classes, str):        # a class set as one string by a rebuild
+            classes = classes.split()
+        if (x.name in _CONTENT_TAGS or any(_CONTENT_CLASS.search(c) for c in classes)) \
+                and x.find_parent('figcaption') is None:
+            return True
+    # a box of text (typed lines, a worked example) is content too
+    c = copy.copy(f)
+    for x in c.find_all('figcaption'):
+        x.decompose()
+    return len(re.sub(r'\s+', ' ', c.get_text()).strip()) >= TEXT_FIGURE_CHARS
+
+
+def _other_script(ch):
+    """A character of a script other than Latin or Greek (Hebrew onwards),
+    less the blocks of further Latin and Greek letters, punctuation, symbols,
+    private signs, mathematical letters and emoji (OTHER_SIGNS)."""
+    c = ord(ch) if ch else 0
+    return c >= 0x590 and not any(a <= c <= z for a, z in OTHER_SIGNS)
+
+
+def _pt_width(n):
+    m = re.search(r'(?:^|;)\s*width:\s*([\d.]+)pt', n.get('style') or '') if isinstance(n, Tag) else None
+    return float(m.group(1)) if m else 0.0
+
+# algpseudocode commands the converter may not know (web/js/arxiv.js ALG_LINE).
+ALG_LINE = {
+    'State': {}, 'Statex': {'plain': True}, 'Require': {'plain': True, 'pre': 'Require:'}, 'Ensure': {'plain': True, 'pre': 'Ensure:'},
+    'Input': {'plain': True, 'pre': 'Input:'}, 'Output': {'plain': True, 'pre': 'Output:'},
+    'For': {'pre': 'for', 'post': 'do', 'open': True}, 'ForAll': {'pre': 'for all', 'post': 'do', 'open': True},
+    'While': {'pre': 'while', 'post': 'do', 'open': True},
+    'If': {'pre': 'if', 'post': 'then', 'open': True}, 'ElsIf': {'pre': 'else if', 'post': 'then', 'close': True, 'open': True},
+    'Else': {'pre': 'else', 'close': True, 'open': True},
+    'Repeat': {'pre': 'repeat', 'open': True}, 'Until': {'pre': 'until', 'close': True}, 'Loop': {'pre': 'loop', 'open': True},
+    'Procedure': {'pre': 'procedure', 'open': True}, 'Function': {'pre': 'function', 'open': True},
+    'EndFor': {'pre': 'end for', 'close': True}, 'EndWhile': {'pre': 'end while', 'close': True}, 'EndIf': {'pre': 'end if', 'close': True},
+    'EndLoop': {'pre': 'end loop', 'close': True}, 'EndProcedure': {'pre': 'end procedure', 'close': True},
+    'EndFunction': {'pre': 'end function', 'close': True},
+}
+ALG_INLINE = {'Return': 'return', 'Call': 'call'}
+SPAN_PARTS = [('ltx_thead', 'thead'), ('ltx_tbody', 'tbody'), ('ltx_tfoot', 'tfoot'), ('ltx_tr', 'tr'), ('ltx_td', 'td')]
+
+
+def _rebuild_structures(soup, article):
+    """What the converter wrote in a form a browser cannot lay out, rebuilt
+    (web/js/arxiv.js does the same): tables written with spans, floats of
+    several captioned boxes, and algorithms in commands it did not know."""
+    # A line that begins with a bare "=" before a word in bold is led by a
+    # symbol (an icon) the converter could not draw: the "=" goes.
+    for p in article.find_all(class_='ltx_p'):
+        first = p.contents[0] if p.contents else None
+        nxt = first.next_sibling if first is not None else None
+        if isinstance(first, NavigableString) and first.strip() == '=' and isinstance(nxt, Tag) \
+                and 'ltx_font_bold' in (nxt.get('class') or []):
+            first.extract()
+    # A command the converter did not know, written just before words in
+    # another script (a command choosing that script's font): it goes.
+    def next_char(n):
+        for x in [n] + list(n.parents):
+            if x is article:
+                break
+            for sib in x.next_siblings:
+                t = (sib.get_text() if isinstance(sib, Tag) else str(sib)).strip()
+                if t:
+                    return t[0]
+        return ''
+    for e in article.find_all(class_='ltx_ERROR'):
+        if re.fullmatch(r'\\[A-Za-z]+', _text(e)) and _other_script(next_char(e)):
+            e.decompose()
+    def un_paragraph(n):
+        # a paragraph cannot hold a table or a figure: paragraphs around one become blocks
+        for p in list(n.parents):
+            if p is article:
+                break
+            if p.name == 'p':
+                p.name = 'div'
+
+    # Tables written with spans become real tables, with their spans over
+    # several columns or rows (only class names there) as attributes.
+    tables = article.find_all('span', class_='ltx_tabular')
+    for t in reversed(tables):
+        for c, name in SPAN_PARTS:
+            for part in t.find_all('span', class_=c):
+                if part.find_parent(class_='ltx_tabular') is not t:
+                    continue
+                part.name = name
+                if name == 'td':
+                    joined = ' '.join(part.get('class') or [])
+                    col = re.search(r'ltx_colspan_(\d+)', joined)
+                    row = re.search(r'ltx_rowspan_(\d+)', joined)
+                    if col:
+                        part['colspan'] = col.group(1)
+                    if row:
+                        part['rowspan'] = row.group(1)
+        t.name = 'table'
+        un_paragraph(t)
+
+    # A float with no caption of its own whose parts each hold one numbered
+    # caption is that many figures or tables.
+    def numbered(n):
+        return [c for c in n.find_all('figcaption') if c.find(class_='ltx_tag')]
+
+    def own_caption(n):
+        return any(c.name == 'figcaption' for c in n.find_all(True, recursive=False))
+
+    for f in [x for x in article.find_all('figure') if not x.find_parent('figure')]:
+        if own_caption(f) or any(own_caption(x) for x in f.find_all('figure')):
+            continue
+        caps = numbered(f)
+        if len(caps) < 2:
+            continue
+        parts = []
+        for c in caps:
+            p = c.parent
+            while p.parent is not None and p.parent is not f and len(numbered(p.parent)) == 1:
+                p = p.parent
+            parts.append(p)
+        if any(p is f for p in parts) or any(q is not p and (p in q.descendants or q in p.descendants) for p in parts for q in parts):
+            continue
+        for part, cap in zip(parts, caps):
+            dup = copy.copy(part)
+            cc = numbered(dup)[0]
+            n = cc
+            while n is not None and n is not dup:
+                for s in list(n.next_siblings):
+                    s.extract()
+                n = n.parent
+            cc.decompose()
+            before = bool(_text(dup) or dup.find(['img', 'svg', 'object', 'embed', 'table']) or dup.find(class_='ltx_tabular'))
+            is_table = bool(re.match(r'table', _text(cap.find(class_='ltx_tag')), re.I))
+            # set on its own, a part is no longer squeezed beside the others
+            wrappers = [part] + part.find_all(class_=['ltx_tikz_box', 'ltx_minipage', 'ltx_inline-block', 'ltx_logical-block'])
+            for e in wrappers:
+                if e is not part and e.parent.find_parent(lambda t: t.name == 'table' or 'ltx_tabular' in (t.get('class') or [])):
+                    continue
+                st = re.sub(r'(^|;)\s*width:[^;]*', r'\1', e.get('style') or '')
+                st = re.sub(r';;+', ';', st).strip(';')
+                pic = any('ltx_icon' not in (i.get('class') or []) for i in e.find_all('img')) \
+                    and not e.find('table') and not e.find(class_='ltx_tabular')
+                out = (st + ';' if st else '') + 'width:100%' if pic else st
+                if out:
+                    e['style'] = out
+                elif e.has_attr('style'):
+                    del e['style']
+            fig = soup.new_tag('figure')
+            fig['class'] = ['ltx_table' if is_table else 'ltx_figure', 'ltx_centering']
+            part.replace_with(fig)
+            fig.append(part)
+            cap.extract()
+            if before:
+                fig.append(cap)
+            else:
+                fig.insert(0, cap)
+            un_paragraph(fig)
+
+    # An algorithm in commands the converter did not know: a line per step,
+    # numbered as the listing is, loops indented, keywords bold, comments right.
+    def command(n):
+        if not isinstance(n, Tag) or 'ltx_ERROR' not in (n.get('class') or []):
+            return None
+        m = re.match(r'^\\([A-Za-z]+)$', _text(n))
+        return m.group(1) if m else None
+
+    def bold(text):
+        k = soup.new_tag('span')
+        k['class'] = ['ltx_text', 'ltx_font_bold']
+        k.string = text
+        return k
+
+    for line in article.find_all(class_='ltx_listingline'):
+        kids = list(line.contents)
+        if not any(command(n) in ALG_LINE or command(n) == 'Comment' for n in kids):
+            continue
+        tag = next((n for n in kids if isinstance(n, Tag) and 'ltx_tag' in (n.get('class') or [])), None)
+        numbered_listing = tag is not None and bool(re.search(r'\d', _text(tag)))
+        digits = re.sub(r'\D+', '', _text(tag) if tag is not None else _text(line))
+        num = max(0, int(digits) if digits else 0)
+        lines = []
+        cur = {'spec': {'plain': num == 0}, 'depth': 0, 'body': [], 'comment': None, 'first': True}
+        lines.append(cur)
+        depth = 0
+        for n in kids:
+            if n is tag:
+                continue
+            c = command(n)
+            if c in ALG_LINE:
+                spec = ALG_LINE[c]
+                if spec.get('close'):
+                    depth = max(0, depth - 1)
+                cur = {'spec': spec, 'depth': depth, 'body': [], 'comment': None, 'first': False}
+                lines.append(cur)
+                if spec.get('open'):
+                    depth += 1
+                continue
+            if c == 'Comment':
+                cur['comment'] = []
+                continue
+            target = cur['comment'] if cur['comment'] is not None else cur['body']
+            if c in ALG_INLINE:
+                target.extend([bold(ALG_INLINE[c]), NavigableString(' ')])
+                continue
+            target.append(n)
+        out = []
+        for ln in lines:
+            if ln['first'] and not any(isinstance(n, Tag) or n.strip() for n in ln['body']) and ln['comment'] is None:
+                continue
+            div = soup.new_tag('div')
+            div['class'] = ['ltx_listingline']
+            if numbered_listing:
+                t = soup.new_tag('span')
+                t['class'] = ['ltx_tag', 'ltx_tag_listingline']
+                if not ln['spec'].get('plain'):
+                    if not ln['first']:
+                        num += 1
+                    t.string = f'{num}:'
+                div.append(t)
+            body = soup.new_tag('span')
+            body['class'] = ['ltx_alg_body']
+            if ln['depth']:
+                body['style'] = f"padding-left:{ln['depth'] * 1.5:g}em"
+            if ln['spec'].get('pre'):
+                body.append(bold(ln['spec']['pre']))
+                body.append(NavigableString(' '))
+            for n in ln['body']:
+                body.append(n.extract())
+            if ln['spec'].get('post'):
+                body.append(NavigableString(' '))
+                body.append(bold(ln['spec']['post']))
+            div.append(body)
+            if ln['comment'] is not None:
+                cm = soup.new_tag('span')
+                cm['class'] = ['ltx_alg_comment']
+                cm.append(NavigableString('▷ '))
+                for n in ln['comment']:
+                    cm.append(n.extract())
+                div.append(cm)
+            out.append(div)
+        for d in out:
+            line.insert_before(d)
+        line.decompose()
 
 def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', source_ref=None, asset_fetcher=None):
     """Write the bundle to out_root/<paper_id>/ and return the paper dict."""
@@ -233,6 +493,8 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             if not _text(p) and not p.find(['image', 'img']) and len(p.find_all(shapes)) <= 1:
                 p.decompose()
 
+    _rebuild_structures(soup, article)
+
     blocks, sections = [], []
     anchor_to_block = {}
     fetch = asset_fetcher or _http_asset_fetcher
@@ -265,8 +527,44 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
     def is_section(tag):
         return tag.name == 'section' and any(c in SECTION_CLASSES for c in tag.get('class', []))
 
+    # Boxes set side by side in the running text (minipages one after another)
+    # are one row, as printed: they become one block (web/js/arxiv.js rows).
+    def is_box(n):
+        return isinstance(n, Tag) and n.name == 'div' and 'ltx_minipage' in (n.get('class') or []) \
+            and not n.find(['figure', 'section']) and not n.find(class_=['ltx_float', 'ltx_equation', 'ltx_equationgroup'])
+
+    # the text's width: the default, or the widest box, if wider (no box is wider than a page)
+    text_width = max([TEXT_WIDTH_PT] + [w for w in (_pt_width(m) for m in article.find_all(class_='ltx_minipage')) if w <= 600])
+
+    def rows(children):
+        kids = [c for c in children if isinstance(c, Tag)]
+        out, i = [], 0
+        while i < len(kids):
+            j = i
+            while is_box(kids[i]) and j + 1 < len(kids) and is_box(kids[j + 1]):
+                j += 1
+            if j == i:
+                out.append(kids[i])
+            else:
+                row = soup.new_tag('div')
+                row['class'] = ['ltx_minipage_row']
+                kids[i].insert_before(row)
+                line = 0.0      # boxes wider together than the text run on to a new line
+                for k in range(i, j + 1):
+                    w = _pt_width(kids[k])
+                    if line > 0 and line + w > text_width * 1.01:
+                        br = soup.new_tag('div')
+                        br['class'] = ['ltx_row_break']
+                        row.append(br)
+                        line = 0.0
+                    row.append(kids[k].extract())
+                    line += w
+                out.append(row)
+            i = j + 1
+        return out
+
     def walk(children, section_id, level):
-        for child in children:
+        for child in rows(children):
             if not isinstance(child, Tag):
                 continue
             classes = child.get('class', [])
@@ -282,6 +580,8 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 sec_id = child.get('id') or 'bib'
                 add_section(sec_id, 'References', 1, None)
                 add_block(child.find(class_='ltx_biblist') or child, 'references', sec_id)
+            elif 'ltx_minipage_row' in classes:
+                add_block(child, 'paragraph', section_id)
             elif child.name == 'figure' or 'ltx_float' in classes:
                 _add_float(child, section_id)
             elif 'ltx_para' in classes:
@@ -304,10 +604,20 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
     # figure's. (Within one paragraph, or the paragraph block just before.)
     pics = ['img', 'object', 'embed']
 
+    def _empty_float(f):
+        return f.name == 'figure' and not _has_content(f)
+
     def _empty_figure(f):
-        return (f.name == 'figure' and float_type(f.get('class', [])) == 'figure'
-                and not f.find(['img', 'svg', 'object', 'embed', 'table', 'math'])
-                and not f.find(class_=re.compile('ltx_tabular|ltx_listing|ltx_tikz_box')))
+        return _empty_float(f) and float_type(f.get('class', [])) == 'figure'
+
+    def _tables_only(n):
+        # all it holds is tables: no words or pictures outside them
+        if n.find(class_='ltx_tabular') is None:
+            return False
+        c = copy.copy(n)
+        for t in c.find_all(class_='ltx_tabular'):
+            t.decompose()
+        return not _text(c) and c.find(pics) is None
 
     def _picture_only(n):
         return not _text(n) and n.find(pics) is not None
@@ -327,7 +637,20 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 and _picture_only(last['node'])):
             _give_pictures(last['node'], f)
             blocks.pop()
-        tag = f.find(class_='ltx_tag')
+        elif (_empty_float(f) and float_type(f.get('class', [])) == 'table' and last and last['type'] == 'paragraph'
+                and last['section'] == section_id and _tables_only(last['node'])):
+            # a table's caption with its table set just before it, outside: the table goes back above it
+            cap = f.find('figcaption', recursive=False)
+            node = last['node'].extract()
+            if cap is not None:
+                cap.insert_before(node)
+            else:
+                f.append(node)
+            blocks.pop()
+        # its own caption's number, else its first caption's, never a list's bullet
+        own = next((c for c in f.find_all(True, recursive=False) if c.name == 'figcaption'), None)
+        tag = (own.find(class_='ltx_tag') if own else None) or next((c.find(class_='ltx_tag') for c in f.find_all('figcaption') if c.find(class_='ltx_tag')), None) \
+            or next((t for t in f.find_all(class_='ltx_tag') if 'ltx_tag_item' not in t.get('class', [])), None)
         add_block(f, float_type(f.get('class', [])), section_id, _text(tag).rstrip(':').strip() if tag else None)
 
     def _only_unknown_commands(n):
@@ -430,6 +753,9 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
                 continue
             url = urljoin(base_url, src)
             name = fetch(url, tmp_dir / 'assets')
+            if name is EMPTY_PICTURE:
+                img.decompose()      # a file too small to hold a picture: the figure asks for one
+                continue
             if name:
                 img['src'] = f'assets/{name}'
             else:
@@ -454,7 +780,7 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             el.decompose()
         if cut_up:
             missing_assets.append(f"{b.get('label') or b['id']}: shows parts of one picture, which arXiv’s web page cannot cut out")
-        elif b['type'] == 'figure' and not node.find(['img', 'svg', 'table', 'math']) and                 not node.find(class_=re.compile('ltx_tabular|ltx_listing|ltx_tikz_box')):
+        elif b['type'] == 'figure' and not _has_content(node):
             missing_assets.append(f"{b.get('label') or b['id']}: no image in the source HTML")
         # The float's own caption (a direct child), not the first sub-figure's.
         caption = node.find('figcaption', recursive=False) if b['type'] in ('figure', 'table', 'algorithm') else None
@@ -524,6 +850,8 @@ def _http_asset_fetcher(url, assets_dir):
         return None
     if response.status_code != 200:
         return None
+    if len(response.content) < MIN_PICTURE_BYTES:
+        return EMPTY_PICTURE
     ext = Path(url.split('?')[0]).suffix.lower() or '.png'
     if ext not in ('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp'):
         ext = '.png'

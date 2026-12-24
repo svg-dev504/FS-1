@@ -279,10 +279,66 @@ doc.addEventListener('pointerdown', () => document.body.classList.remove('toc-op
 // ------------------------------------------------------------------ layout
 // A table (or equation) wider than its column is shrunk to fit it, so every
 // table is seen whole, without scrolling inside it.
+// A label set sideways in a table's first column (LaTeX's \multirow{-n} with
+// a turned label) stands over its group of rows and takes no height of its
+// own; arXiv's page keeps no row span for it, so it made its own row as tall
+// as the label. It is lifted out of the row and stood, centred, over its
+// group: its row and the rows above whose first cell is empty, up to a rule.
+// With no such rows, or rows too short to hold it, it stays where it is.
+function liftSideLabels(t) {
+  const rows = t.rows ? [...t.rows] : [];
+  for (const row of rows) {
+    const cell = row.cells[0];
+    if (!cell || cell.rowSpan > 1) continue;
+    const inner = cell.querySelector('.ltx_transformed_inner[style*="rotate(-90deg)"], .ltx_transformed_inner[style*="rotate(90deg)"]');
+    if (!inner || inner.closest('table') !== t) continue;
+    const box = [...cell.children].find((c) => c.contains(inner));
+    if (!box) continue;
+    const reset = () => { cell.style.position = ''; cell.style.minWidth = ''; box.style.cssText = box.dataset.css || ''; delete cell.dataset.lifted; };
+    if (cell.dataset.lifted) reset();
+    box.dataset.css = box.style.cssText;
+    const need = box.offsetHeight, wide = box.offsetWidth;
+    cell.style.position = 'relative';
+    cell.style.minWidth = `${wide}px`;
+    box.style.position = 'absolute'; box.style.left = '0'; box.style.right = '0'; box.style.display = 'flex'; box.style.justifyContent = 'center';
+    // the group: this row and the rows above it whose first cell is empty, up to a rule
+    let have = row.offsetHeight, top = row;
+    const ruleAbove = (r) => /ltx_border_(t|tt)\b/.test(r.cells[0]?.className || '');
+    const empty = (c) => c && !c.textContent.trim() && !c.querySelector('img, svg, math');
+    // a header row (in the table's head, of heading cells, or every filled cell bold) is no group's
+    const header = (r) => {
+      if (r.parentElement.tagName === 'THEAD') return true;
+      const full = [...r.cells].filter((c) => c.textContent.trim());
+      return full.length > 0 && full.every((c) => c.tagName === 'TH' || c.classList.contains('ltx_th')
+        || [...c.querySelectorAll('.ltx_font_bold')].reduce((n, b) => n + b.textContent.trim().length, 0) >= c.textContent.trim().length);
+    };
+    for (let k = rows.indexOf(row) - 1; k >= 0; k--) {
+      if (ruleAbove(top) || !empty(rows[k].cells[0]) || header(rows[k])) break;
+      have += rows[k].offsetHeight; top = rows[k];
+    }
+    if (top === row || have < need) { reset(); continue; }
+    box.style.top = `${top.offsetTop - row.offsetTop + (have - need) / 2}px`;
+    cell.dataset.lifted = '1';
+  }
+}
+
 function fitTables(root = flow) {
+  // Typed lines (a box of lines set in typewriter type, each ended by hand:
+  // a program's input and output, a record) stay one line each, read from the
+  // left; where they are longer than the column the box is made smaller to
+  // fit, as the paper sets it, rather than its lines broken.
+  for (const b of root.querySelectorAll('.ltx_minipage, .ltx_framed')) {
+    if (b.parentElement.closest('.typed') || !typedLines(b)) continue;
+    b.classList.add('typed');
+    b.style.zoom = '';
+    const host = b.closest('.blk') || b.parentElement, hs = getComputedStyle(host);
+    const room = host.clientWidth - parseFloat(hs.paddingLeft) - parseFloat(hs.paddingRight);
+    if (room > 0 && b.scrollWidth > room + 1) b.style.zoom = String(Math.max(0.4, room / b.scrollWidth));
+  }
   for (const t of root.querySelectorAll('.ltx_tabular, table.ltx_equation, table.ltx_equationgroup')) {
     if (t.parentElement.closest('.ltx_tabular')) continue;
     t.style.zoom = '';
+    if (t.matches('.ltx_tabular')) { liftSideLabels(t); for (const s of t.querySelectorAll('table.ltx_tabular')) liftSideLabels(s); }
     // The room is the passage's width, or the table's container if that has
     // a width of its own (a container that sizes itself to the table, as an
     // inline box does, would never find the table too wide).
@@ -293,7 +349,32 @@ function fitTables(root = flow) {
     const box = t.parentElement.closest('.ltx_tikz_box');      // a box drawn in the paper, beside another
     if (box) { const bs = getComputedStyle(box); room = Math.min(room, box.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight)); }
     if (room > 0 && t.scrollWidth > room + 1) t.style.zoom = String(Math.max(0.4, room / t.scrollWidth));
+    else if (room > 0 && pictureGrid(t) && t.scrollWidth < room * 0.85) {
+      // A grid of pictures keeps the pictures' printed sizes, set for the
+      // printed column, which is narrower than the reader's: there it filled
+      // its figure, here it sat small in a corner of it. It is enlarged to
+      // fill its room, at most twice, and never taller than most of the window.
+      const tall = (window.innerHeight / (parseFloat(flow.style.zoom) || 1)) * 0.7;
+      const z = Math.min(2, room / t.scrollWidth, t.scrollHeight ? tall / t.scrollHeight : 2);
+      if (z > 1.05) t.style.zoom = String(z);
+    }
   }
+}
+// Lines set by hand in typewriter type: a line ended by hand, and most of
+// the words typewriter.
+function typedLines(b) {
+  if (!b.querySelector('br.ltx_break') || b.querySelector('img, svg, .ltx_tabular')) return false;
+  const chars = (e) => e.textContent.replace(/\s+/g, '').length;
+  const all = chars(b);
+  const typed = [...b.querySelectorAll('.ltx_font_typewriter')].filter((x) => !x.parentElement.closest('.ltx_font_typewriter')).reduce((n, x) => n + chars(x), 0);
+  return all > 0 && typed / all >= 0.6;
+}
+// A table that is a grid of pictures (two or more, each cell a picture or a
+// short label under or beside one), not a table of results.
+function pictureGrid(t) {
+  const pics = [...t.querySelectorAll('img')].filter((i) => !i.classList.contains('ltx_icon'));
+  if (pics.length < 2) return false;
+  return [...t.querySelectorAll('td, th, .ltx_td')].every((c) => c.querySelector('img:not(.ltx_icon)') || c.textContent.trim().length <= 30);
 }
 
 // One column: the paper at a readable width; zoom makes it larger.

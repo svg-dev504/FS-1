@@ -60,6 +60,31 @@ export async function assetName(url) {
 
 // html: the page; baseUrl: where it came from. fetchAsset(url) -> Blob | null.
 // Returns { paper, assets: Map(name -> Blob) }.
+// The smallest file that can hold a picture is larger than this (a PNG is at least 67 bytes).
+const MIN_PICTURE_BYTES = 64, EMPTY = Symbol('empty picture');
+// A character of a script other than Latin or Greek (Hebrew onwards), less
+// the blocks of further Latin and Greek letters, of punctuation, symbols and
+// arrows, of private signs, of mathematical letters and of emoji.
+const OTHER_SIGNS = [[0x1D00, 0x1FFF], [0x2000, 0x2BFF], [0x2C60, 0x2C7F], [0xA720, 0xA7FF], [0xAB30, 0xAB6F], [0xE000, 0xF8FF],
+  [0xFB00, 0xFB06], [0xFE00, 0xFE0F], [0x1D400, 0x1D7FF], [0x1F000, 0x1FAFF]];
+const otherScript = (ch) => {
+  const c = ch ? ch.codePointAt(0) : 0;
+  return c >= 0x590 && !OTHER_SIGNS.some(([a, z]) => c >= a && c <= z);
+};
+// The text's width the converter sets boxes against when the paper gives no
+// other (LaTeX's article class at 10 pt), in points.
+const TEXT_WIDTH_PT = 345;
+// A float holds something besides its captions (whose formulas do not count).
+const CONTENT = 'img, svg, object, embed, table, math, [class*="ltx_tabular"], [class*="ltx_listing"], [class*="ltx_tikz_box"]';
+// A box of text (typed lines, a worked example) is content too.
+const TEXT_FIGURE_CHARS = 100;
+const hasContent = (f) => {
+  if ([...f.querySelectorAll(CONTENT)].some((x) => !x.closest('figcaption'))) return true;
+  const c = f.cloneNode(true);
+  c.querySelectorAll('figcaption').forEach((x) => x.remove());
+  return (c.textContent || '').replace(/\s+/g, ' ').trim().length >= TEXT_FIGURE_CHARS;
+};
+const ptWidth = (n) => parseFloat(((n.getAttribute && n.getAttribute('style')) || '').match(/(?:^|;)\s*width:\s*([\d.]+)pt/)?.[1]) || 0;
 const LENGTH_LEFTOVER = /\[-?\d*\.?\d+(?:pt|em|ex|mm|cm|bp|in)\]/g;
 
 export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, parse, source = 'latexml', sourceRef = null } = {}) {
@@ -146,6 +171,175 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     }
   }
 
+  // A line that begins with a bare "=" before a word in bold ("= Date: …") is
+  // a line led by a symbol (an icon) the converter could not draw and wrote
+  // as "="; the "=" goes, as it is no part of the text.
+  for (const p of article.querySelectorAll('.ltx_p')) {
+    const first = p.firstChild, next = first && first.nextSibling;
+    if (first && first.nodeType === 3 && first.nodeValue.trim() === '=' && isEl(next) && cls(next).includes('ltx_font_bold')) first.remove();
+  }
+  // A command the converter did not know, written just before words in
+  // another script (a command choosing that script's font, as before Chinese
+  // or Tibetan): it is no part of the text and goes; the words stay.
+  const nextChar = (n) => {
+    for (let x = n; x && x !== article; x = x.parentNode) {
+      for (let s = x.nextSibling; s; s = s.nextSibling) { const t = (s.textContent || '').trim(); if (t) return String.fromCodePoint(t.codePointAt(0)); }
+    }
+    return '';
+  };
+  for (const e of [...article.querySelectorAll('.ltx_ERROR')]) {
+    if (/^\\[A-Za-z]+$/.test(textOf(e)) && otherScript(nextChar(e))) e.remove();
+  }
+  // A paragraph cannot hold a table or a figure: a browser reading the stored
+  // page would end the paragraph there and spill the rest. Paragraphs around
+  // one become blocks of the same kind.
+  const unParagraph = (n) => {
+    for (let p = n.parentElement; p && p !== article; p = p.parentElement) {
+      if (tagName(p) !== 'p') continue;
+      const d = doc.createElement('div');
+      for (const a of [...p.attributes]) d.setAttribute(a.name, a.value);
+      while (p.firstChild) d.appendChild(p.firstChild);
+      p.replaceWith(d);
+      p = d;
+    }
+  };
+  const rename = (n, name) => {
+    const e = doc.createElement(name);
+    for (const a of [...n.attributes]) e.setAttribute(a.name, a.value);
+    while (n.firstChild) e.appendChild(n.firstChild);
+    n.replaceWith(e);
+    return e;
+  };
+  // A table set inside a line or a scaled box is written with spans, its
+  // cells' spans over several columns or rows only as class names
+  // (ltx_colspan_2), which a browser cannot lay out: a header over four
+  // columns sat over one. It becomes a real table.
+  const SPAN_PARTS = [['ltx_thead', 'thead'], ['ltx_tbody', 'tbody'], ['ltx_tfoot', 'tfoot'], ['ltx_tr', 'tr'], ['ltx_td', 'td']];
+  for (const t of [...article.querySelectorAll('span.ltx_tabular')].reverse()) {
+    for (const [c, name] of SPAN_PARTS) {
+      for (const part of [...t.querySelectorAll(`span.${c}`)]) {
+        if (part.parentElement.closest('.ltx_tabular') !== t) continue;
+        const e = rename(part, name);
+        if (name === 'td') {
+          const col = cls(e).join(' ').match(/ltx_colspan_(\d+)/), row = cls(e).join(' ').match(/ltx_rowspan_(\d+)/);
+          if (col) e.setAttribute('colspan', col[1]);
+          if (row) e.setAttribute('rowspan', row[1]);
+        }
+      }
+    }
+    unParagraph(rename(t, 'table'));
+  }
+  // A float with no caption of its own whose parts each hold one numbered
+  // caption (boxes side by side, each a figure or a table with its caption)
+  // is that many figures or tables: each part becomes one, with its caption,
+  // so each is read, marked and counted on its own.
+  const numbered = (n) => [...n.querySelectorAll('figcaption')].filter((c) => c.querySelector('.ltx_tag'));
+  for (const f of [...article.querySelectorAll('figure')].filter((x) => !x.parentElement.closest('figure'))) {
+    if ([...f.children].some((c) => tagName(c) === 'figcaption')) continue;
+    if ([...f.querySelectorAll('figure')].some((x) => [...x.children].some((c) => tagName(c) === 'figcaption'))) continue;
+    const caps = numbered(f);
+    if (caps.length < 2) continue;
+    const parts = caps.map((c) => { let p = c.parentElement; while (p.parentElement && p.parentElement !== f && numbered(p.parentElement).length === 1) p = p.parentElement; return p; });
+    if (parts.some((p) => p === f || parts.some((q) => q !== p && (q.contains(p) || p.contains(q))))) continue;
+    parts.forEach((part, k) => {
+      const cap = caps[k];
+      // the caption stays where it is read: before the part's content if nothing comes before it
+      const copy = part.cloneNode(true);
+      const cc = numbered(copy)[0];
+      for (let n = cc; n && n !== copy; n = n.parentElement) while (n.nextSibling) n.nextSibling.remove();
+      cc.remove();
+      const before = !!(textOf(copy) || copy.querySelector('img, svg, object, embed, table, .ltx_tabular'));
+      const isTable = /^table/i.test(textOf(cap.querySelector('.ltx_tag')));
+      // set on its own, a part is no longer squeezed beside the others: the
+      // widths that shared the line among them go, a picture fills the column,
+      // and the part stands in the middle, as its float did
+      for (const e of [part, ...part.querySelectorAll('.ltx_tikz_box, .ltx_minipage, .ltx_inline-block, .ltx_logical-block')]) {
+        if (e !== part && e.parentElement.closest('.ltx_tabular, table')) continue;
+        const st = (e.getAttribute('style') || '').replace(/(^|;)\s*width:[^;]*/g, '$1').replace(/^;+|;+$/g, '').replace(/;;+/g, ';');
+        const pic = !!e.querySelector('img:not(.ltx_icon)') && !e.querySelector('table, .ltx_tabular');
+        const out = pic ? `${st ? `${st};` : ''}width:100%` : st;
+        if (out) e.setAttribute('style', out); else e.removeAttribute('style');
+      }
+      const fig = doc.createElement('figure');
+      fig.setAttribute('class', `${isTable ? 'ltx_table' : 'ltx_figure'} ltx_centering`);
+      part.replaceWith(fig);
+      fig.append(part);
+      if (before) fig.append(cap); else fig.prepend(cap);
+      unParagraph(fig);
+    });
+  }
+  // An algorithm in commands the converter did not know (algpseudocode's
+  // \State, \For, \EndFor, \Comment…, shown as red \name with every step run
+  // into one line) is laid out as LaTeX does: a line per step, numbered as the
+  // listing is, loops indented, keywords in bold, comments set to the right.
+  const ALG_LINE = {
+    State: {}, Statex: { plain: true }, Require: { plain: true, pre: 'Require:' }, Ensure: { plain: true, pre: 'Ensure:' },
+    Input: { plain: true, pre: 'Input:' }, Output: { plain: true, pre: 'Output:' },
+    For: { pre: 'for', post: 'do', open: true }, ForAll: { pre: 'for all', post: 'do', open: true }, While: { pre: 'while', post: 'do', open: true },
+    If: { pre: 'if', post: 'then', open: true }, ElsIf: { pre: 'else if', post: 'then', close: true, open: true }, Else: { pre: 'else', close: true, open: true },
+    Repeat: { pre: 'repeat', open: true }, Until: { pre: 'until', close: true }, Loop: { pre: 'loop', open: true },
+    Procedure: { pre: 'procedure', open: true }, Function: { pre: 'function', open: true },
+    EndFor: { pre: 'end for', close: true }, EndWhile: { pre: 'end while', close: true }, EndIf: { pre: 'end if', close: true },
+    EndLoop: { pre: 'end loop', close: true }, EndProcedure: { pre: 'end procedure', close: true }, EndFunction: { pre: 'end function', close: true },
+  };
+  const ALG_INLINE = { Return: 'return', Call: 'call' };
+  const algCommand = (n) => isEl(n) && cls(n).includes('ltx_ERROR') && (textOf(n).match(/^\\([A-Za-z]+)$/) || [])[1];
+  for (const line of [...article.querySelectorAll('.ltx_listingline')]) {
+    const kids = [...line.childNodes];
+    if (!kids.some((n) => ALG_LINE[algCommand(n)] || algCommand(n) === 'Comment')) continue;
+    const tag = kids.find((n) => isEl(n) && cls(n).includes('ltx_tag'));
+    const numberedListing = !!tag && /\d/.test(textOf(tag));
+    let num = Math.max(0, parseInt(textOf(tag || line).replace(/\D+/g, ''), 10) || 0), depth = 0;
+    const lines = [];
+    const start = (spec) => {
+      if (spec.close) depth = Math.max(0, depth - 1);
+      const l = { spec, depth, body: [], comment: null };
+      lines.push(l);
+      if (spec.open) depth += 1;
+      return l;
+    };
+    // what comes before the first command: the line as the converter numbered it (its "0:" is no step of LaTeX's)
+    let cur = { spec: { plain: num === 0 }, depth: 0, body: [], comment: null, first: true };
+    lines.push(cur);
+    for (const n of kids) {
+      if (n === tag) continue;
+      const c = algCommand(n);
+      if (c && ALG_LINE[c]) { cur = start(ALG_LINE[c]); continue; }
+      if (c === 'Comment') { cur.comment = []; continue; }
+      if (c && ALG_INLINE[c]) { const k = doc.createElement('span'); k.setAttribute('class', 'ltx_text ltx_font_bold'); k.textContent = ALG_INLINE[c]; (cur.comment || cur.body).push(k, doc.createTextNode(' ')); continue; }
+      (cur.comment || cur.body).push(n);
+    }
+    const bold = (t) => { const k = doc.createElement('span'); k.setAttribute('class', 'ltx_text ltx_font_bold'); k.textContent = t; return k; };
+    const out = [];
+    for (const l of lines) {
+      if (l.first && !l.body.some((n) => n.nodeType === 1 || n.textContent.trim()) && !l.comment) continue;
+      const div = doc.createElement('div');
+      div.setAttribute('class', 'ltx_listingline');
+      if (numberedListing) {
+        const t = doc.createElement('span');
+        t.setAttribute('class', 'ltx_tag ltx_tag_listingline');
+        t.textContent = l.spec.plain ? '' : `${l.first ? num : ++num}:`;
+        div.append(t);
+      }
+      const body = doc.createElement('span');
+      body.setAttribute('class', 'ltx_alg_body');
+      if (l.depth) body.setAttribute('style', `padding-left:${l.depth * 1.5}em`);
+      if (l.spec.pre) body.append(bold(l.spec.pre), doc.createTextNode(' '));
+      for (const n of l.body) body.append(n);
+      if (l.spec.post) body.append(doc.createTextNode(' '), bold(l.spec.post));
+      div.append(body);
+      if (l.comment) {
+        const cm = doc.createElement('span');
+        cm.setAttribute('class', 'ltx_alg_comment');
+        cm.append(doc.createTextNode('▷ '));
+        for (const n of l.comment) cm.append(n);
+        div.append(cm);
+      }
+      out.push(div);
+    }
+    line.replaceWith(...out);
+  }
+
   const titleNode = article.querySelector('.ltx_title_document');
   const title = titleNode ? textOf(titleNode) : paperId;
   const blocks = [], sections = [], anchorToBlock = new Map();
@@ -157,7 +351,13 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     const sec = sections.find((s) => s.id === section);
     if (sec && sec.first_block === null) sec.first_block = bid;
   };
-  const labelOf = (n) => { const t = n.querySelector('.ltx_tag'); return t ? textOf(t).replace(/:+$/, '').trim() : null; };
+  // A float's label: its own caption's number, else its first caption's (a
+  // float of several), never the bullet of a list inside it.
+  const labelOf = (n) => {
+    const own = [...n.children].find((c) => tagName(c) === 'figcaption');
+    const t = own?.querySelector('.ltx_tag') || n.querySelector('figcaption .ltx_tag') || n.querySelector('.ltx_tag:not(.ltx_tag_item)');
+    return t ? textOf(t).replace(/:+$/, '').trim() : null;
+  };
 
   const abstract = article.querySelector('.ltx_abstract');
   if (abstract) {
@@ -170,8 +370,15 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
   // picture just before it, uncaptioned and on its own: that picture is the
   // figure's. (Within one paragraph, or the paragraph block just before.)
   const PICS = 'img, object, embed';
-  const emptyFigure = (f) => tagName(f) === 'figure' && floatType(cls(f)) === 'figure'
-    && !f.querySelector('img, svg, object, embed, table, math, [class*="ltx_tabular"], [class*="ltx_listing"], .ltx_tikz_box');
+  const emptyFloat = (f) => tagName(f) === 'figure' && !hasContent(f);
+  const emptyFigure = (f) => emptyFloat(f) && floatType(cls(f)) === 'figure';
+  // all it holds is tables: no words or pictures outside them
+  const tablesOnly = (n) => {
+    if (!n.querySelector('.ltx_tabular')) return false;
+    const c = n.cloneNode(true);
+    c.querySelectorAll('.ltx_tabular').forEach((t) => t.remove());
+    return !textOf(c) && !c.querySelector(PICS);
+  };
   const pictureOnly = (n) => !textOf(n) && !!n.querySelector(PICS);
   const givePictures = (from, fig) => {
     const cap = [...fig.children].find((c) => tagName(c) === 'figcaption') || null;
@@ -181,6 +388,12 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     const last = blocks[blocks.length - 1];
     if (emptyFigure(f) && last && last.type === 'paragraph' && last.section === section && pictureOnly(last.node)) {
       givePictures(last.node, f);
+      blocks.pop();
+    } else if (emptyFloat(f) && floatType(cls(f)) === 'table' && last && last.type === 'paragraph' && last.section === section && tablesOnly(last.node)) {
+      // A table's caption with the table set just before it, outside: the
+      // converter moved the table out of its float (tables in boxes side by
+      // side, or in a box with a picture). The table goes back above its caption.
+      f.insertBefore(last.node, [...f.children].find((c) => tagName(c) === 'figcaption') || null);
       blocks.pop();
     }
     addBlock(f, floatType(cls(f)), section, labelOf(f));
@@ -203,8 +416,38 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     if (textOf(para)) addBlock(para, 'paragraph', section);
     for (const f of floats) addFloat(f, section);
   };
+  // Boxes set side by side in the running text (minipages one after another:
+  // a picture beside a table, labels under a strip of pictures) are one row,
+  // as printed, not a column of separate passages: they become one block.
+  const isBox = (n) => isEl(n) && tagName(n) === 'div' && cls(n).includes('ltx_minipage')
+    && !n.querySelector('figure, .ltx_float, section, .ltx_equation, .ltx_equationgroup');   // equations stay units of their own
+  // The text's width: the default, or the widest box, if wider (no box is
+  // wider than a page).
+  const textWidth = Math.max(TEXT_WIDTH_PT, ...[...article.querySelectorAll('.ltx_minipage')].map(ptWidth).filter((w) => w <= 600));
+  const rows = (children) => {
+    const out = [];
+    for (let i = 0; i < children.length; i++) {
+      let j = i;
+      while (isBox(children[i]) && j + 1 < children.length && isBox(children[j + 1])) j++;
+      if (j === i) { out.push(children[i]); continue; }
+      const row = doc.createElement('div');
+      row.setAttribute('class', 'ltx_minipage_row');
+      children[i].parentNode.insertBefore(row, children[i]);
+      // Boxes wider together than the text run on to a new line, as printed.
+      let line = 0;
+      for (let k = i; k <= j; k++) {
+        const w = ptWidth(children[k]);
+        if (line > 0 && line + w > textWidth * 1.01) { const br = doc.createElement('div'); br.setAttribute('class', 'ltx_row_break'); row.appendChild(br); line = 0; }
+        row.appendChild(children[k]);
+        line += w;
+      }
+      out.push(row);
+      i = j;
+    }
+    return out;
+  };
   const walk = (children, section, level) => {
-    for (const child of children) {
+    for (const child of rows(children)) {
       if (!isEl(child)) continue;
       const c = cls(child), name = tagName(child);
       if (isSection(child)) {
@@ -218,6 +461,8 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
         const secId = child.getAttribute('id') || 'bib';
         addSection(secId, 'References', 1, null);
         addBlock(child.querySelector('.ltx_biblist') || child, 'references', secId);
+      } else if (c.includes('ltx_minipage_row')) {
+        addBlock(child, 'paragraph', section);
       } else if (name === 'figure' || c.includes('ltx_float')) {
         addFloat(child, section);
       } else if (c.includes('ltx_para')) {
@@ -291,11 +536,16 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
         let name = null;
         try {
           const blob = fetchAsset ? await fetchAsset(url) : null;
-          if (blob) { name = await assetName(url); assets.set(name, blob); }
+          // A file too small to hold a picture (arXiv sometimes serves a
+          // picture as its first few bytes only): no picture, so the figure
+          // asks for one instead of showing nothing.
+          if (blob && blob.size < MIN_PICTURE_BYTES) name = EMPTY;
+          else if (blob) { name = await assetName(url); assets.set(name, blob); }
         } catch (_) { name = null; }
         tried.set(url, name);
       }
       const name = tried.get(url);
+      if (name === EMPTY) { img.remove(); continue; }
       if (name) img.setAttribute('src', `assets/${name}`); else missing.push(url);
       img.setAttribute('loading', 'lazy');
       // In a grid of pictures (a table) each keeps the width the paper gives
@@ -308,7 +558,7 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     for (const el of node.querySelectorAll('*')) for (const at of [...el.attributes].map((x) => x.name)) if (at.startsWith('on')) el.removeAttribute(at);
     node.querySelectorAll('script, style, iframe, object, embed').forEach((n) => n.remove());
     if (cutUp) missing.push(`${b.label || b.id}: shows parts of one picture, which arXiv’s web page cannot cut out`);
-    else if (b.type === 'figure' && !node.querySelector('img, svg, table, math') && !node.querySelector('[class*="ltx_tabular"], [class*="ltx_listing"], .ltx_tikz_box')) {
+    else if (b.type === 'figure' && !hasContent(node)) {
       missing.push(`${b.label || b.id}: no image in the source HTML`);
     }
     // The float's own caption (a direct child), not the first sub-figure's.

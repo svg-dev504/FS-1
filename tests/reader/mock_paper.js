@@ -9,7 +9,7 @@ export async function loadPaper(paperId) {
   const saved = await fetch(`/tests/js/arxiv_pages/${paperId}.html`);
   const html = await (saved.ok ? saved : await fetch(`https://arxiv.org/html/${paperId}`)).text();
   const base = `https://arxiv.org/html/${paperId}`;
-  const fetchAsset = async (url) => { const { assetName } = await import('/web/js/arxiv.js'); urls.set(await assetName(url), url); return new Blob(['x']); };
+  const fetchAsset = async (url) => { const { assetName } = await import('/web/js/arxiv.js'); urls.set(await assetName(url), url); return new Blob([new Uint8Array(100)]); };
   const { paper } = await buildFromLatexml(html, base, paperId, { fetchAsset, parse: (h) => new DOMParser().parseFromString(h, 'text/html') });
   // &pdffigures=Figure%201,Figure%202: those figures as taken from the PDF (data.js useFiguresFromPdf)
   const pf = new URLSearchParams(location.search).get('pdffigures');

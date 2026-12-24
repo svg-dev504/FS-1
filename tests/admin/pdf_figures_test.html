@@ -35,9 +35,10 @@ const out = document.getElementById('out');
 if (!id) { out.textContent = 'Name a saved paper: ?paper=<arXiv ID>'; throw new Error('no paper'); }
 const lines = [], fails = [];
 const check = (name, ok) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if (!ok) fails.push(name); out.textContent = lines.join('\n'); };
-const pdf = `/tests/js/arxiv_pdfs/${id}.pdf`;
+// the PDF: ?pdf=<address> (arXiv's, read in the browser only), else a saved copy
+const pdf = qs.get('pdf') || `/tests/js/arxiv_pdfs/${id}.pdf`;
 const html = await (await fetch(`/tests/js/arxiv_pages/${id}.html`)).text();
-const build = async () => (await buildFromLatexml(html, `https://arxiv.org/html/${id}`, id, { fetchAsset: async () => new Blob(['x']) })).paper;
+const build = async () => (await buildFromLatexml(html, `https://arxiv.org/html/${id}`, id, { fetchAsset: async () => new Blob([new Uint8Array(100)]) })).paper;
 const stored = async () => JSON.parse(await files.get('p1/paper.json').text());
 const store = async (paper) => { files.set('p1/paper.json', new Blob([JSON.stringify(paper)])); tables.papers = [{ id: 'p1', missing_assets: paper.missing_assets }]; };
 const fig = (paper, label) => paper.blocks.find((b) => b.type === 'figure' && b.label === label);

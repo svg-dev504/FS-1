@@ -181,11 +181,12 @@ function paperFrame(pagesWords) {
 
 // The running head of each page: a line in the top fifth of the page that is
 // printed, the same words at the same height, on many pages (the paper's
-// title, the authors). Its bottom on each page (or null). A running head's
+// title, the authors, the page's number). Its bottom on each page (or null). A running head's
 // words may be the paper's own (its title), so they can count as text; a
 // figure at the top of a page still never reaches up into it.
 function runningHeads(pagesWords) {
-  const lineKey = (ws, w) => `${Math.round(w.y0)}|${ws.filter((v) => Math.abs(v.y0 - w.y0) < 1.5).slice(0, 4).map((v) => norm(v.raw)).join(' ')}`;
+  // (numbers count as the same: a page's number changes from page to page)
+  const lineKey = (ws, w) => `${Math.round(w.y0)}|${ws.filter((v) => Math.abs(v.y0 - w.y0) < 1.5).slice(0, 4).map((v) => norm(v.raw).replace(/\d+/g, '#')).join(' ')}`;
   const seen = new Map();
   const tops = pagesWords.map((ws) => {
     if (!ws.length) return [];
@@ -278,6 +279,12 @@ function fitTables(regions, units, words, owner, P, graphics) {
   }
 }
 
+// How far from a drawing a label printed beside it may be, in points: any
+// text close by (NEAR), and, a little further (a row's name at its left, a
+// panel's title above it), words that are the figure's own on arXiv's page
+// (in its drawing); a heading as near as that is no part of it.
+const NEAR = 8, LABEL_GAP = 16;
+
 // A figure: what the page draws next to its caption (pictures, the lines of
 // plots and diagrams, and the labels among them), in the caption's column or
 // across the page when the caption is across it; above the caption, or below
@@ -309,6 +316,9 @@ function fitFigures(regions, units, words, owner, P, graphics) {
       }
     }
     const inArea = (b) => { const [x] = mid(b); return x >= area.x0 && x <= area.x1 && b.x1 - b.x0 <= (area.x1 - area.x0) * 1.15; };
+    // the figure's own words on arXiv's page (those of its drawing; not its caption's)
+    const ownWords = new Set((u.text || '').split(/\s+/).map(norm).filter(Boolean));
+    const own = { has: (b) => ownWords.has(norm(b.raw)) };
     const blocked = (b) => stops.some((r) => within(b, r));
     const drawnIn = (y0, y1) => {
       const inBand = (b) => { const [, y] = mid(b); return y >= y0 && y <= y1 && b.y1 - b.y0 <= y1 - y0 + 10; };
@@ -322,7 +332,8 @@ function fitFigures(regions, units, words, owner, P, graphics) {
         grown = false;
         for (const b of t) {
           if (within(b, box)) continue;
-          const touch = b.x1 >= box.x0 - 8 && b.x0 <= box.x1 + 8 && b.y1 >= box.y0 - 8 && b.y0 <= box.y1 + 8;
+          const d = own.has(b) ? LABEL_GAP : NEAR;
+          const touch = b.x1 >= box.x0 - d && b.x0 <= box.x1 + d && b.y1 >= box.y0 - d && b.y0 <= box.y1 + d;
           if (touch) { box = union([box, b], page); grown = true; }
         }
       }

@@ -68,6 +68,47 @@ the column when wider) and counted as passages of their section. Both splits
 are made when a paper is loaded, so they apply to papers stored earlier; the
 first part keeps the block's id.
 
+**What the importer rebuilds** (`web/js/arxiv.js` and its twin
+`app/ingest.py`, so only papers loaded or loaded again after 24 Dec 2026):
+boxes side by side that each hold a figure or a table with its own numbered
+caption, in a float with no caption of its own, become one figure or table
+each, at full width; a table arXiv's page writes with spans (its spans over
+several columns only as class names) becomes a real table with them; and an
+algorithm in commands the converter did not know (`\State`, `\For`,
+`\Comment`…, shown as red text in one run) is set a line per step, numbered,
+loops indented, keywords bold and comments on the right; a bare "=" leading
+a line before a bold word (an icon the converter could not draw) goes;
+boxes set side by side in the text (minipages one after another, such as
+labels under a strip of pictures, or a picture beside a table) are one unit,
+a row, laid out side by side as printed (boxes of display equations stay
+apart, so equations stay units of their own); and a picture file too small
+to hold a picture (arXiv sometimes serves only a file's first bytes) is
+left out, so the figure is listed as having no picture and can be taken
+from the PDF. In
+the reader, a label turned sideways in a table's first column stands centred
+beside its group of rows instead of making its row as tall as itself
+(`liftSideLabels`); columns of text cards (a conversation) fill their
+columns and stand one under the other when the window is too narrow; a
+figure or table that stood beside others, or that the text flowed around,
+stands centred on its own, a picture of that kind filling the column; and a
+grid of pictures, sized for the narrower printed column, is enlarged to fill
+its room (at most twice, `pictureGrid`), its labels centred under them.
+Bars drawn with rules keep their light track; a cell arXiv's page guesses
+to be a heading is bold only where the paper makes it bold; sans-serif text
+stays sans serif; and a box of text with a width (`\makebox`) never wraps.
+A table's caption that arXiv's page sets apart from its table (tables in
+boxes side by side, or beside a picture) gets its table back above it; boxes
+wider together than the text run on to a new line, as printed;
+table rows are set close (line height 1.25), as printed; an
+unknown command just before words in another script (a font switch, such
+as before Chinese or Tibetan) is dropped; lines typed in typewriter type and
+ended by hand stay whole, read from the left, and their box is made smaller
+to fit (`typedLines` in reader.js); framed boxes are framed; and a figure
+that is a box of text (100 characters or more besides its caption) is not
+listed as missing a picture. Taking a figure from the PDF also takes the
+words the figure itself holds up to 16 pt from its drawing (titles, row
+names), and a page's number counts as part of its running head.
+
 ## The reader
 * **Layout**: one column for everyone since 22 Dec 2026 (no question in the
   welcome, no setting on the participant's page). What follows describes the
@@ -288,9 +329,15 @@ cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references f
 `tests/admin/picks_test.html` (through the test server below) checks the
 admin-pick rule on invented data. `tests/admin/pdf_figures_test.html?paper=<id>`
 checks taking figures from the PDF on a paper saved in `tests/js/` (below) and
-shows every figure cut, to compare with the PDF by eye; the test reader with
+shows every figure cut, to compare with the PDF by eye (`&pdf=https://arxiv.org/pdf/<id>`
+reads arXiv's PDF in the browser instead of a saved copy; `&figures=Fig.%203`
+shows only those); the test reader with
 `&pdffigures=Figure%201,…` shows those figures as taken from the PDF, and the
 test dashboard with `?fixes=1` shows a card with the figure fixes.
+`tests/reader/overlap_check.js`, loaded into a test reader page (add a
+`<script>` with it from the console), lists table text that runs out of its
+cell, tables still wider than the passage, and the gaps between pictures side
+by side (in `window.__overlap`).
 `pdfmap_check.mjs` needs arXiv's web page in `tests/js/arxiv_pages/<id>.html`
 and the PDF in `tests/js/arxiv_pdfs/<id>.pdf` (not committed); with `--show` it
 lists where every unit was placed. It fails if a table, figure or equation

@@ -135,6 +135,15 @@ body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
 .blk .ltx_tag_figure, .blk .ltx_tag_table { font-weight: 650; }
 .ltx_flex_figure { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 10px; }
 .ltx_flex_cell { flex: 1 1 0; min-width: 120px; }
+/* Columns of text cards side by side (a conversation, a prompt and its
+   answer: boxes of text, no pictures) fill their columns instead of keeping
+   the narrow width the page gave them, and where the window has no room for
+   the columns side by side they stand one under the other, at full width,
+   rather than being squeezed. */
+.ltx_flex_cell:has(> .ltx_figure_panel .ltx_tikz_box):not(:has(img:not(.ltx_icon), svg, .ltx_tabular)) { min-width: 15em; }
+.ltx_flex_cell > .ltx_figure_panel:has(.ltx_tikz_box):not(:has(img:not(.ltx_icon), svg, .ltx_tabular)) { width: 100% !important; }
+.ltx_flex_cell > .ltx_figure_panel:not(:has(img:not(.ltx_icon), svg, .ltx_tabular)) .ltx_tikz_box,
+.ltx_flex_cell > .ltx_figure_panel:not(:has(img:not(.ltx_icon), svg, .ltx_tabular)) .ltx_tikz_box > .ltx_minipage { width: 100% !important; }
 /* A panel the paper aligns at its top (a minipage [t]) stays at the top of its row. */
 .ltx_flex_cell:has(> .ltx_align_top) { align-self: flex-start; }
 .ltx_flex_break { flex-basis: 100%; height: 0; }
@@ -142,6 +151,9 @@ body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
 .ltx_tabular .ltx_tr { display: table-row; } .ltx_tabular .ltx_td, .ltx_tabular .ltx_th { display: table-cell; }
 .ltx_thead { display: table-header-group; } .ltx_tbody { display: table-row-group; }
 .ltx_td, .ltx_th { padding: 3px 7px; vertical-align: middle; }
+/* A cell arXiv's page guesses to be a heading (th) is bold only where the
+   paper makes it bold (its text says so), as in LaTeX, not by default. */
+.blk .ltx_tabular th { font-weight: inherit; }
 .ltx_border_t { border-top: 1px solid var(--rule); } .ltx_border_b { border-bottom: 1px solid var(--rule); }
 .ltx_border_l { border-left: 1px solid var(--rule); } .ltx_border_r { border-right: 1px solid var(--rule); }
 .ltx_border_tt { border-top: 2px solid var(--rule); } .ltx_border_bb { border-bottom: 2px solid var(--rule); }
@@ -156,10 +168,55 @@ body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
 .blk .ltx_tabular .ltx_inline-block:has(> .ltx_p) { vertical-align: middle; }
 .blk .ltx_tabular .ltx_inline-block > .ltx_p { display: block; margin: 0; white-space: nowrap; }
 .blk .ltx_tabular .ltx_td:has(.ltx_inline-block > .ltx_p) { white-space: nowrap; }
+/* As in LaTeX: a cell of an ordinary column (l, c, r) is one line, never
+   broken where the table is short of room (a table too wide is shrunk whole,
+   fitTables), and a column LaTeX gives a width (p{…}) wraps its text inside
+   that width; kept on one line it ran into the next column. A stacked cell
+   has no width, so it stays as above; nor does a box of text with a width
+   but no paragraphs (LaTeX's \makebox, a span on arXiv's page), which LaTeX
+   never breaks either. */
+.blk .ltx_tabular .ltx_td, .blk .ltx_tabular .ltx_th { white-space: nowrap; }
+.blk .ltx_tabular [style*="width:"]:not(img, svg, .ltx_tabular, .ltx_td, .ltx_th, span.ltx_text.ltx_inline-block:not(:has(.ltx_p))), .blk .ltx_tabular .ltx_inline-block[style*="width:"] > .ltx_p { white-space: normal; }
+/* Pictures side by side in a grid that arXiv's page sets with no space
+   between its columns (the space LaTeX put there is lost) are kept a little
+   apart, as printed, not touching; the grid's outer edges stay flush. */
+.blk .ltx_tabular .ltx_td[style*="padding-left:0.0pt"]:has(img:not(.ltx_icon)):not(.ltx_nopad_l) { padding-left: 3px !important; }
+.blk .ltx_tabular .ltx_td[style*="padding-right:0.0pt"]:has(img:not(.ltx_icon)):not(.ltx_nopad_r) { padding-right: 3px !important; }
 /* A cell ending in a column separator mark (drawn on arXiv, blank here)
    kept wrapping the mark onto an empty second line, lifting the cell's
    text. LaTeX never wraps such a cell; a table too wide is shrunk to fit. */
 .blk .ltx_tabular .ltx_td:has(.ltx_rule) { white-space: nowrap; }
+/* A bar drawn as LaTeX does it: a full-length rule in a box of no width (the
+   track, drawn under what follows) and a rule as long as the value over it.
+   The track keeps its length (no box squeezes it to nothing) and is drawn
+   light, so the value reads against it; arXiv's page draws every rule black,
+   having lost their colours. */
+.blk .ltx_inline-block[style*="width:0.0pt"]:has(> .ltx_rule) { overflow: visible; vertical-align: baseline; }
+.blk .ltx_inline-block[style*="width:0.0pt"] > .ltx_rule { max-width: none; }
+.blk .ltx_inline-block[style*="width:0.0pt"]:has(+ .ltx_rule) > .ltx_rule { background-color: #dcdcdc; }
+/* Boxes the paper sets side by side in the text (the importer's row): side by
+   side here too, sharing the line as in print, each standing at the top,
+   middle or bottom of the row as LaTeX places it (the middle unless told). */
+.blk .ltx_minipage_row { display: flex; align-items: center; justify-content: center; gap: .8em; width: 100%; }
+.blk .ltx_minipage_row > .ltx_minipage { flex: 1 1 auto; min-width: 0; max-width: none; }
+.blk .ltx_minipage_row > .ltx_align_top { align-self: flex-start; }
+.blk .ltx_minipage_row > .ltx_align_bottom { align-self: flex-end; }
+/* Inside a minipage LaTeX puts no space between paragraphs, and its lines are set close, as a caption is. */
+.blk .ltx_minipage_row .ltx_p { margin: 0; }
+.blk .ltx_minipage_row { line-height: 1.35; }
+/* Boxes wider together than the text run on to a new line, as printed
+   (the importer marks where). */
+.blk .ltx_minipage_row:has(> .ltx_row_break) { flex-wrap: wrap; row-gap: 1em; }
+.blk .ltx_minipage_row > .ltx_row_break { flex-basis: 100%; height: 0; }
+/* Text the paper sets in its sans-serif face (\textsf) is sans serif here too. */
+.blk .ltx_font_sansserif { font-family: var(--sans); }
+/* Medium weight (\mdseries) inside bold: the rest of a caption whose first
+   words are bold. */
+.ltx_font_medium, .ltx_font_bold .ltx_font_medium, .ltx_font_bold .ltx_font_medium :not(.ltx_font_bold) { font-weight: normal; }
+/* A table's rows are set close, as printed (LaTeX sets a row at about 1.2
+   times its type size), not at the spacing of the running text; so are the
+   lines of a cell of set width. */
+.blk .ltx_tabular :is(td, th) { line-height: 1.25; }
 .blk .ltx_tabular .ltx_td [style*="bottom:"] { bottom: auto !important; }
 .ltx_transformed_outer, .ltx_transformed_inner { display: block !important; transform: none !important; width: auto !important; height: auto !important; }
 /* Text the paper turns a quarter (a row label set sideways) stays sideways,
@@ -193,9 +250,23 @@ table.ltx_equation, table.ltx_equationgroup { width: 100%; margin: .4em 0; }
 .ltx_listing, .ltx_listingline { display: block; text-align: left; }
 .ltx_lst_space { white-space: pre-wrap; }
 .ltx_listing_data { display: none; }
+/* An algorithm the importer laid out line by line (its steps were commands
+   the converter did not know): the number, the step indented as deep as its
+   loop, and the comment set to the right, as LaTeX's algorithmic does. */
+.ltx_listingline:has(> .ltx_alg_body) { display: flex; align-items: baseline; gap: .4em; padding-left: 0; text-indent: 0; }
+.ltx_listingline > .ltx_alg_body { flex: 1 1 auto; min-width: 0; }
+.ltx_listingline:has(> .ltx_alg_body) > .ltx_tag_listingline { flex: 0 0 1.9em; margin-right: 0; }
+.ltx_alg_comment { flex: 0 1 auto; max-width: 45%; margin-left: 1em; text-align: right; }
 /* Typed text (verbatim: a prompt, program output) keeps its lines at the
    left, also inside a box the paper centres. */
 .blk pre, .blk .ltx_verbatim { text-align: left; }
+/* Typed lines ended by hand (reader.js typedLines): one line each, from the
+   left; the box is as wide as its longest line (the reader makes it smaller
+   to fit the column). */
+.blk .typed { text-align: left; white-space: nowrap; width: max-content !important; max-width: none !important; }
+.blk .typed > .ltx_p { display: block; margin: 0; }
+/* A box the paper frames (\fbox, a framed minipage). */
+.blk .ltx_framed_rectangle { border: 1px solid var(--rule); padding: .35em .6em; }
 .ltx_bibitem { margin-bottom: .4em; list-style: none; }
 .ltx_biblist { padding-left: 0; }
 /* A list item is the bullet/number followed by its text on the same line. */
@@ -403,6 +474,21 @@ ol.howto li span { color: var(--ink-2); font-size: .93rem; }
 .tutorial .dots i.on { background: var(--mark); }
 /* Figure panels with a fixed width from the paper never stick out of the column. */
 .blk .ltx_minipage, .blk .ltx_figure_panel { max-width: 100%; }
+/* A figure or table split out of a float where it stood beside others keeps
+   the share of the line it had there; on its own it stands in the middle of
+   the column, as LaTeX centres a float, not at its left edge. A picture on
+   its own fills the column (its height still kept within the window). */
+/* In a table of pictures, a box of centred lines with no width of its own is
+   a column of fixed width (LaTeX's p{…}) whose width arXiv's page dropped:
+   it fills its cell, so a picture and the label under it are centred in
+   their column, as printed, not pushed to its left edge. */
+.blk .ltx_tabular:has(img:not(.ltx_icon)) .ltx_td > .ltx_inline-block:not([style*="width"]):has(> .ltx_p.ltx_align_center):not(:has(> :not(.ltx_p))) { display: block; }
+.blk > figure:is(.ltx_figure_panel, .ltx_minipage), .blk > figure.ltx_figure_panel > .ltx_figure_panel { margin-left: auto; margin-right: auto; }
+/* A figure the text flowed around in the paper (wrapfigure) stands on its own
+   here, with no text beside it: in the middle, at the size the paper gave it. */
+.blk > figure:is(.ltx_align_floatright, .ltx_align_floatleft) { float: none; margin-left: auto; margin-right: auto; }
+.blk > figure:is(.ltx_figure_panel, .ltx_minipage):has(img:not(.ltx_icon)):not(:has(.ltx_tikz_box)) { width: 100% !important; }
+.blk > figure.ltx_figure_panel:has(img:not(.ltx_icon)):not(:has(table, .ltx_tabular, .ltx_tikz_box)) img:not(.ltx_icon) { width: 100%; }
 
 /* the (i) button in the top bar: how this page works / the marking tutorial */
 .bar .info-howto { width: 30px; height: 30px; padding: 0; border-radius: 50%; justify-content: center; font: italic 700 15px/1 Georgia, serif; }

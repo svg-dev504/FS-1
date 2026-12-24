@@ -28,7 +28,7 @@ for (const c of cases) {
   // linkedom splits text at character references (a -&gt; b becomes three
   // pieces); a browser keeps one piece, so join them as a browser would.
   const parse = (h) => { const d = new DOMParser().parseFromString(h, 'text/html'); d.documentElement.normalize(); return d; };
-  const { paper } = await buildFromLatexml(c.html, c.base, 'x', { fetchAsset: async () => new Blob(['x']), parse });
+  const { paper } = await buildFromLatexml(c.html, c.base, 'x', { fetchAsset: async () => new Blob([new Uint8Array(100)]), parse });
   const problems = [];
   if (paper.title !== pyOut.title) problems.push(`title: ${paper.title} | ${pyOut.title}`);
   if (JSON.stringify(paper.sections) !== JSON.stringify(pyOut.sections)) problems.push('sections differ');
@@ -46,6 +46,10 @@ for (const c of cases) {
     if (imgs(paper.blocks[i].html) !== imgs(pyOut.blocks[i].html)) problems.push(`block ${i} images differ`);
     const styles = (h, re) => (h.match(re) || []).map((t) => (t.match(/style="([^"]*)"/) || [])[1] || '').join('|');
     const boxes = (h) => styles(h, /<div [^>]*ltx_tikz_box[^>]*>/g) + `#${(h.match(/ltx_icon/g) || []).length}#` + styles(h, /<img [^>]*>/g);
+    // rebuilt structures: real tables and their spans, figures made of a float's parts, algorithm lines
+    const shape = (h) => ['<table', '<figure', '<p[ >]', 'colspan="\\d+"', 'rowspan="\\d+"', 'ltx_listingline', 'ltx_alg_comment', 'padding-left:[\\d.]+em']
+      .map((k) => (h.match(new RegExp(k, 'g')) || []).join('')).join('#');
+    if (shape(paper.blocks[i].html) !== shape(pyOut.blocks[i].html)) problems.push(`block ${i} tables, figures or algorithm lines differ:\n  js ${shape(paper.blocks[i].html).slice(0, 300)}\n  py ${shape(pyOut.blocks[i].html).slice(0, 300)}`);
     if (boxes(paper.blocks[i].html) !== boxes(pyOut.blocks[i].html)) problems.push(`block ${i} boxes, icons or picture sizes differ:\n  js ${boxes(paper.blocks[i].html).slice(0, 300)}\n  py ${boxes(pyOut.blocks[i].html).slice(0, 300)}`);
   }
   if (JSON.stringify(paper.missing_assets) !== JSON.stringify(pyOut.missing_assets)) problems.push(`missing assets: ${JSON.stringify(paper.missing_assets).slice(0, 200)} | ${JSON.stringify(pyOut.missing_assets).slice(0, 200)}`);

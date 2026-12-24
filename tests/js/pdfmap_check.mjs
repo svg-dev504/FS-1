@@ -26,7 +26,7 @@ let bad = 0;
 const expectCols = { '1706.03762': 1, '2312.00752': 1, '2404.19756': 1, '2401.10891': 2 };
 for (const id of ids.length ? ids : all) {
   const html = readFileSync(new URL(`arxiv_pages/${id}.html`, here), 'utf8');
-  const { paper } = await buildFromLatexml(html, `https://arxiv.org/html/${id}`, id, { fetchAsset: async () => new Blob(['x']) });
+  const { paper } = await buildFromLatexml(html, `https://arxiv.org/html/${id}`, id, { fetchAsset: async () => new Blob([new Uint8Array(100)]) });
   splitEquations(splitCaptions(paper));
   paper.blocks.forEach((b, i) => { b.index = i; });
   const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(new URL(`arxiv_pdfs/${id}.pdf`, here))), verbosity: 0 }).promise;
