@@ -95,7 +95,9 @@ body.two .blk.cont { padding-top: 2px; }
 .blk[data-type=caption] .ltx_caption { margin-top: 0; font-size: 1em; }
 .blk[data-type=equation] { break-inside: avoid; }
 .blk[data-type=references] { font-size: .88em; }
-.blk .enlarge { position: absolute; top: 8px; right: 8px; display: none; font-family: var(--sans); z-index: 3; }
+/* The Enlarge button sits on the passage's top edge, over the gap above it,
+   so it never covers the figure or table. */
+.blk .enlarge { position: absolute; top: 0; transform: translateY(calc(-100% + 10px)); right: 8px; display: none; font-family: var(--sans); z-index: 3; }
 .blk:hover .enlarge { display: inline-flex; }
 body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
 /* LaTeXML content */
@@ -160,6 +162,12 @@ body:not(.tools) .blk[data-type=table] { cursor: zoom-in; }
 .blk .ltx_tabular .ltx_td:has(.ltx_rule) { white-space: nowrap; }
 .blk .ltx_tabular .ltx_td [style*="bottom:"] { bottom: auto !important; }
 .ltx_transformed_outer, .ltx_transformed_inner { display: block !important; transform: none !important; width: auto !important; height: auto !important; }
+/* Text the paper turns a quarter (a row label set sideways) stays sideways,
+   and takes the room it needs: written top to bottom rather than drawn turned,
+   so nothing else can lie over it. */
+.ltx_transformed_inner[style*="rotate(-90deg)"], .ltx_transformed_inner[style*="rotate(90deg)"] { writing-mode: vertical-rl; white-space: nowrap; margin: 0 auto; }
+.ltx_transformed_inner[style*="rotate(-90deg)"] { transform: rotate(180deg) !important; }
+.ltx_transformed_inner .ltx_p { margin: 0; }
 table.ltx_equation, table.ltx_equationgroup { width: 100%; margin: .4em 0; }
 .ltx_eqn_cell { padding: 0 4px; }
 .ltx_eqn_center_padleft, .ltx_eqn_center_padright { width: 50%; }

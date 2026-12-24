@@ -44,8 +44,9 @@ for (const c of cases) {
     }
     const imgs = (h) => [...h.matchAll(/src="(assets\/[^"]+)"/g)].map((m) => m[1]).join();
     if (imgs(paper.blocks[i].html) !== imgs(pyOut.blocks[i].html)) problems.push(`block ${i} images differ`);
-    const boxes = (h) => (h.match(/<div [^>]*ltx_tikz_box[^>]*>/g) || []).map((t) => (t.match(/style="([^"]*)"/) || [])[1]).join('|') + `#${(h.match(/ltx_icon/g) || []).length}`;
-    if (boxes(paper.blocks[i].html) !== boxes(pyOut.blocks[i].html)) problems.push(`block ${i} boxes or icons differ:\n  js ${boxes(paper.blocks[i].html).slice(0, 300)}\n  py ${boxes(pyOut.blocks[i].html).slice(0, 300)}`);
+    const styles = (h, re) => (h.match(re) || []).map((t) => (t.match(/style="([^"]*)"/) || [])[1] || '').join('|');
+    const boxes = (h) => styles(h, /<div [^>]*ltx_tikz_box[^>]*>/g) + `#${(h.match(/ltx_icon/g) || []).length}#` + styles(h, /<img [^>]*>/g);
+    if (boxes(paper.blocks[i].html) !== boxes(pyOut.blocks[i].html)) problems.push(`block ${i} boxes, icons or picture sizes differ:\n  js ${boxes(paper.blocks[i].html).slice(0, 300)}\n  py ${boxes(pyOut.blocks[i].html).slice(0, 300)}`);
   }
   if (JSON.stringify(paper.missing_assets) !== JSON.stringify(pyOut.missing_assets)) problems.push(`missing assets: ${JSON.stringify(paper.missing_assets).slice(0, 200)} | ${JSON.stringify(pyOut.missing_assets).slice(0, 200)}`);
   console.log(problems.length ? `DIFFERENT ${c.name}\n${problems.join('\n')}` : `same      ${c.name}: ${paper.blocks.length} blocks, ${paper.sections.length} sections`);

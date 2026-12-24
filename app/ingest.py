@@ -435,6 +435,16 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             else:
                 missing_assets.append(url)
             img['loading'] = 'lazy'
+            # In a grid of pictures (a table) each keeps the width the paper
+            # gives it, so the grid looks as printed; the reader shrinks a grid
+            # too wide.
+            try:
+                sw = float(img.get('width') or 0)
+            except ValueError:
+                sw = 0
+            st = (img.get('style') or '').strip().rstrip(';')
+            if sw > 0 and img.find_parent(class_='ltx_tabular') and not re.search(r'(^|[;\s])width:', st):
+                img['style'] = (st + ';' if st else '') + f'width:{sw:g}px'
             img.attrs.pop('width', None)
             img.attrs.pop('height', None)
         for el in node.find_all(True):

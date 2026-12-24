@@ -298,6 +298,11 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
       const name = tried.get(url);
       if (name) img.setAttribute('src', `assets/${name}`); else missing.push(url);
       img.setAttribute('loading', 'lazy');
+      // In a grid of pictures (a table) each keeps the width the paper gives
+      // it, so the grid looks as printed; the reader shrinks a grid too wide.
+      const sw = parseFloat(img.getAttribute('width'));
+      const st = (img.getAttribute('style') || '').trim().replace(/;$/, '');
+      if (sw > 0 && img.closest('.ltx_tabular') && !/(^|[;\s])width:/.test(st)) img.setAttribute('style', `${st ? `${st};` : ''}width:${sw}px`);
       img.removeAttribute('width'); img.removeAttribute('height');
     }
     for (const el of node.querySelectorAll('*')) for (const at of [...el.attributes].map((x) => x.name)) if (at.startsWith('on')) el.removeAttribute(at);
