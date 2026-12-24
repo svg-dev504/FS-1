@@ -1,5 +1,6 @@
 // Stand-in for web/js/paper.js: builds the paper from a saved arXiv page, else
 // from arXiv's own web page, read in the browser and not stored (tests only).
+// &pdffigures=… in the page's address shows those figures as taken from the PDF.
 import { buildFromLatexml } from '/web/js/arxiv.js';
 import { splitCaptions } from '/web/js/captions.js';
 import { splitEquations } from '/web/js/equations.js';
@@ -10,6 +11,20 @@ export async function loadPaper(paperId) {
   const base = `https://arxiv.org/html/${paperId}`;
   const fetchAsset = async (url) => { const { assetName } = await import('/web/js/arxiv.js'); urls.set(await assetName(url), url); return new Blob(['x']); };
   const { paper } = await buildFromLatexml(html, base, paperId, { fetchAsset, parse: (h) => new DOMParser().parseFromString(h, 'text/html') });
+  // &pdffigures=Figure%201,Figure%202: those figures as taken from the PDF (data.js useFiguresFromPdf)
+  const pf = new URLSearchParams(location.search).get('pdffigures');
+  if (pf) {
+    const { figuresFromPdf, pdfFigureHtml } = await import('/web/js/pdffigures.js');
+    const { pictures } = await figuresFromPdf(paper, await pdfUrl(paperId), pf.split(',').map((x) => x.trim()));
+    for (const b of paper.blocks) {
+      const pic = b.type === 'figure' && pictures.get(b.label);
+      if (!pic) continue;
+      const name = `pdf-${b.id}.png`;
+      urls.set(name, URL.createObjectURL(pic.blob));
+      b.html = pdfFigureHtml(b.html, `assets/${name}`, b.label, pic.share);
+      b.from_pdf = true;
+    }
+  }
   splitEquations(splitCaptions(paper));
   paper.blocks.forEach((b, i) => { b.index = i; });
   paper.assets = {};

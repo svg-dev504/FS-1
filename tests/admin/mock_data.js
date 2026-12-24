@@ -14,12 +14,31 @@ const people = [
 ];
 const eventsOf = (pid) => stored(people.find((p) => p.user_id === pid).key).map((e, i) => ({ seq: i + 1, phase: 'reading', ...e }));
 
+// &fixes=1: the paper is from arXiv, nobody has opened it, and its first
+// figure has no picture, so its card offers the figure fixes (calls are
+// recorded in window.__fixes).
+const FIXES = new URLSearchParams(location.search).has('fixes');
+const figState = new Map();
 export async function loadBase() {
   const paper = await loadPaper(PAPER);
   const participants = people.map((p) => ({ ...p, password: null, n_events: eventsOf(p.user_id).length, n_annotations: 0, last_visit: null,
-    assignments: [{ id: p.user_id, participant_id: p.user_id, paper_id: PAPER, title: paper.title, status: 'reading', condition: 'A', position: 0 }] }));
-  return { participants, papers: [{ id: PAPER, title: paper.title, sections: paper.sections }], labels: [], enroll: '', questions: [] };
+    assignments: [{ id: p.user_id, participant_id: p.user_id, paper_id: PAPER, title: paper.title, status: FIXES ? 'not_started' : 'reading', condition: 'A', position: 0 }] }));
+  const figs = paper.blocks.filter((b) => b.type === 'figure' && b.label);
+  const extra = FIXES ? { source: 'arxiv', missing_assets: figs.length && !figState.get(figs[0].label) ? [`${figs[0].label}: no image in the source HTML`] : [] } : {};
+  return { participants, papers: [{ id: PAPER, title: paper.title, sections: paper.sections, ...extra }], labels: [], enroll: '', questions: [] };
 }
+export async function paperFigures() {
+  const paper = await loadPaper(PAPER);
+  return paper.blocks.filter((b) => b.type === 'figure' && b.label).map((b, i) => ({ label: b.label, fromPdf: !!figState.get(b.label), pictureless: i === 0 && !figState.get(b.label) }));
+}
+export async function useFiguresFromPdf(id, labels, onProgress) {
+  (window.__fixes ||= []).push(['pdf', id, labels]);
+  onProgress('Reading the PDF…');
+  labels.forEach((l) => figState.set(l, true));
+  return { done: labels, missing: [] };
+}
+export async function useWebFigure(id, label) { (window.__fixes ||= []).push(['web', id, label]); figState.delete(label); }
+export async function reloadArxiv(id) { (window.__fixes ||= []).push(['reload', id]); return { id, title: 'x', kept: [...figState.keys()] }; }
 export async function updateParticipant(pid, fields) { Object.assign(people.find((p) => p.user_id === pid), fields); }
 export async function updatePaper(id, { title }) { (window.__titles ||= []).push([id, title]); }
 export async function coverUrls() { return {}; }

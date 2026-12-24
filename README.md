@@ -245,7 +245,16 @@ Three tabs, each view with its own address (Back works). Light and night mode.
   for a figure that arXiv's web page shows with no picture, and for one that
   shows parts of a single picture file (LaTeX cuts them out; arXiv's page
   cannot, so the importer leaves them out and keeps the caption): add the
-  figure cut from the PDF. When arXiv's page
+  figure cut from the PDF, or **Take from the PDF** to have it cut for you.
+  Until someone opens the paper, **Figures from the PDF** shows any figure as
+  printed in the PDF instead of as arXiv's page rebuilds it (which can put
+  panels in other rows or labels on top of each other), and back again
+  (`web/js/pdffigures.js`): the figure is found on its page as the reader's
+  PDF mapping finds it (the drawing beside its caption, inside the text area,
+  so never the running head), drawn three times its printed size, trimmed
+  of white, and as wide as its share of the text. Its words and caption stay
+  as they were, so marks do not move. Loading the paper again from arXiv
+  keeps the pictures taken from the PDF and those added by hand. When arXiv's page
   has no reference list (the authors' reference file was not converted, so
   citations show their raw keys), the list is read from the paper's PDF in the
   browser (`web/js/pdfrefs.js`). Each key is matched to its entry by surname,
@@ -277,7 +286,11 @@ cd tests\js; npm install; node pdfmap_check.mjs                    # passages fo
 cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references from a PDF; browser importer = Python
 ```
 `tests/admin/picks_test.html` (through the test server below) checks the
-admin-pick rule on invented data.
+admin-pick rule on invented data. `tests/admin/pdf_figures_test.html?paper=<id>`
+checks taking figures from the PDF on a paper saved in `tests/js/` (below) and
+shows every figure cut, to compare with the PDF by eye; the test reader with
+`&pdffigures=Figure%201,…` shows those figures as taken from the PDF, and the
+test dashboard with `?fixes=1` shows a card with the figure fixes.
 `pdfmap_check.mjs` needs arXiv's web page in `tests/js/arxiv_pages/<id>.html`
 and the PDF in `tests/js/arxiv_pdfs/<id>.pdf` (not committed); with `--show` it
 lists where every unit was placed. It fails if a table, figure or equation

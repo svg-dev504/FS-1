@@ -176,7 +176,32 @@ function paperFrame(pagesWords) {
     return { x0, x1, mid: (X0 + X1) / 2, y0: Math.min(...ws.map((w) => w.y0)), y1: Math.max(...ws.map((w) => w.y1)) };
   });
   const two = columnsOf(pagesWords, pages.map((f) => (f ? f.x0 + f.x1 : 612))) === 2;
-  return { pages, two, glyphs: pagesWords };
+  return { pages, two, glyphs: pagesWords, heads: runningHeads(pagesWords) };
+}
+
+// The running head of each page: a line in the top fifth of the page that is
+// printed, the same words at the same height, on many pages (the paper's
+// title, the authors). Its bottom on each page (or null). A running head's
+// words may be the paper's own (its title), so they can count as text; a
+// figure at the top of a page still never reaches up into it.
+function runningHeads(pagesWords) {
+  const lineKey = (ws, w) => `${Math.round(w.y0)}|${ws.filter((v) => Math.abs(v.y0 - w.y0) < 1.5).slice(0, 4).map((v) => norm(v.raw)).join(' ')}`;
+  const seen = new Map();
+  const tops = pagesWords.map((ws) => {
+    if (!ws.length) return [];
+    const y1 = Math.max(...ws.map((w) => w.y1)), y0 = Math.min(...ws.map((w) => w.y0));
+    const lim = y0 + (y1 - y0) * 0.2;
+    const keys = new Set(ws.filter((w) => w.y0 <= lim).map((w) => lineKey(ws, w)));
+    for (const k of keys) seen.set(k, (seen.get(k) || 0) + 1);
+    return [...keys];
+  });
+  const need = Math.max(3, Math.ceil(pagesWords.length * 0.3));
+  return pagesWords.map((ws, k) => {
+    const heads = tops[k].filter((key) => seen.get(key) >= need).map((key) => +key.split('|')[0]);
+    if (!heads.length) return null;
+    const hw = ws.filter((w) => heads.some((y) => Math.abs(w.y0 - y) < 1.5));
+    return Math.max(...hw.map((w) => w.y1));
+  });
 }
 
 // The column a box is in on its page: left, right, or the whole width (a
@@ -303,11 +328,21 @@ function fitFigures(regions, units, words, owner, P, graphics) {
       }
       return box;
     };
-    let y0 = Math.min(top, F.y0) - 4;
+    // a figure is inside the text area: never the running head above it or
+    // the page number below it, which a figure at the top or foot would touch
+    let y0 = top - 4;
+    const head = P.heads[page];
+    if (head != null && head < cap.y0) {
+      y0 = Math.max(y0, head + 1);
+      // and the rule printed just under the running head
+      for (const b of graphics.get(page) || []) {
+        if (b.y1 - b.y0 <= 1.5 && b.y0 >= head - 2 && b.y0 <= head + 15 && b.x1 - b.x0 > 0.5 * (area.x1 - area.x0)) y0 = Math.max(y0, b.y1 + 0.5);
+      }
+    }
     for (const r of stops) if (r.y1 <= cap.y0 + 1) y0 = Math.max(y0, r.y1);
     let found = cap.y0 - y0 >= 12 ? drawnIn(y0, cap.y0 - 1) : null;
     if (!found) {
-      let y1 = Math.max(bottom, F.y1) + 4;
+      let y1 = bottom + 4;
       for (const r of stops) if (r.y0 >= cap.y1 - 1) y1 = Math.min(y1, r.y0);
       if (y1 - cap.y1 >= 12) found = drawnIn(cap.y1 + 1, y1);
     }

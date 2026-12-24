@@ -576,19 +576,58 @@ function paperFixes(pp, who) {
       try { await D.addFigurePicture(pp.id, label, file.files[0]); toast(`${label}: picture added`); go({ quiet: true }); }
       catch (x) { status.textContent = ''; toast(x.message, 9000); }
     };
+    const fromPdf = pp.source === 'arxiv' ? el('button', { class: 'btn small', title: 'Cut this figure from the paper’s PDF, as printed', onclick: (e) => takeFromPdf(pp, [label], status, e.target) }, 'Take from the PDF') : '';
     box.append(el('div', { class: 'pc-fix' }, el('span', {}, cut ? `${label} shows parts of one picture, which arXiv’s web page cannot cut out, so it is shown without its picture.` : `${label} has no picture on arXiv’s web page.`), ' ',
-      el('button', { class: 'btn small', title: 'Choose a picture of this figure, e.g. cut from the paper’s PDF', onclick: () => file.click() }, 'Add picture'), file));
+      fromPdf, ' ', el('button', { class: 'btn small', title: 'Choose a picture of this figure, e.g. cut from the paper’s PDF', onclick: () => file.click() }, 'Add picture'), file));
   }
   const opened = who.some((p) => p.assignments.some((a) => a.paper_id === pp.id && a.status !== 'not_started'));
+  if (!opened && pp.source === 'arxiv') box.append(pdfFiguresRow(pp, status));
   if (!opened && pp.source === 'arxiv') {
     box.append(el('div', { class: 'pc-fix' }, el('button', { class: 'btn small quiet-btn', title: 'Load this paper from arXiv again, with the latest importer. Only while nobody has opened it.', onclick: async (e) => {
       e.target.disabled = true;
-      try { const r = await D.reloadArxiv(pp.id, (m) => { status.textContent = m; }); toast(`Loaded again: ${r.title}${refsNote(r)}`, 9000); go({ quiet: true }); }
+      try { const r = await D.reloadArxiv(pp.id, (m) => { status.textContent = m; }); toast(`Loaded again: ${r.title}${refsNote(r)}${r.kept?.length ? `. Pictures kept: ${r.kept.join(', ')}` : ''}`, 9000); go({ quiet: true }); }
       catch (x) { status.textContent = ''; toast(x.message, 9000); e.target.disabled = false; }
     } }, 'Load again from arXiv')));
   }
   box.append(status);
   return box.childNodes.length > 1 ? box : null;
+}
+
+// Take figures' pictures from the paper's PDF (D.useFiguresFromPdf).
+async function takeFromPdf(pp, labels, status, button) {
+  if (button) button.disabled = true;
+  try {
+    const { done, missing } = await D.useFiguresFromPdf(pp.id, labels, (m) => { status.textContent = m; });
+    status.textContent = '';
+    toast([done.length ? `Taken from the PDF: ${done.join(', ')}` : '', missing.length ? `Not found in the PDF: ${missing.join(', ')}` : ''].filter(Boolean).join('. '), missing.length ? 9000 : 5000);
+    go({ quiet: true });
+  } catch (x) { status.textContent = ''; toast(x.message, 9000); if (button) button.disabled = false; }
+}
+
+// While nobody has opened the paper: show any figure as printed in the PDF,
+// or as on arXiv's web page again. The paper's figures are read when asked.
+function pdfFiguresRow(pp, status) {
+  const row = el('div', { class: 'pc-fix' });
+  const open = el('button', { class: 'btn small quiet-btn', title: 'Show a figure as printed in the paper’s PDF, where arXiv’s web page shows it wrongly', onclick: async () => {
+    open.disabled = true;
+    let figs;
+    try { figs = await D.paperFigures(pp.id); } catch (x) { toast(x.message, 9000); open.disabled = false; return; }
+    if (!figs.length) { row.replaceChildren(el('span', { class: 'muted' }, 'This paper has no numbered figures.')); return; }
+    const pick = el('select', {}, ...figs.map((f) => el('option', { value: f.label }, f.fromPdf ? `${f.label} (from the PDF)` : f.label)));
+    const act = el('button', { class: 'btn small' });
+    const set = () => { act.textContent = figs.find((f) => f.label === pick.value)?.fromPdf ? 'Show as on arXiv’s web page' : 'Use the PDF’s picture'; };
+    pick.onchange = set; set();
+    act.onclick = async () => {
+      const f = figs.find((x) => x.label === pick.value);
+      if (!f.fromPdf) return takeFromPdf(pp, [f.label], status, act);
+      act.disabled = true;
+      try { await D.useWebFigure(pp.id, f.label); toast(`${f.label}: shown as on arXiv’s web page`); go({ quiet: true }); }
+      catch (x) { toast(x.message, 9000); act.disabled = false; }
+    };
+    row.replaceChildren(el('span', {}, 'Figure as printed in the PDF:'), ' ', pick, ' ', act);
+  } }, 'Figures from the PDF');
+  row.append(open);
+  return row;
 }
 
 // A paper's title, editable. arXiv's web version sometimes has no title text

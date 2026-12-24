@@ -1,7 +1,9 @@
-// Stand-in for web/js/sb.js on picks_test.html: a tiny in-memory database
-// with just the queries giving papers uses (select, eq, insert, update, count).
+// Stand-in for web/js/sb.js on picks_test.html and pdf_figures_test.html: a
+// tiny in-memory database with just the queries those use (select, eq,
+// insert, update, count), and file storage (upload, download).
 export const CONFIG = {};
-export const tables = { assignments: [], reading_sessions: [], events: [], annotations: [] };
+export const tables = { assignments: [], reading_sessions: [], events: [], annotations: [], papers: [] };
+export const files = new Map();     // storage path -> Blob
 let nextId = 1;
 export const q = async (x) => { const r = await x; if (r.error) throw r.error; return r.data ?? []; };
 export async function rpc() { return null; }
@@ -24,4 +26,9 @@ function chain(t) {
   };
   return c;
 }
-export const sb = { from: (t) => chain(t) };
+const storage = {
+  async upload(path, blob) { files.set(path, blob); return { error: null }; },
+  async download(path) { return files.has(path) ? { data: files.get(path), error: null } : { data: null, error: { message: 'not found' } }; },
+  async createSignedUrl() { return { data: null }; },
+};
+export const sb = { from: (t) => chain(t), storage: { from: () => storage } };

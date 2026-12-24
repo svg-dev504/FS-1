@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Figures taken from a paper's PDF (web/js/pdffigures.js and
+     useFiguresFromPdf / useWebFigure in web/js/data.js), with the database
+     and storage swapped for picks_mock_sb.js. Needs tests/js/arxiv_pages/<id>.html
+     and tests/js/arxiv_pdfs/<id>.pdf (neither is committed). Open through the
+     test server:
+       /tests/admin/pdf_figures_test.html?paper=<id>
+       /tests/admin/pdf_figures_test.html?paper=<id>&figures=Figure%201,Figure%202
+     The checks are printed at the top; the pictures cut are shown below them
+     (every figure when none are named), to compare with the PDF by eye. -->
+<script type="importmap">{"imports": {
+  "./sb.js": "/tests/admin/picks_mock_sb.js",
+  "/web/js/sb.js": "/tests/admin/picks_mock_sb.js"
+}}</script>
+<title>Figures from the PDF (test)</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 20px; background: #eee; }
+  pre { background: #fff; padding: 10px; }
+  figure { background: #fff; margin: 0 0 24px; padding: 12px; max-width: 900px; }
+  figure img { display: block; max-width: 100%; border: 1px dashed #c33; }
+  figcaption { margin-top: 6px; color: #444; }
+</style>
+<pre id="out">running…</pre>
+<div id="pics"></div>
+<script type="module">
+import { tables, files } from '/tests/admin/picks_mock_sb.js';
+import { buildFromLatexml } from '/web/js/arxiv.js';
+import { splitCaptions } from '/web/js/captions.js';
+import { carryPictures, figuresFromPdf } from '/web/js/pdffigures.js';
+const D = await import('/web/js/data.js');
+const qs = new URLSearchParams(location.search);
+const id = qs.get('paper');
+const out = document.getElementById('out');
+if (!id) { out.textContent = 'Name a saved paper: ?paper=<arXiv ID>'; throw new Error('no paper'); }
+const lines = [], fails = [];
+const check = (name, ok) => { lines.push(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if (!ok) fails.push(name); out.textContent = lines.join('\n'); };
+const pdf = `/tests/js/arxiv_pdfs/${id}.pdf`;
+const html = await (await fetch(`/tests/js/arxiv_pages/${id}.html`)).text();
+const build = async () => (await buildFromLatexml(html, `https://arxiv.org/html/${id}`, id, { fetchAsset: async () => new Blob(['x']) })).paper;
+const stored = async () => JSON.parse(await files.get('p1/paper.json').text());
+const store = async (paper) => { files.set('p1/paper.json', new Blob([JSON.stringify(paper)])); tables.papers = [{ id: 'p1', missing_assets: paper.missing_assets }]; };
+const fig = (paper, label) => paper.blocks.find((b) => b.type === 'figure' && b.label === label);
+const captionText = (paper, label) => splitCaptions(JSON.parse(JSON.stringify(paper))).blocks.find((b) => b.type === 'caption' && b.label === label)?.text;
+
+const fresh = await build();
+Object.assign(fresh, { id: 'p1', source: 'arxiv' });
+await store(fresh);
+const none = new Set((fresh.missing_assets || []).map((m) => String(m).split(': ')[0]));
+const all = fresh.blocks.filter((b) => b.type === 'figure' && b.label).map((b) => b.label);
+const withPic = all.find((l) => !none.has(l));
+const noPic = all.find((l) => none.has(l));
+const labels = [withPic, noPic].filter(Boolean);
+const before = Object.fromEntries(labels.map((l) => [l, { html: fig(fresh, l).html, text: fig(fresh, l).text, caption: captionText(fresh, l) }]));
+lines.push(`paper ${id}: ${all.length} figures; trying ${labels.join(' and ')}`);
+
+// someone has opened the paper: a figure with a picture is kept as it is
+tables.events.push({ paper_id: 'p1' });
+let err = '';
+try { await D.useFiguresFromPdf('p1', [withPic], () => {}, { pdf }); } catch (x) { err = x.message; }
+check('paper in use: figure kept', /already opened/.test(err) && !(await stored()).blocks.some((b) => b.from_pdf));
+tables.events.length = 0;
+
+// taken from the PDF: picture stored, words and caption unchanged, missing note gone
+const r = await D.useFiguresFromPdf('p1', labels, () => {}, { pdf });
+let p = await stored();
+check(`taken: ${r.done.join(', ')}`, r.done.length === labels.length && !r.missing.length);
+for (const l of labels) {
+  const b = fig(p, l);
+  const src = b.html.match(/<img\b[^>]*\bsrc="(assets\/pdf-[^"]+\.png)"/)?.[1];
+  check(`${l}: one picture from the PDF, saved`, b.from_pdf && src && files.has(`p1/${src}`) && (b.html.match(/<img\b/g) || []).length === 1);
+  check(`${l}: words and caption unchanged`, b.text === before[l].text && captionText(p, l) === before[l].caption);
+  check(`${l}: arXiv's version kept`, b.web_html === before[l].html);
+}
+check('missing notes of those figures gone', !labels.some((l) => (p.missing_assets || []).some((m) => m.startsWith(`${l}: `))) && JSON.stringify(tables.papers[0].missing_assets) === JSON.stringify(p.missing_assets || []));
+
+// loaded again from arXiv: the pictures are kept
+const again = await build();
+const kept = carryPictures(p, again);
+check(`loaded again: kept ${kept.join(', ')}`, labels.every((l) => kept.includes(l) && fig(again, l).from_pdf && fig(again, l).html === fig(p, l).html && fig(again, l).web_html === before[l].html));
+
+// shown as on arXiv's page again: as before, missing note back
+for (const l of labels) await D.useWebFigure('p1', l);
+p = await stored();
+check('back to arXiv\'s version', labels.every((l) => fig(p, l).html === before[l].html && !fig(p, l).from_pdf && !fig(p, l).web_html)
+  && (!noPic || (p.missing_assets || []).some((m) => m.startsWith(`${noPic}: `))));
+
+// a picture added by hand to a figure arXiv's page has none for is kept on reload too
+if (noPic) {
+  const old = await stored();
+  const b = fig(old, noPic);
+  b.html = b.html.replace(/^(<figure\b[^>]*>)/, '$1<img src="assets/added-x-1.png" alt="x">');
+  const fresh2 = await build();
+  check('added picture kept on reload', carryPictures(old, fresh2).includes(noPic) && /assets\/added-x-1\.png/.test(fig(fresh2, noPic).html));
+}
+
+out.textContent = lines.join('\n') + `\n\n${fails.length ? fails.length + ' failed' : 'all passed'}`;
+
+// the pictures, to compare with the PDF by eye
+const show = qs.get('figures') ? qs.get('figures').split(',').map((s) => s.trim()) : all;
+const { pictures, missing } = await figuresFromPdf(fresh, pdf, show);
+for (const [label, pic] of pictures) {
+  const img = document.createElement('img'); img.src = URL.createObjectURL(pic.blob); img.alt = label;
+  const cap = document.createElement('figcaption'); cap.textContent = `${label}: ${pic.width} × ${pic.height} pt as printed, ${Math.round(pic.share * 100)}% of the text's width`;
+  const f = document.createElement('figure'); f.append(img, cap); f.dataset.label = label;
+  document.getElementById('pics').append(f);
+}
+out.textContent += `\n${pictures.size} pictures shown${missing.length ? ` · not found in the PDF: ${missing.join(', ')}` : ''}`;
+window.__done = true;
+</script>

@@ -401,8 +401,82 @@ export async function reloadArxiv(id, onProgress = () => {}) {
   if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
   const untitled = (t) => !t || t === id || t === have.source_ref || t === paper.source_ref;
   if (untitled(paper.title) && !untitled(have.title)) paper.title = have.title;
+  // pictures given to its figures (from the PDF, or added by hand) are kept
+  let kept = [];
+  const old = await readPaperJson(id).catch(() => null);
+  if (old) kept = (await import('./pdffigures.js')).carryPictures(old, paper);
   const r = await savePaper(paper, assets, onProgress);
-  return { id, title: r.title, missing: r.missing_assets, references };
+  return { id, title: r.title, missing: r.missing_assets, references, kept };
+}
+
+async function readPaperJson(id) {
+  const { data, error } = await sb.storage.from('papers').download(`${id}/paper.json`);
+  if (error) throw new Error('The paper could not be read.');
+  return JSON.parse(await data.text());
+}
+async function writePaperJson(id, paper) {
+  await upload(`${id}/paper.json`, new Blob([JSON.stringify(paper)], { type: 'application/json' }), 'application/json', 'the paper', () => {});
+  await q(sb.from('papers').update({ missing_assets: paper.missing_assets || [] }).eq('id', id));
+}
+
+// A paper's figures, for taking their pictures from the PDF: label, whether
+// its picture is from the PDF, whether arXiv's page shows it without one.
+export async function paperFigures(id) {
+  const paper = await readPaperJson(id);
+  const none = new Set((paper.missing_assets || []).map((m) => String(m).split(': ')[0]));
+  return paper.blocks.filter((b) => b.type === 'figure' && b.label).map((b) => ({ label: b.label, fromPdf: !!b.from_pdf, pictureless: none.has(b.label) }));
+}
+
+// Figures as printed. arXiv's web page rebuilds each figure from the paper's
+// LaTeX and sometimes gets it wrong (panels in other rows, labels on top of
+// each other, parts of one picture it cannot cut out). The figure's picture
+// can be taken from the paper's PDF instead (pdffigures.js). Its words and
+// caption are unchanged, so marks on the paper stay where they are, and
+// arXiv's version is kept to go back to. A figure that arXiv's page shows
+// with something in it is changed only while nobody has opened the paper.
+// (`pdf`: another address of the PDF, for the tests.)
+export async function useFiguresFromPdf(id, labels, onProgress = () => {}, { pdf = null } = {}) {
+  const paper = await readPaperJson(id);
+  if (paper.source !== 'arxiv') throw new Error('Only papers loaded from arXiv have a PDF to take figures from.');
+  const none = new Set((paper.missing_assets || []).map((m) => String(m).split(': ')[0]));
+  const blocks = labels.map((label) => {
+    const b = paper.blocks.find((x) => x.type === 'figure' && x.label === label);
+    if (!b) throw new Error(`${label} was not found in this paper.`);
+    return b;
+  }).filter((b) => !b.from_pdf);
+  if (!blocks.length) return { done: [], missing: [] };
+  if (blocks.some((b) => !none.has(b.label)) && await paperInUse(id)) throw new Error('Someone has already opened or marked this paper, so its figures are kept as they are.');
+  const { figuresFromPdf, pdfFigureHtml } = await import('./pdffigures.js');
+  const { pictures, missing } = await figuresFromPdf(paper, pdf || `https://arxiv.org/pdf/${paper.source_ref || id}`, blocks.map((b) => b.label), { onProgress });
+  const done = [];
+  for (const b of blocks) {
+    const p = pictures.get(b.label);
+    if (!p) continue;
+    onProgress(`Saving ${b.label}…`);
+    const name = `pdf-${b.id.replace(/[^\w-]+/g, '_')}-${Date.now().toString(36)}.png`;
+    await upload(`${id}/assets/${name}`, p.blob, 'image/png', name, () => {});
+    const note = (paper.missing_assets || []).find((m) => String(m).startsWith(`${b.label}: `));
+    b.web_html = b.html;
+    if (note) b.web_missing = note;
+    b.html = pdfFigureHtml(b.html, `assets/${name}`, b.label, p.share);
+    b.from_pdf = true;
+    paper.missing_assets = (paper.missing_assets || []).filter((m) => m !== note);
+    done.push(b.label);
+  }
+  if (done.length) await writePaperJson(id, paper);
+  return { done, missing };
+}
+
+// A figure taken from the PDF shown as on arXiv's web page again.
+export async function useWebFigure(id, label) {
+  const paper = await readPaperJson(id);
+  const b = paper.blocks.find((x) => x.type === 'figure' && x.label === label);
+  if (!b || !b.from_pdf) throw new Error(`${label} is not a picture from the PDF.`);
+  if (await paperInUse(id)) throw new Error('Someone has already opened or marked this paper, so its figures are kept as they are.');
+  b.html = b.web_html;
+  if (b.web_missing) paper.missing_assets = [...(paper.missing_assets || []), b.web_missing];
+  delete b.web_html; delete b.web_missing; delete b.from_pdf;
+  await writePaperJson(id, paper);
 }
 
 // A figure that arXiv's web page shows with no picture (its converter failed
