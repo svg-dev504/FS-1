@@ -69,7 +69,10 @@ async function cut(pdf, box, scale) {
   canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  // 'print': drawn at once. For the screen, the library waits for the browser to
+  // repaint, which it never does for a tab in the background: loading a paper
+  // would stop here, unsaved, as soon as another tab is opened.
+  await page.render({ canvasContext: ctx, viewport: vp, intent: 'print' }).promise;
   let x0 = Math.max(0, Math.floor(box.x0 * scale)), y0 = Math.max(0, Math.floor(box.y0 * scale));
   let x1 = Math.min(canvas.width, Math.ceil(box.x1 * scale)), y1 = Math.min(canvas.height, Math.ceil(box.y1 * scale));
   const { data } = ctx.getImageData(x0, y0, x1 - x0, y1 - y0);
