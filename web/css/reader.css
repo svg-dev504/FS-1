@@ -303,10 +303,6 @@ math { font-size: 1.05em; }
 .viewer-hint { text-align: center; padding: 6px; color: var(--ink-3); }
 .modal { position: fixed; inset: 0; z-index: 80; background: var(--overlay); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .modal .card { width: min(560px, 100%); max-height: 90vh; overflow: auto; }
-.scale { display: flex; gap: 6px; flex-wrap: wrap; }
-.scale label { flex: 1; min-width: 70px; text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px 4px; cursor: pointer; font-size: .82rem; }
-.scale input { display: block; margin: 0 auto 4px; }
-.scale label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .help { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; background: var(--toast-bg); color: var(--toast-ink); padding: 8px 14px; border-radius: 999px; z-index: 50; opacity: .92; max-width: calc(100vw - 32px); text-align: center; }
 
 /* Annotation */

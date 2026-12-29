@@ -11,11 +11,13 @@
 import { splitCaptions } from './captions.js';
 import { splitEquations } from './equations.js';
 import { openPdf, pdfOps } from './pdf.js';
+import { isBoldFont } from './pdffonts.js';
 import { fitPrinted, joinWords, pageGraphics, pageWords, placeUnits } from './pdfmap.js';
 
-// Where each figure is printed: label -> { page, x0, y0, x1, y1 } in PDF points
-// at scale 1 (pages counted from 0). A figure not found is left out.
-export async function figureBoxes(paper, pdf) {
+// The paper's units on the pages of its PDF: { units, regions, pageW (each
+// page's words), bold (whether a word is printed in bold) }. ops: the
+// library's drawing codes (the tests give their own).
+export async function readPaperPdf(paper, pdf, ops = pdfOps()) {
   const split = splitEquations(splitCaptions(JSON.parse(JSON.stringify(paper))));
   const units = split.blocks.map((b, index) => ({ index, id: b.id, type: b.type, text: b.text, of: b.of, label: b.label }));
   const pages = [], pageW = [], toView = [];
@@ -29,8 +31,22 @@ export async function figureBoxes(paper, pdf) {
   const words = joinWords(pageW);
   const { regions, owner } = placeUnits(units, words);
   const graphics = new Map();
-  for (let k = 0; k < pages.length; k++) graphics.set(k, pageGraphics(await pages[k].getOperatorList(), pdfOps(), toView[k], k));
+  for (let k = 0; k < pages.length; k++) graphics.set(k, pageGraphics(await pages[k].getOperatorList(), ops, toView[k], k));
   fitPrinted(regions, units, words, owner, pageW, graphics);
+  // the fonts' names, known once a page's drawing has been read
+  const fonts = new Map();
+  pageW.forEach((ws, k) => ws.forEach((w) => {
+    if (fonts.has(w.font) || !pages[k].commonObjs.has(w.font)) return;
+    const f = pages[k].commonObjs.get(w.font);
+    fonts.set(w.font, !!(f && (f.bold || f.black || isBoldFont(f.name))));
+  }));
+  return { units, regions, pageW, bold: (w) => fonts.get(w.font) || false };
+}
+
+// Where each figure is printed: label -> { page, x0, y0, x1, y1 } in PDF points
+// at scale 1 (pages counted from 0). A figure not found is left out.
+export async function figureBoxes(paper, pdf, ops) {
+  const { units, regions, pageW } = await readPaperPdf(paper, pdf, ops);
   // the width of the text, to give each picture its share of it
   const ext = pageW.filter((ws) => ws.length).map((ws) => Math.max(...ws.map((w) => w.x1)) - Math.min(...ws.map((w) => w.x0))).sort((x, y) => x - y);
   const textWidth = ext.length ? ext[Math.floor(ext.length / 2)] : 0;
@@ -73,14 +89,14 @@ async function cut(pdf, box, scale) {
 }
 
 // Pictures of the figures named (labels such as "Figure 12"), from the PDF at
-// `url`: label -> { blob, width, height, share } (width and height as
+// `url` (or the PDF itself, if already open): label -> { blob, width, height, share } (width and height as
 // printed, in points; share: of the text's width). Figures that cannot be
 // found are named in `missing`.
-export async function figuresFromPdf(paper, url, labels, { scale = 3, onProgress = () => {} } = {}) {
+export async function figuresFromPdf(paper, url, labels, { scale = 3, onProgress = () => {}, ops } = {}) {
   onProgress('Reading the PDF…');
-  const pdf = await openPdf(url);
+  const pdf = typeof url === 'string' ? await openPdf(url) : url;
   onProgress('Finding the figures in the PDF…');
-  const boxes = await figureBoxes(paper, pdf);
+  const boxes = await figureBoxes(paper, pdf, ops);
   const pictures = new Map(), missing = [];
   for (const label of labels) {
     const box = boxes.get(label);
@@ -112,6 +128,17 @@ export function pdfFigureHtml(html, src, label, share = 1) {
   return fig === doc.body ? doc.body.innerHTML : fig.outerHTML;
 }
 
+// A figure's block given its picture from the PDF (assets/<name>): arXiv's
+// version is kept to go back to, and the paper no longer lists it as missing.
+export function applyPicture(paper, b, name, p) {
+  const note = (paper.missing_assets || []).find((m) => String(m).startsWith(`${b.label}: `));
+  b.web_html = b.html;
+  if (note) b.web_missing = note;
+  b.html = pdfFigureHtml(b.html, `assets/${name}`, b.label, p.share);
+  b.from_pdf = true;
+  paper.missing_assets = (paper.missing_assets || []).filter((m) => m !== note);
+}
+
 // When a paper is loaded again from arXiv: the pictures given to its figures
 // (taken from the PDF, or added by hand where arXiv's page had none) are kept,
 // matched by the figure's label. A picture added by hand is dropped if the
@@ -125,6 +152,7 @@ export function carryPictures(old, fresh) {
     if (o.type !== 'figure' || !o.label || !byLabel.has(o.label)) continue;
     const b = byLabel.get(o.label);
     if (o.from_pdf) {
+      if (b.from_pdf) { kept.push(o.label); continue; }      // taken from the PDF again while loading
       const doc = new DOMParser().parseFromString(`<body>${o.html}</body>`, 'text/html');
       const img = doc.body.querySelector('img.from-pdf');
       if (!img) continue;
@@ -138,7 +166,12 @@ export function carryPictures(old, fresh) {
       kept.push(o.label);
     } else {
       const m = String(o.html || '').match(/<img\b[^>]*\bsrc="assets\/added-[^"]*"[^>]*>/);
-      if (!m || /<img\b/.test(b.html)) continue;
+      if (!m) continue;
+      if (b.from_pdf && b.web_html && !/<img\b/.test(b.web_html)) {      // the picture chosen by hand comes first
+        b.html = b.web_html;
+        delete b.web_html; delete b.web_missing; delete b.from_pdf;
+      }
+      if (/<img\b/.test(b.html)) continue;
       b.html = /^<figure\b[^>]*>/.test(b.html) ? b.html.replace(/^(<figure\b[^>]*>)/, `$1${m[0]}`) : m[0] + b.html;
       drop(o.label);
       kept.push(o.label);

@@ -84,7 +84,9 @@ def main():
         base = {'code': who['code'], 'role': who['role'], 'reading_freq': who['reading_freq'],
                 'order_group': who['order_group'], 'paper_id': paper_id, 'condition': a['condition'],
                 'position': a['position'], 'familiarity_paper': a['familiarity_paper'],
-                'familiarity_topic': a['familiarity_topic']}
+                'familiarity_topic': a['familiarity_topic'],
+                # the four reading ease statements, 1-7 (blank in exports made before they were asked)
+                **{k: a.get(k) for k in ('ease_figure_there', 'ease_part_clear', 'ease_kept_place', 'ease_effort')}}
         metrics.append({**base, **r['summary']})
         for page, ms in sorted(r['dwell']['page'].items()):
             dwell_rows.append({**base, 'page': page, 'active_s': round(ms / 1000, 1)})
@@ -108,7 +110,8 @@ def main():
                               'active_s': round(v['active_ms'] / 1000, 1), 'how': v['method']})
 
     write(out / 'metrics.csv', metrics)
-    numeric = [k for k in (metrics[0] if metrics else {}) if isinstance(metrics[0][k], (int, float)) and k not in ('position',)]
+    # a measure is numeric if any reading has a number for it (an answer can be missing in the first)
+    numeric = [k for k in (metrics[0] if metrics else {}) if any(isinstance(m.get(k), (int, float)) for m in metrics) and k not in ('position',)]
     by_cond = []
     for cond in sorted({m['condition'] for m in metrics}):
         rows = [m for m in metrics if m['condition'] == cond]

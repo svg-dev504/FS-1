@@ -6,6 +6,7 @@ import { analyse, DEFAULTS } from './analytics.js';
 import { CONFIG, q, rpc, sb } from './sb.js';
 import { loadPaper } from './paper.js';
 import { MEASURES, applies, nameWithUnit } from './measures.js';
+import { withEase } from './ease.js';
 import { ARXIV_ID, fetchArxiv, slug } from './arxiv.js';
 import { blockNames, sessionTimeline } from './timeline.js';
 import { PAPER_README, activityCsv, csv, paperFiles } from './exportfiles.js';
@@ -228,14 +229,18 @@ export async function annotationRows({ participant, paperId, label } = {}) {
   return rows;
 }
 
+const assignmentOf = async (pid, paperId) => (await q(sb.from('assignments').select('*').eq('participant_id', pid).eq('paper_id', paperId)))[0];
+
 export async function analysis(pid, paperId, params) {
-  const [paper, overrides, events, anns, notes] = await Promise.all([
+  const [paper, overrides, events, anns, notes, assignment] = await Promise.all([
     loadPaper(paperId), overridesFor(paperId), eventsFor(pid, paperId),
     annotationRows({ participant: pid, paperId }),
     q(sb.from('agent_notes').select('*').eq('participant_id', pid).eq('paper_id', paperId).order('created_at', { ascending: false })),
+    assignmentOf(pid, paperId),
   ]);
   const reading = events.filter((e) => !params?.phase || params.phase === 'all' || e.phase === params.phase);
   const result = analyse(reading, paper, params, overrides, anns);
+  withEase(result.summary, assignment);
   const row = await q(sb.from('papers').select('title').eq('id', paperId));
   result.paper = {
     id: paperId, title: row[0]?.title || paper.title,
@@ -260,7 +265,7 @@ export async function compare(params) {
     const r = analyse(reading, paper, params, overrides, new Array(nAnn.count || 0));
     rows.push({ participant: a.participant_id, code: a.participants.code, role: a.participants.role, reading_freq: a.participants.reading_freq,
       order_group: a.participants.order_group, paper_id: a.paper_id, condition: a.condition, position: a.position, status: a.status,
-      familiarity_paper: a.familiarity_paper, familiarity_topic: a.familiarity_topic, ...r.summary});
+      familiarity_paper: a.familiarity_paper, familiarity_topic: a.familiarity_topic, ...withEase(r.summary, a) });
   }
   return rows;
 }
@@ -365,12 +370,12 @@ export async function addArxiv(ref, onProgress = () => {}) {
     return { id, title: have[0].title, missing: have[0].missing_assets || [], added: false };
   }
   onProgress(`Loading ${id} from arXiv…`);
-  const { paper, assets, references } = await fetchArxiv(m[0]);
+  const { paper, assets, references, completed } = await fetchArxiv(m[0], onProgress);
   paper.id = id;
   const problems = validateBundle(paper, new Set(assets.keys()));
   if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
   const r = await savePaper(paper, assets, onProgress);
-  return { id, title: r.title, missing: r.missing_assets, added: true, references };
+  return { id, title: r.title, missing: r.missing_assets, added: true, references, completed };
 }
 
 // Has anyone opened or marked this paper? Then its stored copy must stay as
@@ -395,7 +400,7 @@ export async function reloadArxiv(id, onProgress = () => {}) {
   if (!have) throw new Error('This paper is not on the list.');
   if (await paperInUse(id)) throw new Error('Someone has already opened or marked this paper, so it is kept as it is.');
   onProgress(`Loading ${id} from arXiv…`);
-  const { paper, assets, references } = await fetchArxiv(have.source_ref || id);
+  const { paper, assets, references, completed } = await fetchArxiv(have.source_ref || id, onProgress);
   paper.id = id;
   const problems = validateBundle(paper, new Set(assets.keys()));
   if (problems.length) throw new Error('The paper did not load cleanly: ' + problems.slice(0, 3).join('; '));
@@ -406,7 +411,7 @@ export async function reloadArxiv(id, onProgress = () => {}) {
   const old = await readPaperJson(id).catch(() => null);
   if (old) kept = (await import('./pdffigures.js')).carryPictures(old, paper);
   const r = await savePaper(paper, assets, onProgress);
-  return { id, title: r.title, missing: r.missing_assets, references, kept };
+  return { id, title: r.title, missing: r.missing_assets, references, kept, completed };
 }
 
 async function readPaperJson(id) {
@@ -446,7 +451,7 @@ export async function useFiguresFromPdf(id, labels, onProgress = () => {}, { pdf
   }).filter((b) => !b.from_pdf);
   if (!blocks.length) return { done: [], missing: [] };
   if (blocks.some((b) => !none.has(b.label)) && await paperInUse(id)) throw new Error('Someone has already opened or marked this paper, so its figures are kept as they are.');
-  const { figuresFromPdf, pdfFigureHtml } = await import('./pdffigures.js');
+  const { applyPicture, figuresFromPdf } = await import('./pdffigures.js');
   const { pictures, missing } = await figuresFromPdf(paper, pdf || `https://arxiv.org/pdf/${paper.source_ref || id}`, blocks.map((b) => b.label), { onProgress });
   const done = [];
   for (const b of blocks) {
@@ -455,12 +460,7 @@ export async function useFiguresFromPdf(id, labels, onProgress = () => {}, { pdf
     onProgress(`Saving ${b.label}…`);
     const name = `pdf-${b.id.replace(/[^\w-]+/g, '_')}-${Date.now().toString(36)}.png`;
     await upload(`${id}/assets/${name}`, p.blob, 'image/png', name, () => {});
-    const note = (paper.missing_assets || []).find((m) => String(m).startsWith(`${b.label}: `));
-    b.web_html = b.html;
-    if (note) b.web_missing = note;
-    b.html = pdfFigureHtml(b.html, `assets/${name}`, b.label, p.share);
-    b.from_pdf = true;
-    paper.missing_assets = (paper.missing_assets || []).filter((m) => m !== note);
+    applyPicture(paper, b, name, p);
     done.push(b.label);
   }
   if (done.length) await writePaperJson(id, paper);
@@ -472,6 +472,7 @@ export async function useWebFigure(id, label) {
   const paper = await readPaperJson(id);
   const b = paper.blocks.find((x) => x.type === 'figure' && x.label === label);
   if (!b || !b.from_pdf) throw new Error(`${label} is not a picture from the PDF.`);
+  if (!b.web_html) throw new Error(`${label} is not on arXiv’s web page, so it can only be shown as in the PDF.`);
   if (await paperInUse(id)) throw new Error('Someone has already opened or marked this paper, so its figures are kept as they are.');
   b.html = b.web_html;
   if (b.web_missing) paper.missing_assets = [...(paper.missing_assets || []), b.web_missing];
@@ -712,15 +713,16 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
 // One participant's analysis of one paper, as a .zip of CSV files.
 export async function exportPaperAnalysis(pid, paperId, params) {
   const code = (await q(sb.from('participants').select('code').eq('user_id', pid)))[0]?.code || 'participant';
-  const [paper, ovRows, evAll, marks, labels, title] = await Promise.all([
+  const [paper, ovRows, evAll, marks, labels, title, assignment] = await Promise.all([
     loadPaper(paperId), q(sb.from('section_categories').select('*').eq('paper_id', paperId)),
     all(() => sb.from('events').select('session_id, seq, t_client, t_server, type, block_id, paper_id, phase, data').eq('participant_id', pid).eq('paper_id', paperId).order('t_client').order('seq')),
     q(sb.from('annotations').select('*').eq('participant_id', pid).eq('paper_id', paperId).order('created_at')),
-    q(sb.from('labels').select('id, name')), q(sb.from('papers').select('title').eq('id', paperId)),
+    q(sb.from('labels').select('id, name')), q(sb.from('papers').select('title').eq('id', paperId)), assignmentOf(pid, paperId),
   ]);
   const ov = Object.fromEntries(ovRows.map((r) => [r.section_id, r.category]));
   const ev = evAll.filter((e) => !params?.phase || params.phase === 'all' || e.phase === params.phase);
   const R = analyse(ev, paper, params, ov, marks.filter((x) => !x.deleted_at));
+  withEase(R.summary, assignment);
   const namesOf = await (await paperNames())(new Set([paperId]));
   const labelOf = (id) => labels.find((l) => l.id === id)?.name || null;
   const out = paperFiles({ R, paper, all: evAll, marks, namesOf, labelOf, params });
@@ -764,7 +766,7 @@ async function perParticipant(zip, tables, events, params, onProgress) {
       const ev = all.filter((e) => !params?.phase || params.phase === 'all' || e.phase === params.phase);
       const anns = tables.annotations.filter((x) => x.participant_id === user_id && x.paper_id === a.paper && !x.deleted_at);
       const R = analyse(ev, paper, params, ov, anns);
-      const S = R.summary;
+      const S = withEase(R.summary, tables.assignments.find((x) => x.participant_id === user_id && x.paper_id === a.paper));
       const pdir = `${dir}/${safe(a.paper)}`;
       const out = paperFiles({ R, paper, all, marks: theirMarks.filter((x) => x.paper_id === a.paper), namesOf, labelOf, params });
       for (const [name, content] of out.files) zip.file(`${pdir}/${name}`, content);

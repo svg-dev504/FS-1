@@ -226,7 +226,13 @@ names), and a page's number counts as part of its running head.
   **Delete**; with a tool that would mark that unit, also *Add another mark
   here*. An edited box is saved anew and the old mark kept as deleted.
   Nothing is logged while marking — only the marks are saved. *I have finished marking*
-  ends the paper. The researcher sees the marks on the **annotated copy**:
+  asks four statements about how easy the paper was to read (`web/js/ease.js`,
+  rated 1 strongly disagree – 7 strongly agree: had the figure when needed,
+  clear which part of it was meant, kept their place, effort of moving between
+  text and figures), once per paper, and then ends it. A paper finished before
+  they were added has a button for them on the list of papers. Answers are
+  kept with the assignment (`supabase/update_reading_ease.sql`); without that
+  update nothing is asked. The researcher sees the marks on the **annotated copy**:
   the paper as the participant left it, read only (`read.html?paper=…&of=P03`).
 * If saving fails the reader keeps everything and shows a warning; unsent events
   go out when the connection returns, or with a keepalive request on leaving.
@@ -269,7 +275,7 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     figures returned to, time on figures, figures enlarged or zoomed in,
     tables enlarged or zoomed in; a table per figure and per table);
     D what they marked (charts by kind and by section, and the annotated
-    copy); folded, every move (or screen) in order. Each measure has its value
+    copy); E their four reading ease answers; folded, every move (or screen) in order. Each measure has its value
     with its unit and how it is counted.
     A section counts as read once at least 1.5 s were spent in it: in one
     column a passage of it under the card; in two columns (no card) a screen
@@ -303,6 +309,18 @@ Three tabs, each view with its own address (Back works). Light and night mode.
   matches no entry, or two, stays as written; the message after loading names
   those keys. The Python importer (`app/ingest.py`, local scripts only) does
   not read PDFs and leaves such a list empty.
+  Whatever else arXiv's page lost is filled in from the PDF when a paper is
+  added or loaded again (`web/js/pdfcomplete.js`; about 10 seconds more): the
+  picture of a figure that has none, or whose drawing holds a table (arXiv's
+  page guesses the size of its words, so its boxes come out too large and
+  cover the pictures); a figure missing altogether, found by a gap in the
+  figures' numbers, with its caption, in its place in the text; words the PDF
+  prints in bold inside tables; and references left blank in a sentence. The
+  message after loading names what was taken. A table changes only if at least
+  85% of its words are found in the PDF in the same order, and only its bold
+  changes. What cannot be found, and everything if the PDF cannot be read,
+  stays as arXiv's page has it. Papers already on the list get this with
+  **Load again from arXiv**. The Python importer does not do this either.
 * **Data**: download everything (one folder per participant, one per paper
   inside it: the measures with how each is counted, the order of the sections,
   the jumps, sittings, figures, tables, sections, passages or screens, and a
@@ -325,13 +343,16 @@ participants they are assigned to. The site holds only the public anon key.
 cd tests\sql; npm install; node schema_test.mjs                   # schema + permissions in real Postgres (PGlite)
 cd tests\js; npm install; node pdfmap_check.mjs                    # passages found on the PDF pages
 cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references from a PDF; browser importer = Python
+cd tests\js; node pdfcomplete_test.mjs                             # what arXiv's page lost, filled in from the PDF
 ```
 `tests/admin/picks_test.html` (through the test server below) checks the
 admin-pick rule on invented data. `tests/admin/pdf_figures_test.html?paper=<id>`
 checks taking figures from the PDF on a paper saved in `tests/js/` (below) and
 shows every figure cut, to compare with the PDF by eye (`&pdf=https://arxiv.org/pdf/<id>`
 reads arXiv's PDF in the browser instead of a saved copy; `&figures=Fig.%203`
-shows only those); the test reader with
+shows only those); `node tests/js/pdfcomplete_check.mjs <id>` lists what would be
+filled in from the PDF for a saved page (`SHOW=1` prints the tables changed), and
+the test reader with `&complete=1` shows the paper with it; the test reader with
 `&pdffigures=Figure%201,…` shows those figures as taken from the PDF, and the
 test dashboard with `?fixes=1` shows a card with the figure fixes.
 `tests/reader/overlap_check.js`, loaded into a test reader page (add a

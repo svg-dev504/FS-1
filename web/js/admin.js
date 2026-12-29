@@ -472,6 +472,8 @@ async function pAnalysis(p, body, show, alive) {
       : note('Nothing marked yet. Marking is step 2: it opens once they have finished reading the paper.'),
     anns.length ? el('div', { class: 'row' }, el('a', { class: 'btn small', href: annotatedUrl(p, route.paper), target: '_blank' }, 'Open the annotated copy')) : null);
 
+  const E_ = group('E');
+
   const screens = r.screens || [];
   const everyMove = screen ? el('details', { class: 'card' }, el('summary', {}, el('b', {}, `Every screen, in order (${screens.length})`)),
     note(`Each place the screen stayed at least ${r.params.settle_ms / 1000} s, in reading order: the passage at the top of the screen (§3.2 ¶4 is the 4th passage of section 3.2), its section, the figures and tables on screen, and how long it stayed.`),
@@ -482,7 +484,7 @@ async function pAnalysis(p, body, show, alive) {
       note(`Each passage, figure, caption or table held in focus at least ${r.params.settle_ms / 1000} s, in reading order: time into the reading, the passage (§3.2 ¶4 is the 4th passage of section 3.2), the kind of move from the one before, and how long it stayed in focus. A line marks each new sitting.`),
       movesList(r.moves, t0));
 
-  body.append(el('div', { class: 'glance row' }, el('span', {}, glance(S)), el('span', { class: 'spacer' }), dl), A, B, C, D_, everyMove);
+  body.append(el('div', { class: 'glance row' }, el('span', {}, glance(S)), el('span', { class: 'spacer' }), dl), A, B, C, D_, E_, everyMove);
   show();
   pathChart(pathBox, { runs: r.section_runs || [], changes: r.section_moves || [], sections: order });
   if (screen) hbars(secBox, r.sections.filter((x) => x.screen_ms >= 500).map((x) => ({ label: x.title || x.section, title: `${x.title || x.section} · ${x.passages} ${plural('passage', x.passages)}`, value: x.screen_ms, cls: 'bar' })), { format: fmtDur });
@@ -536,7 +538,14 @@ function movesList(moves, t0) {
 const arxivIds = (text) => [...new Set(String(text).match(/\d{4}\.\d{4,5}(v\d+)?/g) || [])];
 const givenTo = (id) => participants.filter((p) => p.assignments.some((a) => a.paper_id === id));
 const absUrl = (pp) => (pp.source === 'arxiv' ? `https://arxiv.org/abs/${pp.source_ref || pp.id}` : null);
-const missingNote = (r) => (r.missing?.length ? ` (${r.missing.length} image(s) could not be loaded; open it to check)` : '') + refsNote(r);
+const missingNote = (r) => (r.missing?.length ? ` (${r.missing.length} image(s) could not be loaded; open it to check)` : '') + refsNote(r) + pdfNote(r);
+// What arXiv's page had lost and was taken from the PDF.
+const pdfNote = ({ completed: c } = {}) => {
+  if (!c) return '';
+  if (c.error) return ` (the PDF could not be read, so it was not compared: ${c.error})`;
+  const parts = [c.figures.length ? c.figures.join(', ') : '', c.bold.length ? `bold in ${c.bold.join(', ')}` : ''].filter(Boolean);
+  return parts.length ? ` (taken from the PDF: ${parts.join('; ')})` : '';
+};
 // arXiv's page had no reference list, so it was taken from the PDF.
 const refsNote = ({ references: f } = {}) => {
   if (!f) return '';
@@ -585,7 +594,7 @@ function paperFixes(pp, who) {
   if (!opened && pp.source === 'arxiv') {
     box.append(el('div', { class: 'pc-fix' }, el('button', { class: 'btn small quiet-btn', title: 'Load this paper from arXiv again, with the latest importer. Only while nobody has opened it.', onclick: async (e) => {
       e.target.disabled = true;
-      try { const r = await D.reloadArxiv(pp.id, (m) => { status.textContent = m; }); toast(`Loaded again: ${r.title}${refsNote(r)}${r.kept?.length ? `. Pictures kept: ${r.kept.join(', ')}` : ''}`, 9000); go({ quiet: true }); }
+      try { const r = await D.reloadArxiv(pp.id, (m) => { status.textContent = m; }); toast(`Loaded again: ${r.title}${refsNote(r)}${pdfNote(r)}${r.kept?.length ? `. Pictures kept: ${r.kept.join(', ')}` : ''}`, 9000); go({ quiet: true }); }
       catch (x) { status.textContent = ''; toast(x.message, 9000); e.target.disabled = false; }
     } }, 'Load again from arXiv')));
   }

@@ -4,7 +4,11 @@
 // 'fs1_mock_events_one' and 'fs1_mock_events_two'. Nothing reaches a database.
 import { analyse } from '/web/js/analytics.js';
 import { sessionTimeline, blockNames } from '/web/js/timeline.js';
+import { withEase } from '/web/js/ease.js';
 import { loadPaper } from '/tests/reader/mock_paper.js';
+
+// T01 has rated the paper, T02 has not.
+const easeOf = (pid) => (pid === 'u1' ? { ease_figure_there: 2, ease_part_clear: 3, ease_kept_place: 5, ease_effort: 6 } : null);
 
 const PAPER = new URLSearchParams(location.search).get('paper') || '2312.00752';
 const stored = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) { return []; } };
@@ -47,6 +51,7 @@ export async function activity() { return { rows: [], more: false, oldest: null 
 export async function analysis(pid, paperId, params) {
   const paper = await loadPaper(paperId);
   const result = analyse(eventsOf(pid), paper, params, {}, []);
+  withEase(result.summary, easeOf(pid));
   result.paper = { id: paperId, title: paper.title, sections: paper.sections,
     blocks: paper.blocks.map((b) => ({ id: b.id, index: b.index, type: b.type, section: b.section, label: b.label || null, words: b.words, preview: (b.caption || b.text || '').slice(0, 160) })) };
   result.annotations = []; result.agent_notes = [];
@@ -66,7 +71,7 @@ export async function sessionsFor(pid, paperId, { settleMs = 1500 } = {}) {
 
 export async function compare(params) {
   const paper = await loadPaper(PAPER);
-  return people.map((p) => ({ participant: p.user_id, code: p.code, paper_id: PAPER, condition: 'A', status: 'reading', ...analyse(eventsOf(p.user_id), paper, params, {}, []).summary }));
+  return people.map((p) => ({ participant: p.user_id, code: p.code, paper_id: PAPER, condition: 'A', status: 'reading', ...withEase(analyse(eventsOf(p.user_id), paper, params, {}, []).summary, easeOf(p.user_id)) }));
 }
 
 // The per-paper download builds the same files as the real one; here they are
@@ -76,6 +81,7 @@ export async function exportPaperAnalysis(pid, paperId, params) {
   const paper = await loadPaper(paperId);
   const ev = eventsOf(pid);
   const R = analyse(ev, paper, params, {}, []);
+  withEase(R.summary, easeOf(pid));
   const names = blockNames(paper);
   const out = paperFiles({ R, paper, all: ev.map((e) => ({ paper_id: paperId, t_server: new Date(e.t_client).toISOString(), ...e })), marks: [], namesOf: () => names, labelOf: () => null, params });
   window.__paperExport = Object.fromEntries([...out.files, ['summary.txt', out.lines.join('\n')]]);

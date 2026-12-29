@@ -12,7 +12,7 @@
 // text for papers that did not come through here (it cannot see panels), and
 // leaves papers split here as they are.
 
-function textOf(node) {
+export function textOf(node) {
   const out = [];
   const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 3) { const t = c.textContent.trim(); if (t) out.push(t); } else if (c.nodeType === 1) walk(c); } };
   walk(node);

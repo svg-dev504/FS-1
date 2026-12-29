@@ -25,6 +25,7 @@
 
 import { CONFIG, currentTheme, q, requireRole, rpc, sb } from './sb.js';
 import { el, toast } from './ui.js';
+import { asksEase, easeForm } from './ease.js';
 import { Logger } from './logger.js';
 import { loadPaper, pdfUrl, withAssets } from './paper.js';
 import { openPdf, pdfOps } from './pdf.js';
@@ -1175,6 +1176,12 @@ async function leave(reason) {
   location.href = preview ? 'admin.html' : 'home.html';
 }
 function confirmFinish() {
+  // After marking: four statements on how easy the paper was to read, once.
+  if (annotating && !preview && asksEase(P.assignment)) {
+    modal(easeForm(paperId, { submit: 'Send and finish', back: { label: 'Keep marking', action: closeModal },
+      onSaved: () => { P.assignment.ease_done = true; return leave('finish'); } }), { dismissable: false, wide: true });
+    return;
+  }
   const box = annotating
     ? el('div', { class: 'stack' }, el('h2', { style: 'margin:0' }, 'Finished marking?'),
       el('p', { style: 'margin:0' }, 'The paper is then complete and closes. Thank you!'),
@@ -2142,7 +2149,7 @@ const TUT_START = {
     'Then “✕ Back to reading” (or Esc) to carry on reading.'] },
 };
 const TUT_END = {
-  marking: { title: 'Finish', body: 'Close paper → “I have finished marking” → “Yes, I am done”. “Close for now” keeps your marks, so you can come back and add more.', spot: 'close', demo: 'finish' },
+  marking: { title: 'Finish', body: 'Close paper → “I have finished marking”. “Close for now” keeps your marks, so you can come back and add more.', spot: 'close', demo: 'finish' },
   reading: { title: 'Back to reading', body: 'Press “✕ Back to reading” or Esc: clicking a figure or table enlarges it again. Your marks stay on the paper.', spot: 'stop' },
 };
 const TUTORIAL = [

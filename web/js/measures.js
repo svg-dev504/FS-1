@@ -1,15 +1,18 @@
 // The measures the dashboard shows, in plain words, in the order of the study
 // plan's behavioural data: A document navigation and inspection, B text-figure
-// navigation, C reading continuity, D the marks. Only what the plan asks for.
+// navigation, C reading continuity, D the marks, E the participant's own rating
+// of how easy it was to read. Only what the plan asks for.
 // The numbers come from analytics.js (the Python analysis gives the same
 // values); this file only names and explains them.
 import { fmtDur } from './charts.js';
+import { EASE, EASE_MAX } from './ease.js';
 
 export const GROUPS = {
   A: { title: 'Reading time', question: 'How long did they read?' },
   B: { title: 'Sections', question: 'How did they move between the sections?' },
   C: { title: 'Text and figures', question: 'How did they move between the text, the figures and the tables?' },
   D: { title: 'Marks', question: 'What did they mark as difficult?' },
+  E: { title: 'Reading ease', question: 'How easy did they find it to read?' },
 };
 
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
@@ -78,13 +81,19 @@ export const MEASURES = [
   { key: 'table_enlarge_zoom', group: 'C', name: 'Tables enlarged or zoomed in', noun: 'time',
     explain: () => 'Times they opened a table in the large viewer, plus times they made it larger there.',
     more: (S) => (S.table_enlarge_zoom ? `${c(S.table_viewer_opens, 'opening')} · ${c(S.table_zoom_ins, 'zoom-in')} · ${n(S.tables_enlarged)} of ${c(S.tables_total, 'table')} · ${fmtDur((S.table_enlarged_s || 0) * 1000)} in the viewer` : `${c(S.tables_total, 'table')} in the paper`) },
+
+  // E. Their answers to the four statements asked after marking (from the
+  // assignment, not from the events: withEase in ease.js adds them).
+  ...EASE.map((s) => ({ key: s.key, group: 'E', name: s.short, unit: 'rating',
+    explain: () => `Their answer to “${s.text.replace(/\.$/, '')}”, from 1 (strongly disagree) to ${EASE_MAX} (strongly agree). ${s.higherIsHarder ? 'Higher is harder.' : 'Higher is easier.'}`,
+    more: (S) => (S[s.key] == null ? 'not answered yet: asked once, after marking' : '') })),
 ];
 
 // A measure's name with its unit, for column headers: "Moves back (×)",
 // "Reading time (min)". In a CSV the time columns are plain seconds.
 export function nameWithUnit(m, { csv = false } = {}) {
   if (m.unit === 'text') return m.name;
-  const u = m.unit === 'dur' ? (csv ? 's' : 'time') : m.unit === '%' ? '%' : m.unit || (m.noun ? (csv ? 'count' : '×') : null);
+  const u = m.unit === 'dur' ? (csv ? 's' : 'time') : m.unit === '%' ? '%' : m.unit === 'rating' ? `1-${EASE_MAX}` : m.unit || (m.noun ? (csv ? 'count' : '×') : null);
   if (!u) return m.name;
   return m.name.endsWith(')') ? `${m.name.slice(0, -1)}, ${u})` : `${m.name} (${u})`;   // "Time to resume (median, s)"
 }
@@ -101,6 +110,7 @@ export function fmtMeasure(m, v) {
   if (v == null || Number.isNaN(v)) return '–';
   if (m.unit === 'text') return String(v);
   if (m.unit === '%') return pct(v);
+  if (m.unit === 'rating') return `${v} of ${EASE_MAX}`;
   if (m.unit === 'min') return v >= 120 ? fmtDur(v * 60000) : `${v} min`;
   if (m.unit === 's') return `${v} s`;
   if (m.unit === 'dur') return fmtDur(v * 1000);

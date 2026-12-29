@@ -27,7 +27,7 @@ export const textWords = (text) => String(text || '').split(/\s+/).map(norm).fil
 export function pageWords(items, toView, page) {
   const out = [];
   for (const it of items) {
-    const s = it.str || '';
+    const s = it.str || '', font = it.fontName;
     if (!s.trim()) { if (it.hasEOL && out.length) out[out.length - 1].eol = true; continue; }
     const [a, b, c, d, e, f] = it.transform;
     if (Math.abs(b) > Math.abs(a) || Math.abs(c) > Math.abs(d)) continue;
@@ -38,7 +38,7 @@ export function pageWords(items, toView, page) {
     let m;
     while ((m = re.exec(s))) {
       out.push({ raw: m[0], page, x0: x + width * (m.index / s.length), x1: x + width * ((m.index + m[0].length) / s.length),
-        y0: y - size * 0.8, y1: y + size * 0.22, eol: false });
+        y0: y - size * 0.8, y1: y + size * 0.22, eol: false, font });
     }
     if (it.hasEOL && out.length) out[out.length - 1].eol = true;
   }

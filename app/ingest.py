@@ -468,6 +468,18 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
         for c in list(content.contents):
             box.append(c.extract())
         svg.replace_with(box)
+    # A drawing made to hold pictures that the converter lost (nothing in any
+    # of its boxes, and a box of no width where a picture stood): what is left
+    # of it goes, and its figure counts as having no picture.
+    lost_pictures = set()
+    for svg in article.select('figure svg'):
+        fos = svg.find_all(lambda t: t.name.lower() == 'foreignobject')
+        if not fos or any(_text(fo) or fo.find(['img', 'svg', 'object', 'embed', 'table', 'math']) for fo in fos):
+            continue
+        if not any(re.search(r'(^|;)\s*width:\s*0(\.0*)?pt', x.get('style') or '') for x in svg.select('.ltx_inline-block')):
+            continue
+        lost_pictures.update(id(f) for f in svg.find_parents('figure'))
+        svg.extract()
     # A picture the converter could not make (no address, marked missing) shows
     # as a broken picture: it goes. A small picture standing in a line of text
     # (an icon, at most 40 by 40) keeps its size and stays in the line.
@@ -780,7 +792,7 @@ def build_from_latexml(html, base_url, paper_id, out_root, source='latexml', sou
             el.decompose()
         if cut_up:
             missing_assets.append(f"{b.get('label') or b['id']}: shows parts of one picture, which arXiv’s web page cannot cut out")
-        elif b['type'] == 'figure' and not _has_content(node):
+        elif b['type'] == 'figure' and (id(node) in lost_pictures or not _has_content(node)):
             missing_assets.append(f"{b.get('label') or b['id']}: no image in the source HTML")
         # The float's own caption (a direct child), not the first sub-figure's.
         caption = node.find('figcaption', recursive=False) if b['type'] in ('figure', 'table', 'algorithm') else None

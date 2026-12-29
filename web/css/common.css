@@ -88,3 +88,16 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 2px sol
 .toast { background: var(--toast-bg); color: var(--toast-ink); padding: 10px 14px; border-radius: 8px; box-shadow: var(--shadow); font-size: .9rem; }
 .brand { font-weight: 650; letter-spacing: .01em; }
 .theme-btn { min-width: 2.2em; justify-content: center; }
+
+/* a rating: one box per number */
+.scale { display: flex; gap: 6px; flex-wrap: wrap; }
+.scale label { flex: 1; min-width: 70px; text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px 4px; cursor: pointer; font-size: .82rem; }
+.scale input { display: block; margin: 0 auto 4px; }
+.scale label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.scale.seven { flex-wrap: nowrap; }
+.scale.seven label { min-width: 0; }
+form.ease > * + * { margin-top: 10px; }
+form.ease > .ease-q { border: 0; margin: 22px 0 0; padding: 0; min-width: 0; }
+form.ease > .row { margin-top: 22px; }
+.ease-q legend { padding: 0; margin: 0 0 6px; font-weight: 600; }
+.ease-q .ends { display: flex; justify-content: space-between; margin-top: 4px; }

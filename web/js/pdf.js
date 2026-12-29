@@ -10,7 +10,8 @@ export async function openPdf(url) {
     const src = URL.createObjectURL(new Blob([`import '${BASE}pdf.worker.min.mjs';`], { type: 'text/javascript' }));
     lib.GlobalWorkerOptions.workerPort = new Worker(src, { type: 'module' });
   }
-  return lib.getDocument({ url, verbosity: 0 }).promise;
+  // fontExtraProperties: the fonts' names, to tell which words are in bold
+  return lib.getDocument({ url, verbosity: 0, fontExtraProperties: true }).promise;
 }
 
 // The library's drawing-operator codes (for pageGraphics in pdfmap.js).

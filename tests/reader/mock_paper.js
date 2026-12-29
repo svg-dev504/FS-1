@@ -1,5 +1,6 @@
 // Stand-in for web/js/paper.js: builds the paper from a saved arXiv page, else
 // from arXiv's own web page, read in the browser and not stored (tests only).
+// &complete=1 fills in what arXiv's page lost from the PDF, as loading does.
 // &pdffigures=… in the page's address shows those figures as taken from the PDF.
 import { buildFromLatexml } from '/web/js/arxiv.js';
 import { splitCaptions } from '/web/js/captions.js';
@@ -24,6 +25,15 @@ export async function loadPaper(paperId) {
       b.html = pdfFigureHtml(b.html, `assets/${name}`, b.label, pic.share);
       b.from_pdf = true;
     }
+  }
+  // &complete=1: what arXiv's page lost is taken from the PDF, as when a paper is loaded (arxiv.js)
+  if (new URLSearchParams(location.search).get('complete')) {
+    const { openPdf } = await import('/web/js/pdf.js');
+    const { completeFromPdf } = await import('/web/js/pdfcomplete.js');
+    const cut = new Map();
+    window.__completed = await completeFromPdf(paper, cut, await openPdf(await pdfUrl(paperId)));
+    for (const [name, blob] of cut) urls.set(name, URL.createObjectURL(blob));
+    window.__paper = JSON.parse(JSON.stringify(paper));
   }
   splitEquations(splitCaptions(paper));
   paper.blocks.forEach((b, i) => { b.index = i; });

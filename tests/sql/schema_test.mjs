@@ -70,6 +70,9 @@ ok(true, 'schema runs twice');
 // the newest update, as run on its own in Supabase, applies cleanly to the full schema
 await db.exec(readFileSync(new URL('../../supabase/update_screen_view.sql', import.meta.url), 'utf8'));
 ok(true, 'update_screen_view.sql runs on the full schema');
+const easeSql = readFileSync(new URL('../../supabase/update_reading_ease.sql', import.meta.url), 'utf8');
+await db.exec(easeSql);
+ok(true, 'update_reading_ease.sql runs on the full schema');
 
 // ---------- registration
 await db.query(`update public.study_settings set value = 'garden-42' where key = 'enroll_code'`);
@@ -309,10 +312,34 @@ ok((await rows(`select count(*)::int n from public.events where participant_id =
 // ---------- finishing marking
 await as('authenticated', u1.id, async () => {
   ok(await fails(`select public.finish_marking('beta')`, [], /not being marked/), 'only a paper being marked can be finished');
+  // the reading ease statements, asked before the paper is closed
+  ok((await rows(`select ease_done from public.my_papers() where paper_id = 'alpha'`))[0].ease_done === false, 'my_papers says the paper is not rated yet');
+  ok(await fails(`select public.set_reading_ease('alpha', 8, 1, 1, 1)`, [], /1-7/), 'reading ease range checked');
+  ok(await fails(`select public.set_reading_ease('alpha', null, 1, 1, 1)`, [], /1-7/), 'every reading ease answer is needed');
+  ok(await fails(`select public.set_reading_ease('beta', 1, 1, 1, 1)`, [], /not been read/), 'a paper not read yet cannot be rated');
+  ok(await fails(`select public.set_reading_ease('nothing', 1, 1, 1, 1)`, [], /not assigned/), 'only an assigned paper can be rated');
+  await db.query(`select public.set_reading_ease('alpha', 2, 3, 4, 5)`);
+  await db.query(`select public.set_reading_ease('alpha', 7, 6, 5, 1)`);
   await db.query(`select public.finish_marking('alpha')`);
+  ok((await rows(`select ease_done from public.my_papers() where paper_id = 'alpha'`))[0].ease_done === true, 'my_papers says the paper is rated');
+  ok(await fails(`select public.set_reading_ease('alpha', 1, 1, 1, 1)`, [], /already rated/), 'the answers of a finished paper stay as given');
+  ok((await rows(`select * from public.assignments`)).length === 0, 'participants cannot read the stored answers');
   ok((await rows(`select status from public.my_papers() where paper_id = 'alpha'`))[0].status === 'finished', 'finishing marking finishes the paper');
   ok(await fails(`select public.start_session('alpha', '{}')`, [], /finished/), 'a finished paper does not open again');
 });
+ok(await as('anon', null, () => fails(`select public.set_reading_ease('alpha', 1, 1, 1, 1)`, [], /permission denied/)), 'anon cannot rate a paper');
+{
+  // the update on a database already in use: every stored value stays; a paper finished before it can still be rated
+  const kept = async () => JSON.stringify([await rows(`select * from public.assignments order by id`), await rows(`select * from public.events order by id`), await rows(`select * from public.annotations order by id`)]);
+  const before = await kept();
+  await db.exec(easeSql);
+  ok(await kept() === before, 'running update_reading_ease.sql again changes no assignment, event or mark');
+  const [a] = await rows(`select ease_figure_there f, ease_part_clear p, ease_kept_place k, ease_effort e, ease_at at from public.assignments where paper_id = 'alpha' and participant_id = $1`, [u1.id]);
+  ok(a.f === 7 && a.p === 6 && a.k === 5 && a.e === 1 && a.at, 'each answer is stored under its own statement (the last ones sent before finishing)');
+  await db.query(`update public.assignments set ease_figure_there = null, ease_part_clear = null, ease_kept_place = null, ease_effort = null, ease_at = null where paper_id = 'alpha'`);
+  await as('authenticated', u1.id, () => db.query(`select public.set_reading_ease('alpha', 4, 4, 4, 4)`));
+  ok((await rows(`select ease_effort e from public.assignments where paper_id = 'alpha' and participant_id = $1`, [u1.id]))[0].e === 4, 'a paper finished without answers can still be rated');
+}
 // ---------- optional phone alerts (pg_net stood in by a table that records calls)
 await db.exec(`create schema net; create table net.calls (url text, body jsonb);
   create function net.http_post(url text, body jsonb) returns bigint language sql as

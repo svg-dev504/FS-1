@@ -150,6 +150,18 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     while (content.firstChild) box.appendChild(content.firstChild);
     svg.replaceWith(box);
   }
+  // A drawing made to hold pictures that the converter lost (nothing in any
+  // of its boxes, and a box of no width where a picture stood): what is left of
+  // it, if anything (an arrow, on nothing), goes, and its figure counts as
+  // having no picture.
+  const lostPictures = new Set();
+  for (const svg of [...article.querySelectorAll('figure svg')]) {
+    const fos = [...svg.querySelectorAll('foreignObject, foreignobject')];
+    if (!fos.length || fos.some((fo) => textOf(fo) || fo.querySelector('img, svg, object, embed, table, math'))) continue;
+    if (![...svg.querySelectorAll('.ltx_inline-block')].some((x) => /(^|;)\s*width:\s*0(\.0*)?pt/.test(x.getAttribute('style') || ''))) continue;
+    for (let f = svg.closest('figure'); f; f = f.parentElement && f.parentElement.closest('figure')) lostPictures.add(f);
+    svg.remove();
+  }
   // A picture the converter could not make (no address, marked missing) shows
   // as a broken picture: it goes. A small picture standing in a line of text
   // (an icon, at most 40 by 40) keeps its size and stays in the line.
@@ -558,7 +570,7 @@ export async function buildFromLatexml(html, baseUrl, paperId, { fetchAsset, par
     for (const el of node.querySelectorAll('*')) for (const at of [...el.attributes].map((x) => x.name)) if (at.startsWith('on')) el.removeAttribute(at);
     node.querySelectorAll('script, style, iframe, object, embed').forEach((n) => n.remove());
     if (cutUp) missing.push(`${b.label || b.id}: shows parts of one picture, which arXiv’s web page cannot cut out`);
-    else if (b.type === 'figure' && !hasContent(node)) {
+    else if (b.type === 'figure' && (lostPictures.has(node) || !hasContent(node))) {
       missing.push(`${b.label || b.id}: no image in the source HTML`);
     }
     // The float's own caption (a direct child), not the first sub-figure's.
@@ -584,7 +596,7 @@ function dedupe(refs) {
 }
 
 // Fetch an arXiv paper by id or URL ("2312.00752", "2312.00752v2", "arxiv.org/abs/...").
-export async function fetchArxiv(ref) {
+export async function fetchArxiv(ref, onProgress = () => {}) {
   const m = String(ref).match(ARXIV_ID);
   if (!m) throw new Error('That is not an arXiv ID. It looks like 2312.00752 (the version, like v2, is optional).');
   const version = m[1] + (m[2] || '');
@@ -610,5 +622,15 @@ export async function fetchArxiv(ref) {
   const fetchAsset = async (url) => { const x = await fetch(url); return x.ok ? x.blob() : null; };
   const out = await buildFromLatexml(html, r.url, slug(version), { fetchAsset, source: 'arxiv', sourceRef: version });
   if (references) out.references = references;
+  // What arXiv's page lost is taken from the PDF (pdfcomplete.js). Without the
+  // PDF the paper is as arXiv's page has it.
+  try {
+    const { openPdf } = await import('./pdf.js');
+    const { completeFromPdf } = await import('./pdfcomplete.js');
+    onProgress('Reading the PDF…');
+    out.completed = await completeFromPdf(out.paper, out.assets, await openPdf(`https://arxiv.org/pdf/${version}`), { onProgress });
+  } catch (e) {
+    out.completed = { figures: [], added: [], bold: [], error: e.message || String(e) };
+  }
   return out;
 }
