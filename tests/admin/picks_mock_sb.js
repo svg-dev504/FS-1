@@ -29,6 +29,8 @@ function chain(t) {
 const storage = {
   async upload(path, blob) { files.set(path, blob); return { error: null }; },
   async download(path) { return files.has(path) ? { data: files.get(path), error: null } : { data: null, error: { message: 'not found' } }; },
-  async createSignedUrl() { return { data: null }; },
+  // '#': what is added to the address after it is not part of a blob's address
+  async createSignedUrl(path) { return files.has(path) ? { data: { signedUrl: `${URL.createObjectURL(files.get(path))}#` }, error: null } : { data: null, error: { message: 'not found' } }; },
+  async list() { return { data: [], error: null }; },
 };
 export const sb = { from: (t) => chain(t), storage: { from: () => storage } };

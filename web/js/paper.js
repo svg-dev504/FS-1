@@ -2,8 +2,15 @@
 import { sb } from './sb.js';
 import { splitCaptions } from './captions.js';
 import { splitEquations } from './equations.js';
+import { newAddress } from './stored.js';
 
 const cache = new Map();
+
+// The stored paper.json, asked for past every cache; null if it cannot be had.
+export async function paperFile(paperId) {
+  const { data: link, error } = await sb.storage.from('papers').createSignedUrl(`${paperId}/paper.json`, 60);
+  return !error && link?.signedUrl ? fetch(newAddress(link.signedUrl), { cache: 'no-store' }) : null;
+}
 
 export async function loadPaper(paperId, { assets = false } = {}) {
   const key = `${paperId}|${assets}`;
@@ -11,8 +18,7 @@ export async function loadPaper(paperId, { assets = false } = {}) {
   // Always the stored copy as it is now: a paper loaded again from arXiv (or
   // given a picture) must not show a copy the browser kept from before. A
   // signed link is new each time and is fetched past the browser's cache.
-  const { data: link, error } = await sb.storage.from('papers').createSignedUrl(`${paperId}/paper.json`, 60);
-  const res = !error && link?.signedUrl ? await fetch(link.signedUrl, { cache: 'no-store' }).catch(() => null) : null;
+  const res = await paperFile(paperId).catch(() => null);
   if (!res?.ok) throw new Error('This paper could not be loaded (it is missing or not assigned to you).');
   const paper = splitEquations(splitCaptions(await res.json()));
   paper.blocks.forEach((b, i) => { b.index = i; });

@@ -4,7 +4,8 @@ import JSZip from 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.99.3/+esm';
 import { analyse, DEFAULTS } from './analytics.js';
 import { CONFIG, q, rpc, sb } from './sb.js';
-import { loadPaper } from './paper.js';
+import { loadPaper, paperFile } from './paper.js';
+import { inTurn, readCurrent } from './stored.js';
 import { MEASURES, applies, nameWithUnit } from './measures.js';
 import { withEase } from './ease.js';
 import { ARXIV_ID, fetchArxiv, slug } from './arxiv.js';
@@ -410,7 +411,8 @@ export const paperFree = async (id) => !(await paperInUse(id));
 // Load a paper again from arXiv (after an importer fix), replacing its stored
 // copy. Only while nobody has opened or marked it. A title typed
 // on the paper list is kept when arXiv's page still has none.
-export async function reloadArxiv(id, onProgress = () => {}) {
+export const reloadArxiv = (id, ...rest) => inTurn(id, () => reload(id, ...rest));
+async function reload(id, onProgress = () => {}) {
   const have = (await q(sb.from('papers').select('id, title, source_ref').eq('id', id)))[0];
   if (!have) throw new Error('This paper is not on the list.');
   if (await paperInUse(id)) throw new Error('Someone has already opened or marked this paper, so it is kept as it is.');
@@ -423,7 +425,7 @@ export async function reloadArxiv(id, onProgress = () => {}) {
   if (untitled(paper.title) && !untitled(have.title)) paper.title = have.title;
   // pictures given to its figures (from the PDF, or added by hand) are kept
   let kept = [];
-  const old = await readPaperJson(id).catch(() => null);
+  const old = await readPaperJson(id).catch((x) => { if (x.stale) throw x; return null; });
   if (old) kept = (await import('./pdffigures.js')).carryPictures(old, paper);
   const r = await savePaper(paper, assets, onProgress);
   return { id, title: r.title, missing: r.missing_assets, references, kept, completed };
@@ -433,7 +435,8 @@ export async function reloadArxiv(id, onProgress = () => {}) {
 // where only their look differs (looks.js). Its words, passages and everything
 // recorded stay as they are. The copy before the change is kept beside its
 // pictures (assets/paper-before-….json). `load`: another loader, for the tests.
-export async function updateLooks(id, onProgress = () => {}, { load = fetchArxiv } = {}) {
+export const updateLooks = (id, ...rest) => inTurn(id, () => update(id, ...rest));
+async function update(id, onProgress = () => {}, { load = fetchArxiv } = {}) {
   const have = (await q(sb.from('papers').select('id, source_ref').eq('id', id)))[0];
   if (!have) throw new Error('This paper is not on the list.');
   onProgress(`Loading ${id} from arXiv…`);
@@ -461,9 +464,10 @@ export async function updateLooks(id, onProgress = () => {}, { load = fetchArxiv
 }
 
 async function readPaperJson(id) {
-  const { data, error } = await sb.storage.from('papers').download(`${id}/paper.json`);
-  if (error) throw new Error('The paper could not be read.');
-  return JSON.parse(await data.text());
+  return JSON.parse(await readCurrent({
+    savedAt: async () => (await q(sb.storage.from('papers').list(id, { limit: 100 }))).find((f) => f.name === 'paper.json')?.metadata?.lastModified,
+    get: () => paperFile(id),
+  }));
 }
 async function writePaperJson(id, paper) {
   await upload(`${id}/paper.json`, new Blob([JSON.stringify(paper)], { type: 'application/json' }), 'application/json', 'the paper', () => {});
@@ -486,7 +490,8 @@ export async function paperFigures(id) {
 // arXiv's version is kept to go back to. A figure that arXiv's page shows
 // with something in it is changed only while nobody has opened the paper.
 // (`pdf`: another address of the PDF, for the tests.)
-export async function useFiguresFromPdf(id, labels, onProgress = () => {}, { pdf = null } = {}) {
+export const useFiguresFromPdf = (id, ...rest) => inTurn(id, () => figuresAsPrinted(id, ...rest));
+async function figuresAsPrinted(id, labels, onProgress = () => {}, { pdf = null } = {}) {
   const paper = await readPaperJson(id);
   if (paper.source !== 'arxiv') throw new Error('Only papers loaded from arXiv have a PDF to take figures from.');
   const none = new Set((paper.missing_assets || []).map((m) => String(m).split(': ')[0]));
@@ -514,7 +519,8 @@ export async function useFiguresFromPdf(id, labels, onProgress = () => {}, { pdf
 }
 
 // A figure taken from the PDF shown as on arXiv's web page again.
-export async function useWebFigure(id, label) {
+export const useWebFigure = (id, label) => inTurn(id, () => figureAsOnTheWeb(id, label));
+async function figureAsOnTheWeb(id, label) {
   const paper = await readPaperJson(id);
   const b = paper.blocks.find((x) => x.type === 'figure' && x.label === label);
   if (!b || !b.from_pdf) throw new Error(`${label} is not a picture from the PDF.`);
@@ -529,12 +535,11 @@ export async function useWebFigure(id, label) {
 // A figure that arXiv's web page shows with no picture (its converter failed
 // on it): add the picture by hand, e.g. cut from the paper's PDF. The figure's
 // text is unchanged, so marks on the paper stay where they are.
-export async function addFigurePicture(id, label, file) {
+export const addFigurePicture = (id, label, file) => inTurn(id, () => addPicture(id, label, file));
+async function addPicture(id, label, file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   if (!TYPES[ext]) throw new Error('Use a PNG, JPEG, GIF, SVG or WebP picture.');
-  const { data, error } = await sb.storage.from('papers').download(`${id}/paper.json`);
-  if (error) throw new Error('The paper could not be read.');
-  const paper = JSON.parse(await data.text());
+  const paper = await readPaperJson(id);
   const b = paper.blocks.find((x) => x.type === 'figure' && x.label === label);
   if (!b) throw new Error(`${label} was not found in this paper.`);
   if (/<img\b/.test(b.html)) throw new Error(`${label} already has a picture.`);

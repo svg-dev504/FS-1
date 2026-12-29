@@ -352,6 +352,7 @@ cd tests\js; npm install; node pdfmap_check.mjs                    # passages fo
 cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references from a PDF; browser importer = Python
 cd tests\js; node pdfcomplete_test.mjs                             # what arXiv's page lost, filled in from the PDF
 cd tests\js; node looks_test.mjs                                   # what may change in a paper that has been opened
+cd tests\js; node stored_test.mjs                                  # a change starts from the latest copy, one change at a time
 ```
 `tests/admin/picks_test.html` (through the test server below) checks the
 admin-pick rule on invented data. `tests/admin/pdf_figures_test.html?paper=<id>`
