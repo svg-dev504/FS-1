@@ -634,6 +634,18 @@ function paperFixes(pp, who) {
       catch (x) { status.textContent = ''; toast(x.message, 9000); e.target.disabled = false; }
     } }, 'Load again from arXiv')));
   }
+  // Once opened, only how its figures and tables look can change (D.updateLooks).
+  if (opened && pp.source === 'arxiv') {
+    box.append(el('div', { class: 'pc-fix' }, el('button', { class: 'btn small quiet-btn', title: 'Show its figures and tables as the latest importer loads them. Its words, the marks and everything recorded stay as they are.', onclick: async (e) => {
+      if (!confirm(`Update how the figures and tables of “${pp.title}” look?\n\nIts words, the marks and everything recorded stay as they are. Figures and tables with marks are left alone. Participants see the change the next time they open the paper.`)) return;
+      e.target.disabled = true;
+      try {
+        const r = await D.updateLooks(pp.id, (m) => { status.textContent = m; });
+        toast([r.changed.length ? `Updated: ${r.changed.join(', ')}` : 'Nothing to update', r.marked.length ? `Left alone, as they have marks: ${r.marked.join(', ')}` : '', r.differs.length ? `Left alone, as more than the look differs: ${r.differs.join(', ')}` : ''].filter(Boolean).join('. '), 9000);
+        go({ quiet: true });
+      } catch (x) { status.textContent = ''; toast(x.message, 9000); e.target.disabled = false; }
+    } }, 'Update figures and tables')));
+  }
   box.append(status);
   return box.childNodes.length > 1 ? box : null;
 }

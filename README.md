@@ -291,7 +291,11 @@ Three tabs, each view with its own address (Back works). Light and night mode.
 * **Paper list**: every paper added so far, by arXiv ID, to assign from.
   A paper's card has **Load again from arXiv** (after an importer fix) until
   someone opens or marks it, since reading data and marks point at its
-  passages; being given the paper does not count. It also has **Add picture**
+  passages; being given the paper does not count. After that the card has
+  **Update figures and tables** instead: each figure and table is shown as it
+  loads now, but only where its look alone differs (same words, same passages)
+  and nobody has marked it (`web/js/looks.js`); the copy before the change is
+  kept with the paper's pictures. It also has **Add picture**
   for a figure that arXiv's web page shows with no picture, and for one that
   shows parts of a single picture file (LaTeX cuts them out; arXiv's page
   cannot, so the importer leaves them out and keeps the caption): add the
@@ -347,6 +351,7 @@ cd tests\sql; npm install; node schema_test.mjs                   # schema + per
 cd tests\js; npm install; node pdfmap_check.mjs                    # passages found on the PDF pages
 cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references from a PDF; browser importer = Python
 cd tests\js; node pdfcomplete_test.mjs                             # what arXiv's page lost, filled in from the PDF
+cd tests\js; node looks_test.mjs                                   # what may change in a paper that has been opened
 ```
 `tests/admin/picks_test.html` (through the test server below) checks the
 admin-pick rule on invented data. `tests/admin/pdf_figures_test.html?paper=<id>`

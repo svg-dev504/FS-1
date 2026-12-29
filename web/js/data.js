@@ -429,6 +429,37 @@ export async function reloadArxiv(id, onProgress = () => {}) {
   return { id, title: r.title, missing: r.missing_assets, references, kept, completed };
 }
 
+// A paper somebody has opened: its figures and tables shown as they load now,
+// where only their look differs (looks.js). Its words, passages and everything
+// recorded stay as they are. The copy before the change is kept beside its
+// pictures (assets/paper-before-….json). `load`: another loader, for the tests.
+export async function updateLooks(id, onProgress = () => {}, { load = fetchArxiv } = {}) {
+  const have = (await q(sb.from('papers').select('id, source_ref').eq('id', id)))[0];
+  if (!have) throw new Error('This paper is not on the list.');
+  onProgress(`Loading ${id} from arXiv…`);
+  const { paper: fresh, assets, completed } = await load(have.source_ref || id, onProgress);
+  if (completed?.error) throw new Error(`The PDF could not be read, so nothing was changed: ${completed.error}`);
+  const { newLooks, picturesOf } = await import('./looks.js');
+  const stored = await readPaperJson(id);
+  const marks = await q(sb.from('annotations').select('block_id').eq('paper_id', id));
+  const r = newLooks(stored, fresh, marks.map((m) => m.block_id));
+  if (r.changed.length) {
+    const was = new Map(stored.blocks.map((b) => [b.id, b.html]));
+    const names = new Set(r.paper.blocks.filter((b) => b.html !== was.get(b.id)).flatMap(picturesOf));
+    const save = [...names].filter((n) => assets.has(n));
+    let k = 0;
+    for (const n of save) {
+      onProgress(`Saving pictures ${++k} of ${save.length}…`);
+      const type = TYPES[n.split('.').pop().toLowerCase()] || 'application/octet-stream';
+      await upload(`${id}/assets/${n}`, new Blob([assets.get(n)], { type }), type, n, onProgress);
+    }
+    onProgress('Saving the paper…');
+    await upload(`${id}/assets/paper-before-${Date.now().toString(36)}.json`, new Blob([JSON.stringify(stored)], { type: 'application/json' }), 'application/json', 'the copy before the change', onProgress);
+    await writePaperJson(id, r.paper);
+  }
+  return { changed: r.changed, marked: r.marked, differs: r.differs };
+}
+
 async function readPaperJson(id) {
   const { data, error } = await sb.storage.from('papers').download(`${id}/paper.json`);
   if (error) throw new Error('The paper could not be read.');

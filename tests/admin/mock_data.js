@@ -45,6 +45,7 @@ export async function useFiguresFromPdf(id, labels, onProgress) {
 }
 export async function useWebFigure(id, label) { (window.__fixes ||= []).push(['web', id, label]); figState.delete(label); }
 export async function reloadArxiv(id) { (window.__fixes ||= []).push(['reload', id]); return { id, title: 'x', kept: [...figState.keys()] }; }
+export async function updateLooks(id) { (window.__fixes ||= []).push(['looks', id]); return { changed: ['Figure 2'], marked: ['Table 1'], differs: [] }; }
 export async function updateParticipant(pid, fields) { Object.assign(people.find((p) => p.user_id === pid), fields); }
 export async function setRecord(pid, record) { records.set(pid, { ...record }); (window.__records ||= []).push([pid, { ...record }]); }
 export async function updatePaper(id, { title }) { (window.__titles ||= []).push([id, title]); }
