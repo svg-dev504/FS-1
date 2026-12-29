@@ -42,15 +42,18 @@ jobs:
       - name: Stamp every file link with this build's id
         # GitHub Pages lets browsers keep files for 10 minutes; versioned links
         # make each update reach everyone at once (see the check in js/sb.js).
+        # Imports made on demand, import('./x.js'), are stamped like the others:
+        # with and without the stamp a file is two copies that share nothing.
         shell: bash
         run: |
           v=${GITHUB_SHA::10}
           echo "$v" > web/version.txt
           find web -type f \( -name '*.html' -o -name '*.js' \) -print0 | xargs -0 sed -i -E \
-            -e "s#(from ['\"]\.{1,2}/[^'\"?]+\.js)(['\"])#\1?v=$v\2#g" \
+            -e "s#((from |import\()['\"]\.{1,2}/[^'\"?]+\.js)(['\"])#\1?v=$v\3#g" \
             -e "s#((src|href)=\"(js|css)/[^\"?]+\.(js|css))\"#\1?v=$v\"#g" \
             -e "s#<meta name=\"build\" content=\"dev\">#<meta name=\"build\" content=\"$v\">#"
           grep -L "content=\"$v\"" web/*.html | grep . && { echo "pages missing the build id"; exit 1; } || true
+          grep -rnE "(from|import) *\(? *['\"\`]\.{1,2}/[^'\"\`?]+\.js['\"\`]" web --include='*.js' --include='*.html' && { echo "imports without the build id"; exit 1; } || true
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
