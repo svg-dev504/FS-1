@@ -242,7 +242,10 @@ Three tabs, each view with its own address (Back works). Light and night mode.
 * **Participants**: *+ Add participant* makes the next login ID with a
   password (kept, and shown in the list and on their page, so you can look it
   up again); the person answers the questionnaire at first sign-in. The list
-  shows who is reading now. Click a participant: at the top their password,
+  shows who is reading now, and two fields for the researcher, changed by
+  clicking them: the *name on record* and the *date allotted* (kept in
+  `study_settings`, which only admins can read; in the downloads as
+  `name_on_record` and `study_allotted`). Click a participant: at the top their password,
   *Download their data* and *Delete participant*, then four pages:
   * *Live* (opens first while they are online): what they are doing right
     now, which paper and step, which passage they are on, and a log of

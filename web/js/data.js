@@ -51,6 +51,7 @@ export async function loadBase() {
     p.assignments = assignments.filter((a) => a.participant_id === p.user_id).map((a) => ({ ...a, title: a.papers?.title }));
     p.notes = notes.find((n) => n.participant_id === p.user_id)?.notes || '';
     p.password = invites.find((x) => x.participant_code === p.code)?.password || null;
+    p.record = recordOf(settings, p.user_id);
     [p.n_events, p.n_annotations, p.last_visit] = counts[i];
   });
   await Promise.all(papers.map(async (p) => {
@@ -103,6 +104,19 @@ export async function updateParticipant(pid, fields) {
   if (Object.keys(rest).length) await q(sb.from('participants').update(rest).eq('user_id', pid));
   if (notes !== undefined) await q(sb.from('participant_notes').upsert({ participant_id: pid, notes }));
 }
+// What the researcher keeps on record for a participant: their name, and the
+// day the study was allotted to them ('2026-01-31', or '' for none). Kept in
+// study_settings, which only admins can read, and never shown to participants
+// (the name in their profile is the one they typed themselves).
+const recordKey = (pid) => `record:${pid}`;
+export function recordOf(settings, pid) {
+  try { const r = JSON.parse(settings.find((s) => s.key === recordKey(pid))?.value || '{}'); return { name: r.name || '', allotted: r.allotted || '' }; }
+  catch (_) { return { name: '', allotted: '' }; }
+}
+export const setRecord = (pid, { name, allotted }) => (name || allotted
+  ? q(sb.from('study_settings').upsert({ key: recordKey(pid), value: JSON.stringify({ name, allotted }) }))
+  : q(sb.from('study_settings').delete().eq('key', recordKey(pid))));
+
 // Screenshots and recordings from before 4 Dec 2026 (none are made now) are
 // files in storage, which the database cannot remove itself: delete those
 // first, then the account and every row recorded for it.
@@ -122,6 +136,7 @@ export async function deleteParticipant(pid) {
   }
   const code = (await q(sb.from('participants').select('code').eq('user_id', pid)))[0]?.code;
   await rpc('admin_delete_participant', { pid });
+  await setRecord(pid, {});
   // Their invite too, so a deleted ID is free again (the next ID counts the invites).
   if (code) await q(sb.from('invites').delete().eq('participant_code', code));
 }
@@ -649,6 +664,9 @@ async function bundle(params, { onProgress = () => {}, only = null } = {}) {
   }
   // Passwords stay on the dashboard; they never go into a download.
   tables.invites = tables.invites.map(({ password, ...r }) => r);
+  // What is on record for each participant goes with their row.
+  tables.participants = tables.participants.map((p) => { const r = recordOf(tables.study_settings, p.user_id); return { ...p, name_on_record: r.name, study_allotted: r.allotted }; });
+  tables.study_settings = tables.study_settings.filter((s) => !s.key.startsWith(recordKey('')));
   const codes = await all(() => sb.from('annotation_codes').select('*'));
   tables.annotations = (await all(() => sb.from('annotations').select('*'))).map((a) => {
     const c = codes.find((x) => x.annotation_id === a.id);

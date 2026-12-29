@@ -23,9 +23,11 @@ const eventsOf = (pid) => stored(people.find((p) => p.user_id === pid).key).map(
 // recorded in window.__fixes).
 const FIXES = new URLSearchParams(location.search).has('fixes');
 const figState = new Map();
+// T01 is on record with no date, T02 is not on record.
+const records = new Map([['u1', { name: 'Person One', allotted: '' }]]);
 export async function loadBase() {
   const paper = await loadPaper(PAPER);
-  const participants = people.map((p) => ({ ...p, password: null, n_events: eventsOf(p.user_id).length, n_annotations: 0, last_visit: null,
+  const participants = people.map((p) => ({ ...p, record: { name: '', allotted: '', ...records.get(p.user_id) }, password: null, n_events: eventsOf(p.user_id).length, n_annotations: 0, last_visit: null,
     assignments: [{ id: p.user_id, participant_id: p.user_id, paper_id: PAPER, title: paper.title, status: FIXES ? 'not_started' : 'reading', condition: 'A', position: 0 }] }));
   const figs = paper.blocks.filter((b) => b.type === 'figure' && b.label);
   const extra = FIXES ? { source: 'arxiv', missing_assets: figs.length && !figState.get(figs[0].label) ? [`${figs[0].label}: no image in the source HTML`] : [] } : {};
@@ -44,6 +46,7 @@ export async function useFiguresFromPdf(id, labels, onProgress) {
 export async function useWebFigure(id, label) { (window.__fixes ||= []).push(['web', id, label]); figState.delete(label); }
 export async function reloadArxiv(id) { (window.__fixes ||= []).push(['reload', id]); return { id, title: 'x', kept: [...figState.keys()] }; }
 export async function updateParticipant(pid, fields) { Object.assign(people.find((p) => p.user_id === pid), fields); }
+export async function setRecord(pid, record) { records.set(pid, { ...record }); (window.__records ||= []).push([pid, { ...record }]); }
 export async function updatePaper(id, { title }) { (window.__titles ||= []).push([id, title]); }
 export async function coverUrls() { return {}; }
 export async function activity() { return { rows: [], more: false, oldest: null }; }

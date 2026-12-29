@@ -139,6 +139,7 @@ await as('authenticated', adminUser, async () => {
   await db.query(`insert into public.assignments (participant_id, paper_id, condition) values ($1, 'alpha', 'B'), ($1, 'beta', 'A'), ($2, 'alpha', 'A')`, [u1.id, u2.id]);
   await db.query(`insert into storage.objects (bucket_id, name) values ('papers', 'alpha/paper.json'), ('papers', 'beta/paper.json'), ('papers', 'beta/assets/f.png')`);
   await db.query(`insert into public.participant_notes values ($1, 'seemed tired')`, [u1.id]);
+  await db.query(`insert into public.study_settings (key, value) values ('record:' || $1, '{"name":"Person One"}')`, [u1.id]);
   await db.query(`select public.admin_counterbalance()`);
 });
 const pos = await rows(`select paper_id, position from public.assignments where participant_id = $1 order by position`, [u1.id]);
@@ -150,6 +151,7 @@ await as('authenticated', u1.id, async () => {
   ok((await rows(`select code from public.participants`)).map((r) => r.code).join() === 'P01', 'participant sees only own profile');
   ok((await rows(`select * from public.assignments`)).length === 0, 'participant cannot read assignments (condition hidden)');
   ok((await rows(`select * from public.participant_notes`)).length === 0, 'participant cannot read researcher notes');
+  ok((await rows(`select * from public.study_settings`)).length === 0, 'participant cannot read the name on record');
   const mine = await rows(`select * from public.my_papers()`);
   ok(mine.length === 2 && !('condition' in mine[0]), 'my_papers lists two papers without condition');
   ok(mine.find((m) => m.paper_id === 'beta').reading_as === 'author' && mine.find((m) => m.paper_id === 'alpha').reading_as === 'reviewer',
@@ -295,7 +297,7 @@ await as('authenticated', adminUser, async () => {
 // ---------- admin powers
 await as('authenticated', adminUser, async () => {
   ok((await rows(`select * from public.events`)).length === 9, 'admin reads all events');
-  ok((await rows(`select value from public.study_settings`))[0].value === 'garden-42', 'admin reads the study code');
+  ok((await rows(`select value from public.study_settings where key = 'enroll_code'`))[0].value === 'garden-42', 'admin reads the study code');
   await db.query(`insert into public.annotation_codes values ($1, '["terminology"]', 'ask about it')`, [globalThis.markId]);
   await db.query(`update public.participants set phase = 'annotation' where code = 'P01'`);
   await db.query(`select public.admin_reset_password($1, 'a-new-password')`, [u1.id]);

@@ -20,6 +20,10 @@ table.data th, table.data td { text-align: left; padding: 7px 9px; border-bottom
 table.data th { color: var(--ink-2); font-weight: 600; font-size: .8rem; background: var(--surface); }
 table.data td.num, table.data th.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.data tr.click { cursor: pointer; }
+.rec-v { font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px dashed transparent; padding: 2px 0; text-align: left; cursor: text; white-space: nowrap; }
+.rec-v.muted { color: var(--ink-3); }
+.rec-v:hover, .rec-v:focus-visible { border-bottom-color: var(--ink-3); }
+td.rec input { width: 11em; }
 table.data tr.click:hover td { background: var(--surface-2); }
 .scroll-x { overflow-x: auto; }
 
