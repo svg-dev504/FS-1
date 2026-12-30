@@ -233,7 +233,7 @@ async function renderPeople(alive) {
     el('div', { class: 'row' }, h2('Participants'), el('span', { class: 'spacer' }), participants.some((p) => p.password) ? passwordSwitch() : null, el('button', { class: 'btn primary', onclick: () => addParticipant(box) }, '+ Add participant')),
     box,
     participants.length ? el('div', { class: 'card scroll-x' }, el('table', { class: 'data' },
-      el('thead', {}, el('tr', {}, ['ID', 'Name on record', 'Date allotted', 'Password', 'Name they gave', 'Papers', 'Now', 'Last seen'].map((h) => el('th', {}, h)))),
+      el('thead', {}, el('tr', {}, ['ID', 'Name on record', 'Date allotted', 'Password', 'Participant entered name', 'Papers', 'Now', 'Last seen'].map((h) => el('th', {}, h)))),
       el('tbody', {}, participants.map((p) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${p.code}`; } },
         el('td', {}, el('b', {}, p.code)), recordCell(p, 'name'), recordCell(p, 'allotted'), el('td', {}, passwordOf(p)), el('td', {}, p.name || el('span', { class: 'muted' }, 'not signed in yet')),
         el('td', {}, stepsSummary(p.assignments) || el('span', { class: 'muted' }, 'none yet')),
