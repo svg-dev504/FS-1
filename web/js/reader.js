@@ -111,6 +111,15 @@ document.body.classList.toggle('no-ref-links', !cfg.ref_links);
 // difficult as they read), and off again with the active tool or Esc.
 $('toolbox').hidden = false;
 document.body.classList.add('has-toolbox');
+// What the marks are about: a note under the toolbox in both steps, also in the
+// welcome and at the start of the marking tutorial. It names no kind of
+// difficulty, so as not to suggest answers.
+const MARK_WHAT = 'Mark where the paper was hard to navigate, not where it was badly written.';
+const MARK_MEANS = 'These are places where you lost your way or struggled to find what you needed.';
+if (!viewOf) {
+  $('toolbox').after(el('div', { class: 'mark-what', id: 'mark-what', role: 'note' }, el('span', {}, el('b', {}, MARK_WHAT), ' ', MARK_MEANS)));
+  document.body.classList.add('has-mark-what');
+}
 if (!annotating) document.querySelectorAll('#toolbox .tb-tab').forEach((b) => b.classList.remove('on'));     // no tool on yet
 let sawEnd = !!P.assignment?.reached_end;   // the end of the paper was reached (in any sitting): logged once
 // "I have finished reading" is offered once the reader has reached the last
@@ -991,6 +1000,7 @@ const HOW_TO_READ = [
   ['Sections', 'The sections of the paper are listed on the left. Click one to go straight to it.'],
   ['Figures and tables', 'Click a figure or a table to see it large and zoom in.'],
   ['Mark what is difficult', 'Mark as you read, or at the end after reading (step 2), whichever suits you. To mark, pick a tab in the toolbox at the top: Text, Equation, Table or Figure.'],
+  ['What to mark', `${MARK_WHAT} ${MARK_MEANS}`],
   ['Take breaks', 'Close paper → “Close for now” keeps your place; next time you continue from there.'],
   ['When you are done', 'Once you have reached the last section before the appendix (usually the conclusion), Close paper → “I have finished reading”. The appendix is optional. Step 2 follows: marking what was difficult.'],
 ];
@@ -2143,11 +2153,13 @@ function layoutNotes() {
 const TUT_TAB = { text: 'Text', equation: 'Equation', table: 'Table', figure: 'Figure' };
 const TUT_START = {
   marking: { title: 'Step 2: mark what was difficult', list: [
-    'Go back through the paper and mark every place that was hard to follow. Marks you made while reading are kept.',
+    `${MARK_WHAT} ${MARK_MEANS}`,
+    'Go back through the paper and mark each of these places. Marks you made while reading are kept.',
     'Pick a tab for what you are marking: Text, Equation, Table or Figure.',
     'Pick a tool, mark, then say what made it difficult.',
     'Only your marks are saved. Nothing else is tracked.'] },
   reading: { title: 'Marking what is difficult', list: [
+    `${MARK_WHAT} ${MARK_MEANS}`,
     'Mark as you read, or at the end after reading (step 2), whichever suits you.',
     'To mark, pick a tab for what you are marking: Text, Equation, Table or Figure.',
     'Pick a tool, mark, then say what made it difficult.',

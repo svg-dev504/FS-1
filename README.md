@@ -174,6 +174,12 @@ names), and a page's number counts as part of its running head.
   follows the welcome (once per participant, or when a tool is first picked). Marks made while reading are stored with phase `reading`
   (`supabase/update_mark_while_reading.sql`), those made in step 2 with
   `annotation`; reading is logged as before while a tool is on.
+* **What to mark** is said in a note under the toolbox in both steps, in the
+  welcome and at the start of the marking tutorial: where the paper was hard
+  to navigate (they lost their way or struggled to find what they needed), not
+  where it was badly written (from 30 Dec 2026; `annotations.created_at` tells marks made before
+  from marks made after). It names no kind of difficulty, so as not to suggest
+  answers.
 * **Each paper has two steps.** Step 1, reading: *Close paper* offers *Close for
   now* (keeps their place; opening it again continues there as a new sitting)
   and *I have finished reading*, offered once they have reached the last main
