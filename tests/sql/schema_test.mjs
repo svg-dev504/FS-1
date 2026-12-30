@@ -73,6 +73,8 @@ ok(true, 'update_screen_view.sql runs on the full schema');
 const easeSql = readFileSync(new URL('../../supabase/update_reading_ease.sql', import.meta.url), 'utf8');
 await db.exec(easeSql);
 ok(true, 'update_reading_ease.sql runs on the full schema');
+await db.exec(readFileSync(new URL('../../supabase/update_own_words.sql', import.meta.url), 'utf8'));
+ok(true, 'update_own_words.sql runs on the full schema');
 
 // ---------- registration
 await db.query(`update public.study_settings set value = 'garden-42' where key = 'enroll_code'`);
@@ -233,6 +235,9 @@ await as('authenticated', u1.id, async () => {
   ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('gamma', 'b1', 'block', 'x')`, [], /not assigned|foreign key/), 'cannot mark an unassigned paper');
   await db.query(`update public.annotations set block_id = 'b9999', custom_label = 'my words', note = 'n' where id = $1`, [a.id]);
   const after = (await rows(`select block_id, custom_label from public.annotations where id = $1`, [a.id]))[0];
+  await db.query(`update public.annotations set custom_label = $2 where id = $1`, [a.id, 'x'.repeat(5000)]);
+  ok((await rows(`select char_length(custom_label) as n from public.annotations where id = $1`, [a.id]))[0].n === 5000, 'own words of any length are kept');
+  await db.query(`update public.annotations set custom_label = 'my words' where id = $1`, [a.id]);
   ok(after.block_id === 'b0003' && after.custom_label === 'my words', 'participant can relabel but not move a mark');
   ok(await fails(`insert into public.annotation_codes values ($1, '["x"]', '')`, [a.id], /row-level security/), 'participant cannot write researcher codes');
   globalThis.markId = a.id;

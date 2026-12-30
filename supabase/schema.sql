@@ -1251,3 +1251,9 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke all on function public.my_papers(), public.set_reading_ease(text, int, int, int, int) from public, anon;
 grant execute on function public.my_papers(), public.set_reading_ease(text, int, int, int, int) to authenticated;
+
+-- ------------------------------------------------------------------ own words of any length (30 Dec 2026)
+-- "In my own words" on a mark may be as long as the participant likes (it was
+-- at most 120 characters, and a longer answer was refused). No existing row is
+-- changed. Run once in the Supabase SQL editor (safe to run again).
+alter table public.annotations drop constraint if exists annotations_custom_label_check;

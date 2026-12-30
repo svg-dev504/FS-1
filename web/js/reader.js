@@ -1574,6 +1574,10 @@ function targetOf(m) {
   return m.kind === 'block' ? 'passage' : 'words';
 }
 const OLD_SCOPE = { words: 'text', passage: 'text', equation: 'text', cells: 'text', table: 'figure', figure: 'figure', figure_part: 'figure' };
+// Their own words may be of any length; a database without
+// supabase/update_own_words.sql takes at most 120 characters.
+const markError = (x, text) => (/custom_label_check/.test(x.message)
+  ? `Not saved yet: your own words can be at most 120 characters here, and this is ${text.length}. Please shorten it, then press Save.` : x.message);
 function annotateDialog(draft, existing = null) {
   if (viewOf) { if (existing) toast(`${nameOf(existing)}${existing.note ? ': ' + existing.note : ''}`, 6000); return; }   // read only
   if (draft.kind === 'note') { noteEditor(byId[draft.block_id], existing); return; }
@@ -1588,7 +1592,7 @@ function annotateDialog(draft, existing = null) {
     el('span', {}, el('b', { style: 'font-weight:600' }, l.name), el('br'), el('span', { class: 'small muted' }, l.description)))));
   // their own words: an option like the others, with the text box inside it
   const ownPick = el('input', { type: 'radio', name: 'label', value: 'own', checked: !!existing?.custom_label && !current });
-  const own = el('input', { type: 'text', name: 'custom', class: 'own-text', placeholder: 'Type what made it difficult', value: existing?.custom_label || '' });
+  const own = el('textarea', { name: 'custom', class: 'own-text', rows: 3, placeholder: 'Type what made it difficult' }, existing?.custom_label || '');
   own.addEventListener('focus', () => { ownPick.checked = true; });
   own.addEventListener('input', () => { ownPick.checked = true; });
   list.append(el('label', { class: 'own' }, ownPick, el('span', { class: 'sw', 'aria-hidden': 'true' }, '✎'),
@@ -1614,7 +1618,7 @@ function annotateDialog(draft, existing = null) {
     const keepBoth = pick !== 'own' && existing?.label_id && existing?.custom_label && +pick === existing.label_id;
     const body = { label_id: pick === 'own' ? null : +pick, custom_label: pick === 'own' || keepBoth ? text || null : null, note: existing?.note || '' };
     try { await saveMark(draft, body, existing); closeModal(); paintAnnotations(); toast('Saved'); }
-    catch (x) { err.textContent = x.message; err.hidden = false; }
+    catch (x) { err.textContent = markError(x, text); err.hidden = false; }
   });
   modal(form);
 }
@@ -2073,7 +2077,7 @@ function noteEditor(b, existing, words = null) {
   if (viewOf) { if (existing) toast(`Note: ${existing.note}`, 6000); return; }   // read only
   $('note-edit')?.remove();
   const quote = words?.quote || existing?.quote || '';
-  const text = el('textarea', { rows: 4, placeholder: 'What was hard here?' }, existing?.note || '');
+  const text = el('textarea', { rows: 4, maxlength: 4000, placeholder: 'What was hard here?' }, existing?.note || '');
   const box = el('div', { class: 'sticky editing', id: 'note-edit' },
     el('div', { class: 'small muted' }, quote ? `Note on “${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}”` : `Note beside ${b.label || (b.type === 'paragraph' ? 'this passage' : 'this ' + b.type)}`), text,
     el('div', { class: 'row' },
@@ -2101,11 +2105,12 @@ function markNodes(a) {
   const list = a.id != null ? [...document.querySelectorAll(`.ann-hl[data-id="${a.id}"], .ann-region[data-ann="${a.id}"]`)] : [];
   return a.kind === 'block' || !list.length ? [...list, ...partsOf(byId[a.block_id])] : list;
 }
+const short = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
 function markLabel(a) {
   const hot = (on) => markNodes(a).forEach((n) => n.classList.toggle('hot', on));
   return el('div', { class: 'mlabel', style: { '--c': colorOf(a) }, title: 'Click to change or delete',
     onclick: (e) => { e.stopPropagation(); markMenu(a, e); }, onmouseenter: () => hot(true), onmouseleave: () => hot(false) },
-  el('b', {}, nameOf(a)), a.note ? el('div', { class: 'small' }, a.note.length > 90 ? `${a.note.slice(0, 90)}…` : a.note) : null);
+  el('b', {}, short(nameOf(a), 160)), a.note ? el('div', { class: 'small' }, short(a.note, 90)) : null);
 }
 function layoutNotes() {
   const layer = $('notes'); if (!layer) return;

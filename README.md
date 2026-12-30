@@ -201,7 +201,8 @@ names), and a page's number counts as part of its running head.
   what made it difficult, changing a mark's reason, changing what it covers,
   deleting it, and finishing. A mark's reason is picked from the list or
   written in their own words (an option card like the categories, with its
-  text box inside; no extra note box). Each kind of mark offers its own categories
+  text box inside, for text of any length, `supabase/update_own_words.sql`;
+  no extra note box). Each kind of mark offers its own categories
   (`labels.applies`, `supabase/update_mark_kinds.sql`): words and equations —
   difficult to follow, hard to locate in figure, terminology unclear; a
   passage — difficult to follow, hard to locate in figure, revisited
