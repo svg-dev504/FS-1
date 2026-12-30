@@ -230,7 +230,7 @@ async function renderPeople(alive) {
   await loadBase();
   const box = el('div');
   const node = el('div', { class: 'stack' },
-    el('div', { class: 'row' }, h2('Participants'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', onclick: () => addParticipant(box) }, '+ Add participant')),
+    el('div', { class: 'row' }, h2('Participants'), el('span', { class: 'spacer' }), participants.some((p) => p.password) ? passwordSwitch() : null, el('button', { class: 'btn primary', onclick: () => addParticipant(box) }, '+ Add participant')),
     box,
     participants.length ? el('div', { class: 'card scroll-x' }, el('table', { class: 'data' },
       el('thead', {}, el('tr', {}, ['ID', 'Name on record', 'Date allotted', 'Password', 'Name they gave', 'Papers', 'Now', 'Last seen'].map((h) => el('th', {}, h)))),
@@ -309,8 +309,21 @@ const LAYOUT_SHORT = { two: 'two columns', pages: 'pages (earlier reader)' };
 
 // The password the researcher made for them, to look up again (kept only for
 // participants made after the 4 Dec 2026 database update).
-const passwordOf = (p) => (p.password ? el('code', { class: 'pw', title: 'Click to copy', onclick: (e) => { e.stopPropagation(); copy(p.password, 'Password copied'); } }, p.password)
-  : el('span', { class: 'muted small', title: 'Made before passwords were kept' }, 'not kept'));
+// Shown as dots until the “Show passwords” switch is on; every time the
+// dashboard is opened they start hidden. A click copies it either way.
+let pwShown = false;
+const passwordOf = (p) => {
+  if (!p.password) return el('span', { class: 'muted small', title: 'Made before passwords were kept' }, 'not kept');
+  const n = el('code', { class: 'pw', onclick: (e) => { e.stopPropagation(); copy(p.password, 'Password copied'); } });
+  n.show = () => { n.textContent = pwShown ? p.password : '••••••••'; n.title = pwShown ? 'Click to copy' : 'Hidden. Click to copy'; };
+  n.show();
+  return n;
+};
+function passwordSwitch() {
+  const box = el('input', { type: 'checkbox', role: 'switch', checked: pwShown });
+  box.onchange = () => { pwShown = box.checked; document.querySelectorAll('code.pw').forEach((n) => n.show?.()); };
+  return el('label', { class: 'switch small' }, box, 'Show passwords');
+}
 
 async function removeParticipant(p) {
   const typed = prompt(`Delete ${p.code} and everything recorded for them? This cannot be undone.\n\nType ${p.code} to confirm.`);
@@ -336,7 +349,7 @@ async function renderParticipant(alive) {
   const node = el('div', { class: 'stack' },
     el('div', { class: 'crumbs' }, el('a', { href: '#people' }, '← Participants')),
     el('div', { class: 'row' }, h2(`${p.code}${p.name ? ' · ' + p.name : ''}`), st ? statusChip(st.status) : null,
-      el('span', { class: 'small muted' }, 'Password ', passwordOf(p)), el('span', { class: 'spacer' }),
+      el('span', { class: 'small muted' }, 'Password ', passwordOf(p)), p.password ? passwordSwitch() : null, el('span', { class: 'spacer' }),
       el('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { await D.exportParticipant(p.user_id, params); } catch (x) { toast(x.message); } e.target.disabled = false; } }, 'Download their data'),
       el('button', { class: 'btn danger', onclick: () => removeParticipant(p) }, 'Delete participant')),
     el('nav', { class: 'subnav' }, SUBS.map(([k, t]) => el('a', { href: `#p/${p.code}/${k}`, class: route.sub === k ? 'on' : '' }, t))),

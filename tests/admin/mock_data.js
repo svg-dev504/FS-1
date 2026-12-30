@@ -27,7 +27,7 @@ const figState = new Map();
 const records = new Map([['u1', { name: 'Person One', allotted: '' }]]);
 export async function loadBase() {
   const paper = await loadPaper(PAPER);
-  const participants = people.map((p) => ({ ...p, record: { name: '', allotted: '', ...records.get(p.user_id) }, password: null, n_events: eventsOf(p.user_id).length, n_annotations: 0, last_visit: null,
+  const participants = people.map((p) => ({ ...p, record: { name: '', allotted: '', ...records.get(p.user_id) }, password: `test-${p.code.toLowerCase()}-word`, n_events: eventsOf(p.user_id).length, n_annotations: 0, last_visit: null,
     assignments: [{ id: p.user_id, participant_id: p.user_id, paper_id: PAPER, title: paper.title, status: FIXES ? 'not_started' : 'reading', condition: 'A', position: 0 }] }));
   const figs = paper.blocks.filter((b) => b.type === 'figure' && b.label);
   const extra = FIXES ? { source: 'arxiv', missing_assets: figs.length && !figState.get(figs[0].label) ? [`${figs[0].label}: no image in the source HTML`] : [] } : {};

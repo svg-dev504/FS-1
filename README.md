@@ -241,8 +241,9 @@ names), and a page's number counts as part of its running head.
 ## The dashboard
 Three tabs, each view with its own address (Back works). Light and night mode.
 * **Participants**: *+ Add participant* makes the next login ID with a
-  password (kept, and shown in the list and on their page, so you can look it
-  up again); the person answers the questionnaire at first sign-in. The list
+  password (kept, so you can look it up again: in the list and on their page it
+  is hidden until *Show passwords* is switched on, and hidden again the next
+  time the dashboard is opened; a click copies it either way); the person answers the questionnaire at first sign-in. The list
   shows who is reading now, and two fields for the researcher, changed by
   clicking them: the *name on record* and the *date allotted* (kept in
   `study_settings`, which only admins can read; in the downloads as
