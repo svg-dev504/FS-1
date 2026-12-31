@@ -370,6 +370,36 @@ await db.query(`update public.participants set alarm = true where code = 'P01'`)
 await logAs(6, 'session_start');
 ok((await rows(`select count(*)::int n from public.events where session_id = $1`, [alertSid]))[0].n === 6, 'a failing alert never blocks the event');
 
+// ---------- optional email when a participant finishes their last paper (Vault and pg_net stood in)
+{
+  await db.exec(`create schema vault; create table vault.decrypted_secrets (name text, decrypted_secret text);
+    create table net.mails (url text, body jsonb, headers jsonb);
+    create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql as
+    $$ insert into net.mails values (url, body, headers); select 1::bigint $$;`);
+  const mailSql = readFileSync(new URL('../../supabase/finish_email.sql', import.meta.url), 'utf8').replace(/^create extension .*$/gm, '');
+  await db.exec(mailSql); await db.exec(mailSql);
+  const mails = () => rows(`select * from net.mails`);
+  const step = (st, paper = 'beta') => db.query(`update public.assignments set status = $1 where participant_id = $2 and paper_id = $3`, [st, u1.id, paper]);
+  const finish = () => as('authenticated', u1.id, () => db.query(`select public.finish_marking('beta')`));
+  await step('marking'); await finish();
+  ok((await mails()).length === 0, 'no email while the key and address are missing');
+  ok(/not sent/.test((await rows(`select public.email_researcher('a', 'b') r`))[0].r), 'trying it out says what is missing');
+  await db.exec(`insert into vault.decrypted_secrets values ('resend_key', ' test-key '), ('notify_email', 'me@example.test')`);
+  await step('marking', 'alpha'); await step('marking'); await finish();
+  ok((await mails()).length === 0, 'no email while another paper is left');
+  await step('marking'); await step('finished', 'alpha');
+  await as('authenticated', adminUser, () => step('finished'));
+  ok((await mails()).length === 0, 'no email when the researcher sets the step by hand');
+  await step('marking'); await finish();
+  const [m, ...more] = await mails();
+  ok(m && !more.length && m.url === 'https://api.resend.com/emails' && m.headers.Authorization === 'Bearer test-key' && m.body.to[0] === 'me@example.test' && m.body.subject === 'P01 has finished the study' && /all 2 papers/.test(m.body.text), 'one email when the last paper is finished: ' + JSON.stringify(m?.body));
+  ok(!JSON.stringify(m.body).includes('Ann'), 'the email carries no name');
+  ok(await as('authenticated', u1.id, () => fails(`select public.email_researcher('a', 'b')`, [], /permission denied/)) && await as('anon', null, () => fails(`select public.email_researcher('a', 'b')`, [], /permission denied/)), 'participants and visitors cannot send emails');
+  await db.exec(`drop table net.mails`);
+  await step('marking'); await finish();
+  ok((await rows(`select status from public.assignments where participant_id = $1 and paper_id = 'beta'`, [u1.id]))[0].status === 'finished', 'a failing email never stops a participant from finishing');
+}
+
 // categories by what is marked (update_mark_kinds.sql): each kind of mark has its own
 const kinds = await rows(`select name, applies from public.labels order by sort`);
 const offered = (k) => kinds.filter((l) => (l.applies || []).includes(k)).map((l) => l.name).sort().join(' | ');

@@ -250,7 +250,10 @@ Three tabs, each view with its own address (Back works). Light and night mode.
   password (kept, so you can look it up again: in the list and on their page it
   is hidden until *Show passwords* is switched on, and hidden again the next
   time the dashboard is opened; a click copies it either way); the person answers the questionnaire at first sign-in. The list
-  shows who is reading now, and two fields for the researcher, changed by
+  shows who is reading now. Buttons above it show one group at a time (*Not
+  signed in yet*, *No paper finished*, *Some papers left*, *All finished*, each
+  with its number), and a click on a column heading sorts by it, a second click
+  the other way round. There are two fields for the researcher, changed by
   clicking them: the *name on record* and the *date allotted* (kept in
   `study_settings`, which only admins can read; in the downloads as
   `name_on_record` and `study_allotted`). Click a participant: at the top their password,
@@ -361,6 +364,7 @@ cd tests\js; node pdfrefs_test.mjs; node ingest_parity.mjs        # references f
 cd tests\js; node pdfcomplete_test.mjs                             # what arXiv's page lost, filled in from the PDF
 cd tests\js; node looks_test.mjs                                   # what may change in a paper that has been opened
 cd tests\js; node stored_test.mjs                                  # a change starts from the latest copy, one change at a time
+cd tests\js; node people_test.mjs                                  # groups and order of the participants list
 ```
 `tests/admin/picks_test.html` (through the test server below) checks the
 admin-pick rule on invented data. `tests/admin/pdf_figures_test.html?paper=<id>`
@@ -391,13 +395,15 @@ The dashboard can be tried the same way: record a reading with the test reader
 `localStorage.setItem('fs1_mock_events_one', JSON.stringify(__events))` (or
 `fs1_mock_events_two`), then open
 `http://localhost:8767/tests/admin/admin.html?paper=2312.00752`: participants T01
-(one column) and T02 (two columns) show those readings.
+(one column) and T02 (two columns) show those readings (`&people=1` adds more
+invented people to the list).
 
 ## Files
 ```
 web/                 the website (GitHub Pages): pages, css/, js/ (sb, reader, logger, live, data, analytics, charts)
 web/config.js        Supabase URL + anon key, reader options
-supabase/            schema.sql (tables, RLS, functions, storage, realtime), phone_alerts.sql (optional),
+supabase/            schema.sql (tables, RLS, functions, storage, realtime), phone_alerts.sql and
+                     finish_email.sql (optional: a phone alert, an email when someone finishes their last paper),
                      update_*.sql (each change to a running database, to run once in Supabase; also in schema.sql)
 scripts/             import_arxiv.py, import_pdf.py (docling), agent_note.py, dev_server.py
 app/                 Python library for the scripts: analytics, ingest, agent (+ prompts/)

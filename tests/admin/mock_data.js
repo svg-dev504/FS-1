@@ -29,6 +29,12 @@ export async function loadBase() {
   const paper = await loadPaper(PAPER);
   const participants = people.map((p) => ({ ...p, record: { name: '', allotted: '', ...records.get(p.user_id) }, password: `test-${p.code.toLowerCase()}-word`, n_events: eventsOf(p.user_id).length, n_annotations: 0, last_visit: null,
     assignments: [{ id: p.user_id, participant_id: p.user_id, paper_id: PAPER, title: paper.title, status: FIXES ? 'not_started' : 'reading', condition: 'A', position: 0 }] }));
+  // &people=1: more invented people in the list, one or more in every group.
+  if (new URLSearchParams(location.search).has('people')) {
+    [['T03', '', []], ['T04', 'Dee', ['reading', 'not_started']], ['T05', 'Eve', ['finished', 'marking']], ['T06', 'Fay', ['finished', 'finished']], ['T10', '', ['not_started', 'not_started']]].forEach(([code, name, steps], i) => participants.push({
+      user_id: `x${code}`, code, name, record: { name: '', allotted: '' }, password: null, n_events: name ? 5 : 0, n_annotations: 0, last_visit: name ? { kind: 'sign_in', at: new Date(Date.now() - i * 86400000).toISOString() } : null,
+      assignments: steps.map((status, k) => ({ id: `${code}-${k}`, participant_id: `x${code}`, paper_id: PAPER, title: paper.title, status, condition: 'A', position: k })) }));
+  }
   const figs = paper.blocks.filter((b) => b.type === 'figure' && b.label);
   const extra = FIXES ? { source: 'arxiv', missing_assets: figs.length && !figState.get(figs[0].label) ? [`${figs[0].label}: no image in the source HTML`] : [] } : {};
   return { participants, papers: [{ id: PAPER, title: paper.title, sections: paper.sections, ...extra }], labels: [], enroll: '', questions: [] };

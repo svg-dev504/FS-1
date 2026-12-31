@@ -9,6 +9,7 @@ import { GROUPS, MEASURES, applies, basisOf, fmtCell, fmtMeasure, glance, plural
 import { activityText, blockNames, clock } from './timeline.js';
 import * as D from './data.js';
 import { loadPaper } from './paper.js';
+import { GROUPS as PEOPLE, groupOf, sortPeople } from './people.js';
 
 await requireRole('admin');
 
@@ -226,20 +227,38 @@ function soundButton() {
 setInterval(() => document.querySelectorAll('[data-ago]').forEach((n) => { n.textContent = `Last activity ${ago(+n.dataset.ago || null)}`; }), 5000);
 function feedText(e) { return activityText(e, (id) => labels.find((l) => l.id === id)?.name); }
 // ------------------------------------------------------------------ Participants
+// Which group is shown and the order of the rows; both stay as chosen while
+// the dashboard is open.
+let peopleGroup = 'all', peopleSort = { by: 'code', down: false };
+const COLUMNS = [['ID', 'code'], ['Name on record', 'record'], ['Date allotted', 'allotted'], ['Password'], ['Participant entered name', 'name'], ['Papers', 'papers'], ['Now'], ['Last seen', 'seen']];
 async function renderPeople(alive) {
   await loadBase();
-  const box = el('div');
+  const box = el('div'), chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }), list = el('div');
+  const row = (p) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${p.code}`; } },
+    el('td', {}, el('b', {}, p.code)), recordCell(p, 'name'), recordCell(p, 'allotted'), el('td', {}, passwordOf(p)), el('td', {}, p.name || el('span', { class: 'muted' }, 'not signed in yet')),
+    el('td', {}, stepsSummary(p.assignments) || el('span', { class: 'muted' }, 'none yet')),
+    el('td', { id: `now-${p.user_id}` }, ...(live.get(p.user_id)?.status && live.get(p.user_id).status !== 'offline' ? [statusChip(live.get(p.user_id).status)] : [])),
+    el('td', { class: 'small' }, p.last_visit ? when(p.last_visit.at) : '—'));
+  const heading = ([text, by]) => {
+    if (!by) return el('th', {}, text);
+    const on = peopleSort.by === by;
+    return el('th', { 'aria-sort': on ? (peopleSort.down ? 'descending' : 'ascending') : 'none' },
+      el('button', { class: 'sort', type: 'button', 'data-by': by, title: `Sort by ${text}`, onclick: () => { peopleSort = { by, down: on && !peopleSort.down }; draw(); list.querySelector(`[data-by=${by}]`)?.focus(); } },
+        text, el('span', { class: 'arrow', 'aria-hidden': 'true' }, on ? (peopleSort.down ? '▼' : '▲') : '↕')));
+  };
+  function draw() {
+    chips.replaceChildren(...[['all', 'All'], ...PEOPLE].map(([key, text]) => el('button', { class: `chip${peopleGroup === key ? ' on' : ''}`, type: 'button', 'data-group': key, 'aria-pressed': String(peopleGroup === key),
+      onclick: () => { peopleGroup = key; draw(); chips.querySelector(`[data-group=${key}]`).focus(); } },
+    `${text} (${key === 'all' ? participants.length : participants.filter((p) => groupOf(p) === key).length})`)));
+    const shown = sortPeople(participants.filter((p) => peopleGroup === 'all' || groupOf(p) === peopleGroup), peopleSort);
+    list.replaceChildren(shown.length ? el('div', { class: 'card scroll-x' }, el('table', { class: 'data' },
+      el('thead', {}, el('tr', {}, COLUMNS.map(heading))), el('tbody', {}, shown.map(row)))) : card(note('Nobody is in this group.')));
+  }
   const node = el('div', { class: 'stack' },
     el('div', { class: 'row' }, h2('Participants'), el('span', { class: 'spacer' }), participants.some((p) => p.password) ? passwordSwitch() : null, el('button', { class: 'btn primary', onclick: () => addParticipant(box) }, '+ Add participant')),
     box,
-    participants.length ? el('div', { class: 'card scroll-x' }, el('table', { class: 'data' },
-      el('thead', {}, el('tr', {}, ['ID', 'Name on record', 'Date allotted', 'Password', 'Participant entered name', 'Papers', 'Now', 'Last seen'].map((h) => el('th', {}, h)))),
-      el('tbody', {}, participants.map((p) => el('tr', { class: 'click', onclick: () => { location.hash = `#p/${p.code}`; } },
-        el('td', {}, el('b', {}, p.code)), recordCell(p, 'name'), recordCell(p, 'allotted'), el('td', {}, passwordOf(p)), el('td', {}, p.name || el('span', { class: 'muted' }, 'not signed in yet')),
-        el('td', {}, stepsSummary(p.assignments) || el('span', { class: 'muted' }, 'none yet')),
-        el('td', { id: `now-${p.user_id}` }, ...(live.get(p.user_id)?.status && live.get(p.user_id).status !== 'offline' ? [statusChip(live.get(p.user_id).status)] : [])),
-        el('td', { class: 'small' }, p.last_visit ? when(p.last_visit.at) : '—'))))))
-      : card(note('No participants yet. Press “+ Add participant”.')));
+    ...(participants.length ? [chips, list] : [card(note('No participants yet. Press “+ Add participant”.'))]));
+  if (participants.length) draw();
   mount(alive, node);
 }
 
