@@ -36,6 +36,7 @@ ARXIV_ID = re.compile(r'(\d{4}\.\d{4,5})(v\d+)?')
 # Most specific class first: an algorithm float also carries ltx_float.
 FLOAT_TYPES = {
     'ltx_float_algorithm': 'algorithm',
+    'ltx_algorithm': 'algorithm',          # algorithm2e's
     'ltx_table': 'table',
     'ltx_figure': 'figure',
     'ltx_float': 'figure',

@@ -7,7 +7,7 @@
 
 import { fillReferences, needsPdfReferences, readPdfLines, referenceEntries } from './pdfrefs.js';
 
-const FLOAT_TYPES = [['ltx_float_algorithm', 'algorithm'], ['ltx_table', 'table'], ['ltx_figure', 'figure'], ['ltx_float', 'figure']];
+const FLOAT_TYPES = [['ltx_float_algorithm', 'algorithm'], ['ltx_algorithm', 'algorithm'], ['ltx_table', 'table'], ['ltx_figure', 'figure'], ['ltx_float', 'figure']];
 const floatType = (cls) => (FLOAT_TYPES.find(([c]) => cls.includes(c)) || [0, 'figure'])[1];
 const SECTION_CLASSES = ['ltx_section', 'ltx_subsection', 'ltx_subsubsection', 'ltx_paragraph', 'ltx_appendix', 'ltx_chapter', 'ltx_part'];
 const CATEGORY_RULES = [

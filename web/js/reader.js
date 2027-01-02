@@ -29,6 +29,7 @@ import { asksEase, easeForm } from './ease.js';
 import { Logger } from './logger.js';
 import { loadPaper, pdfUrl, withAssets } from './paper.js';
 import { openPdf, pdfOps } from './pdf.js';
+import { layRules } from './rules.js';
 import { columnsOf, fitPrinted, joinWords, pageGraphics, pageWords, placeUnits } from './pdfmap.js';
 
 const paperId = new URLSearchParams(location.search).get('paper') || '';
@@ -190,6 +191,7 @@ function render() {
     // LaTeXML numbers an algorithm's input/output lines (Require, Ensure) “0:”;
     // they have no number in the PDF. Hidden, not removed: the text stays as it is.
     node.querySelectorAll('.ltx_tag_listingline').forEach((t) => { if (t.textContent.trim() === '0:') t.classList.add('unnumbered'); });
+    layRules(node);
     // Figures and tables can be enlarged (and zoomed) in the viewer. In the
     // page a table is shown whole, shrunk to the column if it is wider (fitTables).
     if (ENLARGE.has(b.type)) {

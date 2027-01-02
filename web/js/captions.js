@@ -20,11 +20,12 @@ export function textOf(node) {
 }
 const ownCaption = (fig) => [...fig.children].find((c) => c.tagName === 'FIGCAPTION') || null;
 const tagOf = (cap) => { const t = cap && cap.querySelector('.ltx_tag'); return t ? textOf(t).replace(/[:.]+$/, '').trim() || null : null; };
+const isAlgorithm = (fig) => fig.classList.contains('ltx_float_algorithm') || fig.classList.contains('ltx_algorithm');
 // A panel's kind: from its class, else from its caption ("Table 3: …"), else a
 // panel of a table float that holds a table and no picture is a table.
 const kindOf = (fig, inTable = false) => {
   if (fig.classList.contains('ltx_table')) return 'table';
-  if (fig.classList.contains('ltx_float_algorithm')) return 'algorithm';
+  if (isAlgorithm(fig)) return 'algorithm';
   const tag = tagOf(ownCaption(fig)) || '';
   if (/^table/i.test(tag)) return 'table';
   if (/^algorithm/i.test(tag)) return 'algorithm';
@@ -57,6 +58,8 @@ export function splitCaptions(paper) {
     const root = new DOMParser().parseFromString(b.html, 'text/html').body.firstElementChild;
     if (!root) { out.push(b); continue; }
     const cap = ownCaption(root);
+    // an algorithm stored as a figure (loaded before its class was known) keeps its caption, as printed
+    if (b.type === 'figure' && isAlgorithm(root)) { out.push({ ...b, type: 'algorithm' }); continue; }
     const panels = cap ? [] : [...root.querySelectorAll('figure')].filter((f) => ownCaption(f) && f.parentElement.closest('figure') === root);
     if (b.type === 'table' && panels.length < 2) { out.push(b); continue; }     // a table keeps its caption
     if (cap || !panels.length) {

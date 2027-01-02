@@ -365,6 +365,7 @@ cd tests\js; node pdfcomplete_test.mjs                             # what arXiv'
 cd tests\js; node looks_test.mjs                                   # what may change in a paper that has been opened
 cd tests\js; node stored_test.mjs                                  # a change starts from the latest copy, one change at a time
 cd tests\js; node people_test.mjs                                  # groups and order of the participants list
+cd tests\js; node rules_test.mjs                                   # column lines and algorithms drawn as printed
 ```
 `tests/admin/picks_test.html` (through the test server below) checks the
 admin-pick rule on invented data. `tests/admin/pdf_figures_test.html?paper=<id>`
