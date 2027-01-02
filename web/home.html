@@ -19,7 +19,6 @@
   .paper.marking .bar > i { background: #c77700; }
   .paper.finished { opacity: .75; }
   .paper.finished .n { color: var(--ok); }
-  .t-form { font-family: var(--serif); font-size: 1.08rem; margin-bottom: 14px; }
   .steps-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
   .steps-list ul { margin: 4px 0 0; padding-left: 18px; }
   .steps-list b { color: var(--ink); }
@@ -40,7 +39,7 @@
             <li>Once you have reached the last section before the appendix (usually the conclusion), choose <i>Close paper → I have finished reading</i>. The appendix is optional.</li>
           </ul>
         </li>
-        <li><b>Step 2 · Mark it:</b> go back through the paper and mark what you found difficult. Marks you made while reading are kept. At the end, there are four short questions on how easy it was to read.</li>
+        <li><b>Step 2 · Mark it:</b> go back through the paper and mark what you found difficult. Marks you made while reading are kept. Once you have finished, you can still open the paper to see your marks, but not change them.</li>
       </ul>
     </div>
   </div>
@@ -49,7 +48,6 @@
 <script type="module">
 import { recordVisit, requireRole, rpc, signOut } from './js/sb.js';
 import { el } from './js/ui.js';
-import { asksEase, easeForm } from './js/ease.js';
 
 const me = await requireRole('participant');
 recordVisit('open_home');
@@ -63,26 +61,19 @@ const STEP = {
   not_started: ['Step 1 of 2 · not started', 'Start reading', 'primary'],
   reading: ['Step 1 of 2 · reading', 'Continue reading', 'primary'],
   marking: ['Step 2 of 2 · marking what was difficult', 'Mark difficulties', 'mark'],
-  finished: ['Done — thank you', null, ''],
+  finished: ['Done — thank you', 'See your marked copy', ''],
 };
 papers.forEach((a, i) => {
   const [step, action, kind] = STEP[a.status] || STEP.not_started;
   // How far into the paper they have read (the passage last in focus).
   const progress = a.status === 'finished' || a.status === 'marking' || a.reached_end ? 1 : a.last_index != null && a.n_blocks ? Math.min(1, (a.last_index + 1) / a.n_blocks) : 0;
-  // A paper finished before the reading ease statements were added: ask them here, once.
-  const rate = a.status === 'finished' && asksEase(a);
-  const what = rate ? 'Read and marked · four short questions left' : step;
-  const card = el('div', { class: `card paper ${rate ? '' : a.status}` },
+  const card = el('div', { class: `card paper ${a.status}` },
     el('div', { class: 'n' }, a.status === 'finished' ? '✓' : i + 1),
     el('div', { style: 'flex:1;min-width:200px' },
       el('div', { class: 't' }, a.title),
-      el('div', { class: 'small muted' }, what),
+      el('div', { class: 'small muted' }, step),
       a.status === 'finished' ? null : el('div', { class: 'bar' }, el('i', { style: { width: `${Math.round(progress * 100)}%` } }))),
-    action ? el('a', { class: `btn ${kind}`, href: `read.html?paper=${encodeURIComponent(a.paper_id)}` }, action) : null,
-    rate ? el('button', { class: 'btn primary', type: 'button', onclick: () => {
-      const form = el('div', { class: 'card' }, el('div', { class: 't-form' }, a.title), easeForm(a.paper_id, { onSaved: () => location.reload(), back: { label: 'Not now', action: () => form.replaceWith(card) } }));
-      card.replaceWith(form);
-    } }, 'Answer 4 short questions') : null);
+    action ? el('a', { class: `btn ${kind}`, href: `read.html?paper=${encodeURIComponent(a.paper_id)}` }, action) : null);
   list.append(card);
 });
 </script>

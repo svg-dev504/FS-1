@@ -1,9 +1,9 @@
 // Stand-in for web/js/sb.js so the real reader runs without Supabase (tests only).
-//   ?status=not_started|reading|marking   ?reached_end=1   ?fam=none   ?last_page=N   ?last_block=ID   ?role=admin
+//   ?status=not_started|reading|marking|finished   ?reached_end=1   ?fam=none   ?last_page=N   ?last_block=ID   ?role=admin
 //   ?role=admin&of=T02 opens T02's annotated copy (participant T02 exists, with no marks; any other code does not)
 //   ?layout=one|two (the participant's layout; left out: not chosen yet, so the welcome asks)
-//   ?ease=none (the reading ease statements are not answered yet, so finishing marking asks them)
 //   ?as=author|reviewer (how they are asked to read the paper; default reviewer)
+//   ?marks=ID,ID (marks already made on these passages: one on the whole passage and a note each)
 export { currentTheme } from '/web/js/theme.js';
 import { CONFIG } from '/web/config.js';
 export { CONFIG };
@@ -17,7 +17,7 @@ export async function requireRole() { return { id: 'u1', role: qs.get('role') ||
 export async function rpc(name, args = {}) {
   window.__rpc.push([name, args]);
   if (name === 'my_papers') return [{ paper_id: qs.get('paper'), title: 'Test paper', status, familiarity_paper: qs.get('fam') === 'none' ? null : 3,
-    last_page: lastPage, last_block: qs.get('last_block'), n_pages: null, reached_end: qs.get('reached_end') === '1', reading_as: qs.get('as') || 'reviewer', ...(qs.get('ease') === 'none' ? { ease_done: false } : {}) }];
+    last_page: lastPage, last_block: qs.get('last_block'), n_pages: null, reached_end: qs.get('reached_end') === '1', reading_as: qs.get('as') || 'reviewer' }];
   if (name === 'start_session') return { session_id: 'sess-1', phase: status === 'marking' ? 'annotation' : 'reading' };
   return null;
 }
@@ -33,11 +33,13 @@ const LABELS = [
   { id: 8, name: 'Hard to interpret', description: 'A figure that was hard to make sense of as a whole.', color: '#0f4c5c', scope: 'figure', applies: ['figure'] },
 ];
 let ids = 100;
+const MARKS = (qs.get('marks') || '').split(',').filter(Boolean).flatMap((block_id) => [
+  { id: ++ids, block_id, kind: 'block', label_id: 1, custom_label: null, note: '' }, { id: ++ids, block_id, kind: 'note', label_id: null, custom_label: null, note: 'An invented note' }]);
 // A query chain: every call returns the chain; awaiting it gives the rows (labels), or the row written.
 function chain(table, row = null, find = {}) {
   return new Proxy(function () {}, {
     get: (_t, k) => {
-      if (k === 'then') return (res) => res({ data: row ?? (table === 'labels' ? LABELS : table === 'participants' && find.code === 'T02' ? [{ user_id: 'u2', layout: qs.get('their_layout') || 'one' }] : []), error: null });
+      if (k === 'then') return (res) => res({ data: row ?? (table === 'labels' ? LABELS : table === 'participants' && find.code === 'T02' ? [{ user_id: 'u2', layout: qs.get('their_layout') || 'one' }] : table === 'annotations' ? MARKS : []), error: null });
       return (...a) => {
         if (k === 'eq') find[a[0]] = a[1];
         if (k === 'insert') { row = { id: ++ids, ...a[0], created_at: new Date().toISOString() }; window.__db.push([table, 'insert', row]); }

@@ -332,8 +332,27 @@ await as('authenticated', u1.id, async () => {
   ok(await fails(`select public.set_reading_ease('alpha', 1, 1, 1, 1)`, [], /already rated/), 'the answers of a finished paper stay as given');
   ok((await rows(`select * from public.assignments`)).length === 0, 'participants cannot read the stored answers');
   ok((await rows(`select status from public.my_papers() where paper_id = 'alpha'`))[0].status === 'finished', 'finishing marking finishes the paper');
-  ok(await fails(`select public.start_session('alpha', '{}')`, [], /finished/), 'a finished paper does not open again');
+  ok(await fails(`select public.start_session('alpha', '{}')`, [], /finished/), 'a finished paper does not open again for reading or marking');
+  // ...but its marks can be seen, and not changed
+  const mine = () => rows(`select * from public.annotations where paper_id = 'alpha' order by id`);
+  const seen = JSON.stringify(await mine());
+  ok((await mine()).length > 0 && (await rows(`select id from public.papers where id = 'alpha'`)).length === 1, 'the paper and its marks can still be read once finished');
+  ok(await fails(`update public.annotations set note = 'later' where id = $1`, [markId], /no longer be changed/), 'a mark of a finished paper cannot be edited');
+  ok(await fails(`update public.annotations set deleted_at = now() where id = $1`, [markId], /no longer be changed/), 'nor deleted');
+  ok(await fails(`insert into public.annotations (paper_id, block_id, kind, custom_label) values ('alpha', 'b1', 'block', 'x')`, [], /while reading or marking/), 'nor can one be added');
+  ok((await rows(`delete from public.annotations where id = $1 returning id`, [markId])).length === 0 && JSON.stringify(await mine()) === seen, 'every mark is as it was');
 });
+await as('authenticated', u2.id, async () => {
+  ok((await rows(`select * from public.annotations where participant_id = $1`, [u1.id])).length === 0, 'nobody else sees them');
+});
+{
+  const setStep = (st) => as('authenticated', adminUser, () => db.query(`update public.assignments set status = $1 where participant_id = $2 and paper_id = 'alpha'`, [st, u1.id]));
+  const note = (await rows(`select note from public.annotations where id = $1`, [markId]))[0].note;
+  await setStep('marking');
+  await as('authenticated', u1.id, () => db.query(`update public.annotations set note = $2 where id = $1`, [markId, note]));
+  await setStep('finished');
+  ok(await as('authenticated', u1.id, () => fails(`update public.annotations set note = 'later' where id = $1`, [markId], /no longer be changed/)), 'set back to marking they can be edited; finished again they cannot');
+}
 ok(await as('anon', null, () => fails(`select public.set_reading_ease('alpha', 1, 1, 1, 1)`, [], /permission denied/)), 'anon cannot rate a paper');
 {
   // the update on a database already in use: every stored value stays; a paper finished before it can still be rated

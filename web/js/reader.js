@@ -21,11 +21,12 @@
 // figure; a note on words or on a passage) and a short tutorial. Nothing the
 // reader does is logged while marking (only when the sitting opens and
 // closes): only the marks are saved. The researcher can open a participant's
-// annotated copy, read only: read.html?paper=…&of=P03.
+// annotated copy, read only: read.html?paper=…&of=P03. Participants see their
+// own the same way: a finished paper opens as their annotated copy (nothing is
+// logged, and the database refuses changes to a finished paper's marks).
 
 import { CONFIG, currentTheme, q, requireRole, rpc, sb } from './sb.js';
 import { el, toast } from './ui.js';
-import { asksEase, easeForm } from './ease.js';
 import { Logger } from './logger.js';
 import { loadPaper, pdfUrl, withAssets } from './paper.js';
 import { openPdf, pdfOps } from './pdf.js';
@@ -69,7 +70,7 @@ const pageNo = () => (cur >= 0 ? cur + 1 : null);
 const me = await requireRole('any');
 const preview = me.role === 'admin';      // researchers can look at a paper without being logged
 const params = new URLSearchParams(location.search);
-const viewOf = preview ? params.get('of') : null;     // a participant's annotated copy, read only
+let viewOf = preview ? params.get('of') : null;       // whose annotated copy this is, read only (a researcher: any participant's; a participant: their own, once finished)
 let viewWho = null;                                   // and their user id
 cfg = { reading_line: 0.4, ref_links: false, headings_visible: true, column_px: 860,
   two_column: { w: 816, h: 1056, margin: 60, gap: 26, font_px: 12, max_scale: 1.7 },
@@ -88,10 +89,10 @@ try {
   } else {
     const mine = (await rpc('my_papers')).find((a) => a.paper_id === paperId);
     if (!mine) throw new Error('This paper is not assigned to you');
-    if (mine.status === 'finished') throw new Error('You have finished this paper — thank you');
+    if (mine.status === 'finished') { viewOf = me.profile.code; viewWho = me.id; }
     P.assignment = mine;
     P.title = mine.title;
-    phase = mine.status === 'marking' ? 'annotation' : 'reading';   // the paper's step decides the mode
+    phase = mine.status === 'marking' || viewOf ? 'annotation' : 'reading';   // the paper's step decides the mode
   }
 } catch (x) {
   $('title').textContent = 'This paper could not be opened';
@@ -1188,15 +1189,9 @@ async function leave(reason) {
   location.href = preview ? 'admin.html' : 'home.html';
 }
 function confirmFinish() {
-  // After marking: four statements on how easy the paper was to read, once.
-  if (annotating && !preview && asksEase(P.assignment)) {
-    modal(easeForm(paperId, { submit: 'Send and finish', back: { label: 'Keep marking', action: closeModal },
-      onSaved: () => { P.assignment.ease_done = true; return leave('finish'); } }), { dismissable: false, wide: true });
-    return;
-  }
   const box = annotating
     ? el('div', { class: 'stack' }, el('h2', { style: 'margin:0' }, 'Finished marking?'),
-      el('p', { style: 'margin:0' }, 'The paper is then complete and closes. Thank you!'),
+      el('p', { style: 'margin:0' }, 'The paper is then complete and closes. You can still open it to see your marks, but not change them. Thank you!'),
       el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: () => leave('finish') }, 'Yes, I am done'), el('span', { class: 'spacer' }), el('button', { class: 'btn', onclick: closeModal }, 'Keep marking')))
     : el('div', { class: 'stack' }, el('h2', { style: 'margin:0' }, 'Finished reading?'),
       el('p', { style: 'margin:0' }, 'Next comes step 2: you go back through the paper and mark what you found difficult. You will not return to reading mode for this paper.'),
@@ -1204,7 +1199,7 @@ function confirmFinish() {
   modal(box);
 }
 $('btn-close').onclick = () => {
-  if (preview) { location.href = 'admin.html'; return; }
+  if (preview || viewOf) { location.href = preview ? 'admin.html' : 'home.html'; return; }
   if (!annotating && !nearEnd && P.assignment?.last_index != null) markNear(P.assignment.last_index);
   const canFinish = annotating || nearEnd;
   if (finishFrom === null) findFinishFrom();
@@ -1558,8 +1553,9 @@ function unitPop(b, e) {
   setTimeout(() => addEventListener('pointerdown', outsideFigPop, true));
 }
 
-// Saving a mark (or a note); a preview saves nothing.
+// Saving a mark (or a note); a preview saves nothing, and an annotated copy is read only.
 async function saveMark(draft, body, existing) {
+  if (viewOf) return null;
   if (preview) { toast('Preview: marks are not saved'); return null; }
   if (existing) {
     const a = await q(sb.from('annotations').update(body).eq('id', existing.id).select().single());
@@ -1636,6 +1632,7 @@ function annotateDialog(draft, existing = null) {
 }
 
 async function removeAnnotation(a) {
+  if (viewOf) return;
   if (!preview) await q(sb.from('annotations').update({ deleted_at: new Date().toISOString() }).eq('id', a.id));
   annotations = annotations.filter((x) => x.id !== a.id);
   logger.log('annotation_delete', a.block_id, { id: a.id });
@@ -1742,6 +1739,7 @@ function adjustBar(text, onSave) {
   document.body.append(bar);
 }
 function startAdjust(a, end) {
+  if (viewOf) return;
   adjusting = a; adjustEnd = end;
   toolBefore = tool; tool = 'adjust';          // the other tools' handlers stand aside
   document.body.dataset.tool = 'adjust';
@@ -1758,6 +1756,7 @@ function stopAdjust() {
   paintAnnotations();
 }
 async function replaceMark(a, changes) {
+  if (viewOf) return;
   const draft = { block_id: a.block_id, kind: a.kind, start_offset: a.start_offset ?? null, end_offset: a.end_offset ?? null,
     quote: a.quote ?? null, region: a.region ?? null, ...changes };
   const made = await saveMark(draft, { label_id: a.label_id, custom_label: a.custom_label, note: a.note || '' }, null);
@@ -1768,6 +1767,7 @@ async function replaceMark(a, changes) {
   toast('Mark adjusted');
 }
 function adjustMark(a) {
+  if (viewOf) return;
   const b = byId[a.block_id]; if (!b) return;
   if (a.kind === 'text' && a.region?.x != null) return adjustBox(a, b, a.region);      // cells of a table, picked with a box
   if (a.kind === 'text') return pdfView ? adjustPdfText(a, b) : adjustText(a, b);
@@ -2315,8 +2315,8 @@ else {
 await loadAnnotations();
 flow.querySelectorAll('img').forEach((i) => { if (!i.complete) i.addEventListener('load', relayout, { once: true }); });
 
-if (preview) {
-  $('phase').textContent = viewOf ? `Annotated copy · ${viewOf} · read only` : `${$('phase').textContent} · preview, nothing saved`;
+if (preview || viewOf) {
+  $('phase').textContent = viewOf ? (preview ? `Annotated copy · ${viewOf} · read only` : 'Your marked copy · read only') : `${$('phase').textContent} · preview, nothing saved`;
   $('btn-close').textContent = viewOf ? 'Close' : 'Close preview';
   logger = { log() {}, flush() {}, close() {}, listeners: [] };
 } else {
@@ -2325,8 +2325,9 @@ if (preview) {
 if (annotating) setTab('text', 'words'); else toolsOff();
 if (viewOf) {             // their marks only: no tools
   $('tb-tabs').hidden = true; $('tb-tools').hidden = true;
+  $('btn-howto').hidden = true;      // it explains how to mark
   document.body.dataset.tool = 'view';
-  $('tool-hint').textContent = `${viewOf}'s marks, as they left them. Click a mark to read it.`;
+  $('tool-hint').textContent = preview ? `${viewOf}'s marks, as they left them. Click a mark to read it.` : 'Your marks, as you left them. They can no longer be changed. Click a mark to read it.';
 }
 // Continue where they left off: the passage they were reading comes to the
 // reading line. Marking always starts at the beginning.

@@ -233,14 +233,11 @@ names), and a page's number counts as part of its running head.
   **Delete**; with a tool that would mark that unit, also *Add another mark
   here*. An edited box is saved anew and the old mark kept as deleted.
   Nothing is logged while marking — only the marks are saved. *I have finished marking*
-  asks four statements about how easy the paper was to read (`web/js/ease.js`,
-  rated 1 strongly disagree – 7 strongly agree: had the figure when needed,
-  clear which part of it was meant, kept their place, effort of moving between
-  text and figures), once per paper, and then ends it. A paper finished before
-  they were added has a button for them on the list of papers. Answers are
-  kept with the assignment (`supabase/update_reading_ease.sql`); without that
-  update nothing is asked. The researcher sees the marks on the **annotated copy**:
+  ends the paper. The researcher sees the marks on the **annotated copy**:
   the paper as the participant left it, read only (`read.html?paper=…&of=P03`).
+  Participants can open their own from the list of papers once a paper is
+  finished (*See your marked copy*): read only, nothing is logged, and the database
+  refuses any change to its marks (`supabase/update_finished_marks.sql`).
 * If saving fails the reader keeps everything and shows a warning; unsent events
   go out when the connection returns, or with a keepalive request on leaving.
 
@@ -289,7 +286,7 @@ Three tabs, each view with its own address (Back works). Light and night mode.
     figures returned to, time on figures, figures enlarged or zoomed in,
     tables enlarged or zoomed in; a table per figure and per table);
     D what they marked (charts by kind and by section, and the annotated
-    copy); E their four reading ease answers; folded, every move (or screen) in order. Each measure has its value
+    copy); E reading ease ratings, if any are stored (participants are not asked them; `supabase/update_reading_ease.sql`); folded, every move (or screen) in order. Each measure has its value
     with its unit and how it is counted.
     A section counts as read once at least 1.5 s were spent in it: in one
     column a passage of it under the card; in two columns (no card) a screen
